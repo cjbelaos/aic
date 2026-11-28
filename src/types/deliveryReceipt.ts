@@ -108,6 +108,8 @@ export interface DeliveryReceiptResponse {
   warehouseId?: string;
   /** Set when the DR saved but its contract release rows could not be written. */
   contractReleaseError?: string;
+  /** Contract release rows the DR has after the save (0 when it released none). */
+  releasesRecorded?: number;
 }
 
 export interface DeliveryReceiptSummary {
