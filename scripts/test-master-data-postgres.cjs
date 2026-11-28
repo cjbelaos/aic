@@ -11,6 +11,7 @@ const positions = harness.load('src/lib/positionSheets.ts');
 const miscellaneous = harness.load('src/lib/miscellaneousSheets.ts');
 const paymentTerms = harness.load('src/lib/paymentTermSheets.ts');
 const userApprovers = harness.load('src/lib/userApproverSheets.ts');
+const vehicles = harness.load('src/lib/vehicleSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -23,6 +24,21 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['vehicle create, update and delete by vehicle key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(vehicle_id, '^VEH-(\\d+)'))[1]::int), 0) as max from aic.vehicles");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.vehicles (vehicle_id, make_model, license_plate) values ($1, $2, $3)', [`VEH-${rekeyNumber}~r${rekeyNumber + 1}`, marker, marker.slice(0, 8)]);
+    const created = await vehicles.addVehicle({ makeAndModel: marker, licensePlate: marker.slice(0, 8) }, actor);
+    assert.equal(created.vehicleId, `VEH-${rekeyNumber + 2}`);
+    const updated = await vehicles.updateVehicle(created.vehicleId, { licensePlate: 'TEST-PLATE' }, actor);
+    assert.equal(updated.licensePlate, 'TEST-PLATE');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.vehicles where vehicle_id = $1', [created.vehicleId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await vehicles.deleteVehicle(created.vehicleId);
+    const remaining = await db.txQuery('select vehicle_id from aic.vehicles where vehicle_id = $1', [created.vehicleId]);
+    assert.equal(remaining.length, 0);
+  })],
   ['user approver create and delete by config key', () => inRolledBack(async () => {
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const created = await userApprovers.addUserApprover({ departmentId: 0, requesterUserId: user.user_id, approverUserId: user.user_id, approvalLevel: 1, approvalType: 'FTI' });

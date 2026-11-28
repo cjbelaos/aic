@@ -1,4 +1,7 @@
 import { masterDataRows } from "@/lib/masterDataRows";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import {
   Vehicle,
@@ -9,6 +12,7 @@ import {
 const VEHICLES_SHEET = "Vehicles";
 // A:VehicleId B:Make & Model C:License Plate D:Year E:Current Mileage F:Last PMS Date G:Next PMS Date H:Next PMS Mileage I:Registration Expiry J:Insurance Expiry K:Status L:CreatedBy M:CreatedAt N:UpdatedBy O:UpdatedAt
 const VEHICLES_RANGE = `${VEHICLES_SHEET}!A2:O`;
+const VEHICLE_HEADERS = ["VehicleId", "Make & Model", "License Plate", "Year", "Current Mileage", "Last PMS Date", "Next PMS Date", "Next PMS Mileage", "Registration Expiry", "Insurance Expiry", "Status", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"];
 
 async function getSpreadsheetId(): Promise<string> {
   return await getDatabaseSpreadsheetId();
@@ -76,10 +80,34 @@ function generateVehicleId(rows: unknown[][]): string {
   });
   return `VEH-${max + 1}`;
 }
+function nextVehicleId(rows: unknown[][]): string {
+  let max = 0;
+  for (const row of rows) {
+    const match = /^VEH-(\d+)(?:~r(\d+))?$/i.exec(String(row[0] ?? "").trim());
+    if (match) max = Math.max(max, Number(match[1]), Number(match[2] ?? 0));
+  }
+  return `VEH-${max + 1}`;
+}
 export async function addVehicle(
   payload: CreateVehiclePayload,
   userId = "",
 ): Promise<Vehicle> {
+  if (isPostgresBackend()) return writeMasterData(VEHICLES_SHEET, async () => {
+    const makeAndModel = payload.makeAndModel.trim();
+    const licensePlate = payload.licensePlate.trim();
+    if (!makeAndModel) throw new Error("Make & Model is required.");
+    if (!licensePlate) throw new Error("License Plate is required.");
+    const existing = await masterDataRows(VEHICLES_RANGE);
+    const requested = String(payload.vehicleId ?? "").trim();
+    if (requested && existing.some(row => row[0] === requested)) throw new Error(`Vehicle ID "${requested}" already exists.`);
+    const vehicleId = requested || nextVehicleId(existing);
+    const now = new Date().toISOString();
+    const values = [vehicleId, makeAndModel, licensePlate, payload.year || "", payload.currentMileage || "", payload.lastPmsDate || "", payload.nextPmsDate || "", payload.nextPmsMileage || "", payload.registrationExpiry || "", payload.insuranceExpiry || "", payload.status || "active", userId, now, userId, now];
+    await upsertSheetRows(VEHICLES_SHEET, VEHICLE_HEADERS, [values]);
+    const saved = (await getVehicles()).find(vehicle => vehicle.vehicleId === vehicleId);
+    if (!saved) throw new Error("Vehicle was not saved.");
+    return saved;
+  }, userId);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getSpreadsheetId();
@@ -160,6 +188,14 @@ export async function updateVehicle(
   payload: UpdateVehiclePayload,
   userId = "",
 ): Promise<Vehicle> {
+  if (isPostgresBackend()) return writeMasterData(VEHICLES_SHEET, async () => {
+    const current = (await getVehicles()).find(vehicle => vehicle.vehicleId === vehicleId);
+    if (!current) throw new Error(`Vehicle "${vehicleId}" not found.`);
+    const updated = { ...current, ...payload, updatedBy: userId || current.updatedBy, updatedAt: new Date().toISOString() };
+    const values = [vehicleId, updated.makeAndModel, updated.licensePlate, updated.year || "", updated.currentMileage || "", updated.lastPmsDate || "", updated.nextPmsDate || "", updated.nextPmsMileage || "", updated.registrationExpiry || "", updated.insuranceExpiry || "", updated.status, current.createdBy || "", current.createdAt || "", updated.updatedBy || "", updated.updatedAt];
+    await upsertSheetRows(VEHICLES_SHEET, VEHICLE_HEADERS, [values]);
+    return updated;
+  }, userId);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getSpreadsheetId();
@@ -235,6 +271,8 @@ export async function updateVehicle(
 }
 
 export async function deleteVehicle(vehicleId: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(VEHICLES_SHEET, () =>
+    deleteMasterRecord("delete from aic.vehicles where vehicle_id = $1 returning vehicle_id", vehicleId, "Vehicle"));
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getSpreadsheetId();
