@@ -1,0 +1,93 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Staging integration test. */
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { createHarness, usePostgresStaging, closePool, run } = require('./lib/ts-harness.cjs');
+
+if (!usePostgresStaging()) throw new Error('Staging database configuration required.');
+const harness = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined }) } });
+const db = harness.load('src/lib/db/postgres.ts');
+const departments = harness.load('src/lib/departmentSheets.ts');
+const contacts = harness.load('src/lib/companyContactSheets.ts');
+const actor = 'test:master-data';
+const marker = randomUUID();
+const rollback = new Error('rollback');
+async function inRolledBack(work) {
+  await assert.rejects(db.inTransaction(actor, async () => {
+    await work();
+    throw rollback;
+  }), error => error === rollback || (() => { throw error; })());
+}
+
+run('master-data-postgres', [
+  ['rekeyed IDs reserve the original number and import row suffix', async () => {
+    assert.equal(contacts.nextContactId([['cont_25~r26']]), 'cont_27');
+    assert.equal(contacts.nextContactId([['cont_30'], ['cont_25~r26']]), 'cont_31');
+  }],
+  ['contact writes isolate the rekeyed primary key and preserve its sibling', () => inRolledBack(async () => {
+    const original = (await contacts.getCompanyContacts()).find(row => row.contactId === 'cont_25~r26');
+    assert.ok(original);
+    const get = id => db.txQuery('select full_name, updated_by from aic.company_contacts where contact_id = $1', [id]);
+    const [sibling] = await get('cont_25');
+    const edited = await contacts.updateCompanyContactInSheets({ id: original.id, fullName: marker });
+    assert.equal(edited.contactId, original.contactId);
+    assert.equal((await get(original.contactId))[0]?.updated_by, actor);
+    assert.equal((await get(original.contactId))[0]?.full_name, marker);
+    await contacts.deleteCompanyContactFromSheets(original.id);
+    assert.equal((await get(original.contactId)).length, 0);
+    assert.ok(JSON.stringify((await get('cont_25'))[0]) === JSON.stringify(sibling));
+    const created = await contacts.addCompanyContact({ contactId: '', companyId: '', fullName: marker, email: '', phone: '0123', isPrimary: false });
+    const [saved] = await db.txQuery('select created_by, phone from aic.company_contacts where contact_id = $1', [created.contactId]);
+    assert.equal(saved.created_by, actor);
+    assert.equal(saved.phone, '0123');
+  })],
+  ['contact edit, deletion and creation rolled back', async () => {
+    const [{ rekeyed, scratch }] = await db.dbQuery('select count(*) filter (where contact_id = $1)::int rekeyed, count(*) filter (where full_name = $2)::int scratch from aic.company_contacts', ['cont_25~r26', marker]);
+    assert.equal(rekeyed, 1);
+    assert.equal(scratch, 0);
+  }],
+  ['an imported orphan link survives unrelated edits and a failed unlink rolls back the entire edit', () => inRolledBack(async () => {
+    const [fixture] = await db.txQuery("select contact_id from aic.company_contacts where company_id is null and import_raw->>'CompanyId' is not null limit 1");
+    assert.ok(fixture);
+    const byKey = async () => (await contacts.getCompanyContacts()).find(row => row.contactId === fixture.contact_id);
+    const original = await byKey();
+    const edited = await contacts.updateCompanyContactInSheets({ id: original.id, companyId: original.companyId, fullName: marker });
+    assert.equal(edited.fullName, marker);
+    await assert.rejects(contacts.updateCompanyContactInSheets({ id: original.id, companyId: '', fullName: marker + '-clear' }), /imported company link cannot be cleared/);
+    const after = await byKey();
+    assert.ok(after.companyId === original.companyId);
+    assert.equal(after.fullName, marker);
+  })],
+  ...[
+    ['paymentTermSheets', 'getPaymentTerms', 'payment_terms'],
+    ['miscellaneousSheets', 'getAllMiscellaneous', 'miscellaneous'],
+    ['vehicleSheets', 'getVehicles', 'vehicles'],
+    ['customerPriceSheets', 'getCustomerPricesOnly', 'customer_prices'],
+    ['companyContactSheets', 'getCompanyContacts', 'company_contacts'],
+    ['locationAddressSheets', 'getLocationAddresses', 'location_addresses'],
+    ['userApproverSheets', 'getUserApprovers', 'user_approvers'],
+  ].map(([module, reader, table]) => [reader, async () => {
+    const records = await harness.load(`src/lib/${module}.ts`)[reader]();
+    const [{ count }] = await db.dbQuery(`select count(*)::int as count from aic.${table}`);
+    assert.equal(records.length, count);
+  }]),
+  ['departments read count, create, update and delete', () => inRolledBack(async () => {
+    const all = await departments.getDepartments();
+    const [{ count }] = await db.txQuery('select count(*)::int as count from aic.departments');
+    assert.equal(all.length, count);
+    const created = await departments.addDepartment({ departmentName: marker });
+    assert.equal(created.departmentName, marker);
+    assert.deepEqual(await departments.getDepartmentById(created.departmentId), created);
+    const changed = await departments.updateDepartment(created.departmentId, { departmentName: marker + '-edited' });
+    assert.equal(changed.departmentName, marker + '-edited');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.departments where department_id = $1', [created.departmentId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await departments.deleteDepartment(created.departmentId);
+    assert.equal(await departments.getDepartmentById(created.departmentId), null);
+    await departments.addDepartment({ departmentName: marker });
+  })],
+  ['department create rolled back', async () => {
+    const [{ count }] = await db.dbQuery('select count(*)::int as count from aic.departments where department_name = $1', [marker]);
+    assert.equal(count, 0);
+  }],
+]).finally(closePool);

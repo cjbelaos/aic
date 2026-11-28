@@ -57,11 +57,28 @@ const jsonText = (s) => { if (!/^[[{]/.test(s)) return undefined; try { return J
 const normalize = (value) => JSON.parse(JSON.stringify(value, (k, v) => {
   if (typeof v === 'string' && jsonText(v) !== undefined) return jsonText(v);
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(v)) return v.replace('Z', '.000Z');
-  if ((k === 'latitude' || k === 'longitude') && typeof v === 'number') return Math.round(v * 1e6) / 1e6;
   return v;
 }));
 
-async function compare(label, run, { key, ignore = [] } = {}) {
+function matchCoordinatePrecision(tab, expected, actual, key) {
+  const [headers, ...formatted] = snapshot[tab].formatted;
+  const byId = new Map(formatted.map(row => [String(row[0]), row]));
+  for (const [index, sheet] of expected.entries()) {
+    const pg = actual[index];
+    if (!pg || pg[key] !== sheet[key]) continue;
+    for (const field of ['latitude', 'longitude']) {
+      if (typeof sheet[field] !== 'number' || typeof pg[field] !== 'number') continue;
+      const cell = String(byId.get(sheet[key])?.[headers.indexOf(field === 'latitude' ? 'Latitude' : 'Longitude')] ?? '').trim();
+      const decimal = /^[+-]?\d+(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(cell);
+      assert.ok(decimal && Number(cell) === sheet[field], `Unexpected ${field} format for ${sheet[key]}`);
+      const places = Math.max(0, (decimal[1]?.length ?? 0) - Number(decimal[2] ?? 0));
+      pg[field] = Number(pg[field].toFixed(places));
+      if (pg[field] !== sheet[field]) console.log(`${sheet[key]}: ${places} decimals`);
+    }
+  }
+}
+
+async function compare(label, run, { key, ignore = [], coordinateTab } = {}) {
   delete process.env.DATA_BACKEND;
   const sheet = normalize(await run());
   process.env.DATA_BACKEND = 'postgres';
@@ -70,6 +87,7 @@ async function compare(label, run, { key, ignore = [] } = {}) {
   const strip = (rows) => rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !ignore.includes(k))));
   const a = canonical(strip(sheet)); const b = canonical(strip(db)); // object key order is not significant
   if (key) { a.sort((x, y) => String(x[key]).localeCompare(String(y[key]))); b.sort((x, y) => String(x[key]).localeCompare(String(y[key]))); }
+  if (coordinateTab) matchCoordinatePrecision(coordinateTab, a, b, key);
   const firstDiff = a.findIndex((r, i) => JSON.stringify(r) !== JSON.stringify(b[i]));
   if (a.length !== b.length || firstDiff >= 0) {
     const i = firstDiff >= 0 ? firstDiff : Math.min(a.length, b.length);
@@ -81,8 +99,35 @@ async function compare(label, run, { key, ignore = [] } = {}) {
 
 async function main() {
   try {
-    await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'] });
-    await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'] });
+    await compare('departments', () => load('src/lib/departmentSheets.ts').getDepartments(), { key: 'departmentId' });
+    await compare('payment terms', () => load('src/lib/paymentTermSheets.ts').getPaymentTerms(), { key: 'paymentTermId' });
+    await compare('miscellaneous', () => load('src/lib/miscellaneousSheets.ts').getAllMiscellaneous(), { key: 'code' });
+    await compare('vehicles', () => load('src/lib/vehicleSheets.ts').getVehicles(), { key: 'vehicleId' });
+    await compare('customer prices', () => load('src/lib/customerPriceSheets.ts').getCustomerPricesOnly(), { key: 'customerProductPriceId' });
+    // Validate the only permitted correction before comparing every field at every position.
+    delete process.env.DATA_BACKEND;
+    const contacts = load('src/lib/companyContactSheets.ts');
+    const expectedContacts = await contacts.getCompanyContacts();
+    const rekey = { row: 26, sheets: 'cont_25', pg: 'cont_25~r26' };
+    const corrected = expectedContacts[rekey.row - 2];
+    assert.equal(corrected?.contactId, rekey.sheets);
+    corrected.contactId = rekey.pg;
+    process.env.DATA_BACKEND = 'postgres';
+    const actualContacts = await contacts.getCompanyContacts();
+    assert.equal(actualContacts.length, expectedContacts.length);
+    expectedContacts.forEach((expected, index) => {
+      const actual = actualContacts[index];
+      for (const field of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+        assert.ok(Object.hasOwn(expected, field) && Object.hasOwn(actual, field) && expected[field] === actual[field],
+          `company contacts: snapshot row ${index + 2} (${expected.contactId}) differs in ${field}`);
+      }
+    });
+    delete process.env.DATA_BACKEND;
+    console.log(`ok   company contacts: ${actualContacts.length} matching records including one approved rekey`);
+    await compare('location addresses', () => load('src/lib/locationAddressSheets.ts').getLocationAddresses(), { key: 'locationId', coordinateTab: 'LocationAddresses' });
+    await compare('user approvers', () => load('src/lib/userApproverSheets.ts').getUserApprovers(), { key: 'configId' });
+    await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
+    await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });
     await compare('supplier products', () => load('src/lib/supplierProductSheets.ts').getSupplierProducts(), { key: 'supplierProductId' });
     await compare('active supplier products', () => load('src/lib/supplierProductSheets.ts').getSupplierProducts({ status: 'active' }), { key: 'supplierProductId' });

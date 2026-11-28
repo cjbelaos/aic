@@ -1,3 +1,4 @@
+import { masterDataRows } from "@/lib/masterDataRows";
 import crypto from "crypto";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import type { UserApprover } from "@/types/userApprover";
@@ -20,13 +21,7 @@ function parseId(value: string): number {
 export async function getUserApprovers(
   approvalType?: string,
 ): Promise<UserApprover[]> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: APPROVERS_RANGE,
-  });
-  const rows = res.data.values || [];
+  const rows = await masterDataRows(APPROVERS_RANGE);
   let approvers = rows
     .map(
       (row): UserApprover => ({

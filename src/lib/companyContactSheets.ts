@@ -1,3 +1,6 @@
+import { masterDataRows } from "@/lib/masterDataRows";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import {
   CompanyContact,
@@ -25,8 +28,8 @@ function getRowFromId(id: string): number {
 export function nextContactId(rows: unknown[][]): string {
   let max = 0;
   for (const row of rows) {
-    const match = /^cont_(\d+)$/i.exec(String(row[0] ?? "").trim());
-    if (match) max = Math.max(max, Number(match[1]));
+    const match = /^cont_(\d+)(?:~r(\d+))?$/i.exec(String(row[0] ?? "").trim());
+    if (match) max = Math.max(max, Number(match[1]), Number(match[2] ?? 0));
   }
   return `cont_${max + 1}`;
 }
@@ -44,15 +47,7 @@ function forceText(value: string): string {
 
 export async function getCompanyContacts(): Promise<CompanyContact[]> {
   try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: CONTACTS_RANGE,
-    });
-
-    const rows = response.data.values;
+    const rows = await masterDataRows(CONTACTS_RANGE);
 
     if (!rows || rows.length === 0) {
       return [];
@@ -88,6 +83,15 @@ export async function getCompanyContactsByCompany(
 export async function addCompanyContact(
   payload: CreateCompanyContactPayload,
 ): Promise<CompanyContact> {
+  if (isPostgresBackend()) return writeMasterData(CONTACTS_SHEET, async () => {
+    const rows = await masterDataRows(CONTACTS_RANGE);
+    const contactId = payload.contactId || nextContactId(rows);
+    await txQuery(
+      "insert into aic.company_contacts (contact_id, company_id, full_name, email, phone, is_primary) values ($1, $2, $3, $4, $5, $6)",
+      [contactId, payload.companyId || null, payload.fullName, payload.email || null, payload.phone || null, payload.isPrimary],
+    );
+    return findSavedContact(contactId);
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -137,9 +141,40 @@ export async function addCompanyContact(
   }
 }
 
+async function findSavedContact(contactId: string): Promise<CompanyContact> {
+  const saved = (await getCompanyContacts()).find(contact => contact.contactId === contactId);
+  if (!saved) throw new Error("Company contact not found.");
+  return saved;
+}
+
+async function resolveContact(id: string): Promise<CompanyContact> {
+  const contact = (await getCompanyContacts()).find(row => row.id === id);
+  if (!contact) throw new Error("Company contact not found.");
+  return contact;
+}
+
 export async function updateCompanyContactInSheets(
   payload: UpdateCompanyContactPayload,
 ): Promise<CompanyContact> {
+  if (isPostgresBackend()) return writeMasterData(CONTACTS_SHEET, async () => {
+    const current = await resolveContact(payload.id);
+    const contactId = payload.contactId ?? current.contactId;
+    await txQuery(
+      `update aic.company_contacts set contact_id = $2,
+         company_id = case when $3::text is null then company_id else nullif($3, '') end,
+         full_name = coalesce($4, full_name), email = coalesce($5, email),
+         phone = coalesce($6, phone), is_primary = coalesce($7, is_primary)
+       where contact_id = $1`,
+      [current.contactId, contactId, payload.companyId === current.companyId ? null : payload.companyId,
+        payload.fullName, payload.email, payload.phone, payload.isPrimary],
+    );
+    const saved = await findSavedContact(contactId);
+    if (payload.companyId !== undefined && saved.companyId !== payload.companyId) {
+      // PostgreSQL: import_raw is immutable. See the orphan-link decision in the migration report.
+      throw new Error("This imported company link cannot be cleared. Assign an existing company instead.");
+    }
+    return saved;
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -219,6 +254,10 @@ async function getSheetTabId(
 export async function deleteCompanyContactFromSheets(
   id: string,
 ): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(CONTACTS_SHEET, async () => {
+    const current = await resolveContact(id);
+    await deleteMasterRecord("delete from aic.company_contacts where contact_id = $1 returning contact_id", current.contactId, "Company contact");
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();

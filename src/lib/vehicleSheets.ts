@@ -1,3 +1,4 @@
+import { masterDataRows } from "@/lib/masterDataRows";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import {
   Vehicle,
@@ -20,13 +21,7 @@ function parseStatus(value: string | undefined): "active" | "inactive" {
 
 export async function getVehicles(): Promise<Vehicle[]> {
   try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getSpreadsheetId();
-    const res = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: VEHICLES_RANGE,
-    });
-    const rows = res.data.values || [];
+    const rows = await masterDataRows(VEHICLES_RANGE);
     return rows
       .map((row) => ({
         vehicleId: String(row[0] ?? "").trim(),

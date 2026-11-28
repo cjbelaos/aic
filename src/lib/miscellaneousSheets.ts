@@ -1,3 +1,4 @@
+import { masterDataRows } from "@/lib/masterDataRows";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import type {
   Miscellaneous,
@@ -13,13 +14,7 @@ async function getSpreadsheetId(): Promise<string> {
 }
 
 export async function getAllMiscellaneous(): Promise<Miscellaneous[]> {
-  const spreadsheetId = await getSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE,
-  });
-  const rows = res.data.values || [];
+  const rows = await masterDataRows(RANGE);
   return rows
     .map((row) => ({
       code: (row[0] || "").toString().trim(),

@@ -1,3 +1,4 @@
+import { masterDataRows } from "@/lib/masterDataRows";
 import { getCompanies } from "@/lib/companySheets";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { getProducts } from "@/lib/productSheets";
@@ -26,10 +27,8 @@ function toRow(p: CustomerPrice): Array<string | number> {
 
 /** Canonical customer-price read. */
 export async function getCustomerPricesOnly(): Promise<CustomerPrice[]> {
-  const sheets = await getSheetsClient(); const spreadsheetId = await getDatabaseSpreadsheetId();
   try {
-    const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE });
-    return (response.data.values ?? []).map(fromRow).filter((p) => p.customerProductPriceId);
+    return (await masterDataRows(RANGE)).map(fromRow).filter((p) => p.customerProductPriceId);
   } catch (error) {
     if (isMissingSheetError(error)) return [];
     throw error;

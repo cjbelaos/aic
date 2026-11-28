@@ -1,3 +1,4 @@
+import { masterDataRows } from "@/lib/masterDataRows";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import {
   LocationAddress,
@@ -47,15 +48,7 @@ function parseOptionalNumber(value: unknown): number | undefined {
 
 export async function getLocationAddresses(): Promise<LocationAddress[]> {
   try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: LOCATION_ADDRESSES_RANGE,
-    });
-
-    const rows = response.data.values || [];
+    const rows = await masterDataRows(LOCATION_ADDRESSES_RANGE);
 
     return rows
       .map((row, index): LocationAddress => {
@@ -367,10 +360,11 @@ async function withSheetWriteQuotaRetry<T>(fn: () => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await fn();
-    } catch (error: any) {
+    } catch (error) {
+      const quotaError = error as { response?: { status?: number }; message?: string } | null;
       const isQuota =
-        error?.response?.status === 429 ||
-        /quota/i.test(String(error?.message || ""));
+        quotaError?.response?.status === 429 ||
+        /quota/i.test(String(quotaError?.message || ""));
       if (!isQuota) throw error;
       if (attempt < 2) await sleep(70_000 * (attempt + 1));
     }
