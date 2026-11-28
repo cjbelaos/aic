@@ -14,6 +14,7 @@ const userApprovers = harness.load('src/lib/userApproverSheets.ts');
 const vehicles = harness.load('src/lib/vehicleSheets.ts');
 const customerPrices = harness.load('src/lib/customerPriceSheets.ts');
 const warehouses = harness.load('src/lib/warehouseSheets.ts');
+const references = harness.load('src/lib/productReferenceSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -26,6 +27,24 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['product category and unit create and update by key', () => inRolledBack(async () => {
+    const [{ maxCategory }] = await db.txQuery("select coalesce(max((regexp_match(product_category_id, '^PCAT-(\\d+)'))[1]::int), 0) as \"maxCategory\" from aic.product_categories");
+    const [{ maxUnit }] = await db.txQuery("select coalesce(max((regexp_match(unit_id, '^UNIT-(\\d+)'))[1]::int), 0) as \"maxUnit\" from aic.product_units");
+    await db.txQuery('insert into aic.product_categories (product_category_id, category_code, category_name, status) values ($1, $2, $3, $4)', [`PCAT-${maxCategory + 100}~r${maxCategory + 101}`, marker.slice(0, 8) + 'X', marker, 'active']);
+    await db.txQuery('insert into aic.product_units (unit_id, unit_code, unit_name, status) values ($1, $2, $3, $4)', [`UNIT-${maxUnit + 100}~r${maxUnit + 101}`, marker.slice(0, 8) + 'X', marker, 'active']);
+    const category = await references.addProductCategory({ categoryCode: marker.slice(0, 8), categoryName: marker, status: 'active', requiresSerial: true, trackInventory: false });
+    const unit = await references.addProductUnit({ unitCode: marker.slice(0, 8), unitName: marker, status: 'active' });
+    assert.equal(category.productCategoryId, `PCAT-${String(maxCategory + 102).padStart(6, '0')}`);
+    assert.equal(unit.unitId, `UNIT-${String(maxUnit + 102).padStart(6, '0')}`);
+    assert.equal((await references.updateProductCategory(category.productCategoryId, { categoryName: marker + '-edited' })).categoryName, marker + '-edited');
+    assert.equal((await references.updateProductUnit(unit.unitId, { unitName: marker + '-edited' })).unitName, marker + '-edited');
+    const [catAudit] = await db.txQuery('select created_by, updated_by from aic.product_categories where product_category_id = $1', [category.productCategoryId]);
+    const [unitAudit] = await db.txQuery('select created_by, updated_by from aic.product_units where unit_id = $1', [unit.unitId]);
+    assert.equal(catAudit.created_by, actor);
+    assert.equal(catAudit.updated_by, actor);
+    assert.equal(unitAudit.created_by, actor);
+    assert.equal(unitAudit.updated_by, actor);
+  })],
   ['warehouse create, update and activation by business key', () => inRolledBack(async () => {
     const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(warehouse_id, '^WH-(\\d+)'))[1]::int), 0) as max from aic.warehouses");
     const rekeyNumber = Number(max) + 100;
