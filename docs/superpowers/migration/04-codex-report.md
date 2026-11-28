@@ -23,6 +23,7 @@ All 27 expanded parity comparisons passed with the approved coordinate rule. The
 - Warehouses, §4. Added PostgreSQL create, edit and activation by business key while resolving the page's row-based ID through ordered rows. A rolled-back rekey fixture verifies highest-ID allocation and audit stamps.
 - Product references, §4. Added PostgreSQL category and unit creation and editing by business key. Rolled-back rekey fixtures verify both ID allocators and audit stamps.
 - Products, §4. Added PostgreSQL create, edit and deactivate by product key. Reads and validation run under the product advisory lock. A rolled-back rekey fixture verifies ID allocation, exact selling price and audit stamps.
+- Supplier products, §4. Added PostgreSQL create, edit and deactivate by supplier-product key. A rolled-back rekey fixture verifies ID allocation, exact unit cost and audit stamps.
 
 - Company contacts, ?1a. Exposed the imported primary key for row 26 and compared every other field exactly.
 - Location addresses, ?1b and ?2B. Replaced six-decimal coordinate rounding with snapshot display precision for all coordinate comparisons. LOC-5 matched at seven decimals.

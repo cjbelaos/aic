@@ -2,6 +2,8 @@ import { getCompanies } from "@/lib/companySheets";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { getProductsOnly } from "@/lib/productSheets";
 import { isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { bool, col, iso, ref, sheetRows } from "@/lib/db/sheetRows";
 import {
   isMissingSheetError,
@@ -18,6 +20,14 @@ import type {
 
 export const SUPPLIER_PRODUCTS_SHEET = "SupplierProducts";
 const RANGE = `${SUPPLIER_PRODUCTS_SHEET}!A2:M`;
+const SUPPLIER_HEADERS = ["SupplierProductId", "ProductId", "SupplierId", "SupplierProductCode", "SupplierProductName", "SupplierDescription", "CostPerUnit", "IsPreferredSupplier", "Status", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"];
+function nextPostgresSupplierId(ids: string[]): string {
+  const max = ids.reduce((n, id) => {
+    const match = /^SP-(\d+)(?:~r(\d+))?$/i.exec(id);
+    return match ? Math.max(n, Number(match[1]), Number(match[2] ?? 0)) : n;
+  }, 0);
+  return `SP-${String(max + 1).padStart(6, "0")}`;
+}
 
 function fromRow(row: unknown[]): SupplierProduct {
   return {
@@ -53,13 +63,23 @@ export async function getSupplierProducts(filters?: { productId?: string; suppli
 }
 
 async function validateReferences(payload: CreateSupplierProductPayload): Promise<void> {
-  const [products, companies] = await Promise.all([getProductsOnly(), getCompanies()]);
+  const [products, companies] = isPostgresBackend()
+    ? [await getProductsOnly(), await getCompanies()]
+    : await Promise.all([getProductsOnly(), getCompanies()]);
   if (!products.some((p) => p.productId === payload.productId)) throw new Error(`Product "${payload.productId}" was not found in Products.`);
   const supplier = companies.find((c) => c.companyId === payload.supplierId);
   if (!supplier || !["Supplier", "Both"].includes(supplier.companyType)) throw new Error(`Supplier "${payload.supplierId}" was not found.`);
 }
 
 export async function addSupplierProduct(payload: CreateSupplierProductPayload, actor: string): Promise<SupplierProduct> {
+  if (isPostgresBackend()) return writeMasterData(SUPPLIER_PRODUCTS_SHEET, async () => {
+    await validateReferences(payload);
+    const existing = await getSupplierProducts();
+    if (payload.isPreferredSupplier && existing.some(p => p.productId === payload.productId && p.status === "active" && p.isPreferredSupplier)) throw new Error("This product already has an active preferred supplier.");
+    const record: SupplierProduct = { ...payload, supplierProductName: payload.supplierProductName.trim(), supplierProductId: nextPostgresSupplierId(existing.map(p => p.supplierProductId)), createdAt: new Date().toISOString(), createdBy: actor };
+    await upsertSheetRows(SUPPLIER_PRODUCTS_SHEET, SUPPLIER_HEADERS, [toRow(record)]);
+    return record;
+  }, actor);
   await validateReferences(payload);
   const existing = await getSupplierProducts();
   if (payload.isPreferredSupplier && existing.some((p) => p.productId === payload.productId && p.status === "active" && p.isPreferredSupplier)) {
@@ -73,6 +93,16 @@ export async function addSupplierProduct(payload: CreateSupplierProductPayload, 
 }
 
 export async function updateSupplierProduct(payload: UpdateSupplierProductPayload, actor: string): Promise<SupplierProduct> {
+  if (isPostgresBackend()) return writeMasterData(SUPPLIER_PRODUCTS_SHEET, async () => {
+    const existing = await getSupplierProducts();
+    const current = existing.find(p => p.supplierProductId === payload.supplierProductId);
+    if (!current) throw new Error(`Supplier product "${payload.supplierProductId}" was not found.`);
+    const updated: SupplierProduct = { ...current, ...payload, updatedAt: new Date().toISOString(), updatedBy: actor };
+    await validateReferences(updated);
+    if (updated.isPreferredSupplier && updated.status === "active" && existing.some(p => p.supplierProductId !== updated.supplierProductId && p.productId === updated.productId && p.status === "active" && p.isPreferredSupplier)) throw new Error("This product already has an active preferred supplier.");
+    await upsertSheetRows(SUPPLIER_PRODUCTS_SHEET, SUPPLIER_HEADERS, [toRow(updated)]);
+    return updated;
+  }, actor);
   const existing = await getSupplierProducts();
   const current = existing.find((p) => p.supplierProductId === payload.supplierProductId);
   if (!current) throw new Error(`Supplier product "${payload.supplierProductId}" was not found.`);

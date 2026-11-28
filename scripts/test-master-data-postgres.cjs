@@ -16,6 +16,7 @@ const customerPrices = harness.load('src/lib/customerPriceSheets.ts');
 const warehouses = harness.load('src/lib/warehouseSheets.ts');
 const references = harness.load('src/lib/productReferenceSheets.ts');
 const products = harness.load('src/lib/productSheets.ts');
+const supplierProducts = harness.load('src/lib/supplierProductSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -28,6 +29,22 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['supplier product create and update by key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(supplier_product_id, '^SP-(\\d+)'))[1]::int), 0) as max from aic.supplier_products");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.supplier_products (supplier_product_id, supplier_product_name, cost_per_unit) values ($1, $2, $3)', [`SP-${rekeyNumber}~r${rekeyNumber + 1}`, marker, 1]);
+    const [product] = await db.txQuery('select product_id from aic.products order by source_row limit 1');
+    const [supplier] = await db.txQuery("select company_id from aic.companies where company_type in ('Supplier', 'Both') order by source_row limit 1");
+    const created = await supplierProducts.addSupplierProduct({ productId: product.product_id, supplierId: supplier.company_id, supplierProductCode: marker.slice(0, 8), supplierProductName: marker, costPerUnit: 123.45, isPreferredSupplier: false, status: 'active' }, actor);
+    assert.equal(created.supplierProductId, `SP-${String(rekeyNumber + 2).padStart(6, '0')}`);
+    const updated = await supplierProducts.updateSupplierProduct({ supplierProductId: created.supplierProductId, costPerUnit: 234.56 }, actor);
+    assert.equal(updated.costPerUnit, 234.56);
+    const [saved] = await db.txQuery('select cost_per_unit::text cost, created_by, updated_by from aic.supplier_products where supplier_product_id = $1', [created.supplierProductId]);
+    assert.equal(Number(saved.cost), 234.56);
+    assert.equal(saved.created_by, actor);
+    assert.equal(saved.updated_by, actor);
+    assert.equal((await supplierProducts.deactivateSupplierProduct(created.supplierProductId, actor)).status, 'inactive');
+  })],
   ['product create and update by key', () => inRolledBack(async () => {
     const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(product_id, '^PROD-(\\d+)'))[1]::int), 0) as max from aic.products");
     const rekeyNumber = Number(max) + 100;
