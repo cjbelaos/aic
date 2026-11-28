@@ -15,6 +15,7 @@ const vehicles = harness.load('src/lib/vehicleSheets.ts');
 const customerPrices = harness.load('src/lib/customerPriceSheets.ts');
 const warehouses = harness.load('src/lib/warehouseSheets.ts');
 const references = harness.load('src/lib/productReferenceSheets.ts');
+const products = harness.load('src/lib/productSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -27,6 +28,23 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['product create and update by key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(product_id, '^PROD-(\\d+)'))[1]::int), 0) as max from aic.products");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.products (product_id, product_code, product_name) values ($1, $2, $3)', [`PROD-${rekeyNumber}~r${rekeyNumber + 1}`, marker.slice(0, 8) + 'X', marker]);
+    const category = (await references.getProductCategories()).find(row => row.status === 'active');
+    const unit = (await references.getProductUnits()).find(row => row.status === 'active');
+    const payload = { productCode: marker.slice(0, 8), productName: marker, productCategoryId: category.productCategoryId, unitId: unit.unitId, defaultSellingPrice: 123.45, status: 'active' };
+    const created = await products.addProduct(payload, actor);
+    assert.equal(created.productId, `PROD-${String(rekeyNumber + 2).padStart(6, '0')}`);
+    const updated = await products.updateProduct({ productId: created.productId, defaultSellingPrice: 234.56 }, actor);
+    assert.equal(updated.defaultSellingPrice, 234.56);
+    const [saved] = await db.txQuery('select default_selling_price::text amount, created_by, updated_by from aic.products where product_id = $1', [created.productId]);
+    assert.equal(Number(saved.amount), 234.56);
+    assert.equal(saved.created_by, actor);
+    assert.equal(saved.updated_by, actor);
+    assert.equal((await products.deactivateProduct(created.productId, actor)).status, 'inactive');
+  })],
   ['product category and unit create and update by key', () => inRolledBack(async () => {
     const [{ maxCategory }] = await db.txQuery("select coalesce(max((regexp_match(product_category_id, '^PCAT-(\\d+)'))[1]::int), 0) as \"maxCategory\" from aic.product_categories");
     const [{ maxUnit }] = await db.txQuery("select coalesce(max((regexp_match(unit_id, '^UNIT-(\\d+)'))[1]::int), 0) as \"maxUnit\" from aic.product_units");

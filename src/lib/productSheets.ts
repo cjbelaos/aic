@@ -2,12 +2,22 @@ import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { generateProductCode } from "@/lib/productCodeGenerator";
 import { getProductCategories, getProductUnits } from "@/lib/productReferenceSheets";
 import { isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { col, iso, ref, sheetRows } from "@/lib/db/sheetRows";
 import { isMissingSheetError, nextStableId, parseSheetNumber, rowNumberFromStableId } from "@/lib/sheets.utils";
 import type { CreateProductRecordPayload, ProductRecord, UpdateProductRecordPayload } from "@/types/product-record";
 
 export const PRODUCTS_SHEET = "Products";
 const RANGE = `${PRODUCTS_SHEET}!A2:K`;
+const PRODUCT_HEADERS = ["ProductId", "ProductCode", "ProductName", "ProductCategoryId", "UnitId", "DefaultSellingPrice", "Status", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"];
+function nextPostgresProductId(ids: string[]): string {
+  const max = ids.reduce((n, id) => {
+    const match = /^PROD-(\d+)(?:~r(\d+))?$/i.exec(id);
+    return match ? Math.max(n, Number(match[1]), Number(match[2] ?? 0)) : n;
+  }, 0);
+  return `PROD-${String(max + 1).padStart(6, "0")}`;
+}
 
 function rowToProduct(row: unknown[]): ProductRecord {
   return {
@@ -72,7 +82,14 @@ export async function addProduct(
   payload: CreateProductRecordPayload,
   actor: string,
 ): Promise<ProductRecord> {
-  const [existing, categories, units] = await Promise.all([getProductsOnly(), getProductCategories(), getProductUnits()]);
+  if (isPostgresBackend()) return writeMasterData(PRODUCTS_SHEET, () => saveNewProduct(payload, actor), actor);
+  return saveNewProduct(payload, actor);
+}
+
+async function saveNewProduct(payload: CreateProductRecordPayload, actor: string): Promise<ProductRecord> {
+  const [existing, categories, units] = isPostgresBackend()
+    ? [await getProductsOnly(), await getProductCategories(), await getProductUnits()]
+    : await Promise.all([getProductsOnly(), getProductCategories(), getProductUnits()]);
   if (!categories.some((category) => category.productCategoryId === payload.productCategoryId && category.status === "active")) {
     throw new Error(`Product category "${payload.productCategoryId}" was not found or is inactive.`);
   }
@@ -90,10 +107,16 @@ export async function addProduct(
     ...payload,
     productCode: finalCode,
     productName: payload.productName.trim().toUpperCase(),
-    productId: nextStableId("PROD", existing.map((p) => p.productId)),
+    productId: isPostgresBackend()
+      ? nextPostgresProductId(existing.map(p => p.productId))
+      : nextStableId("PROD", existing.map((p) => p.productId)),
     createdAt: now,
     createdBy: actor,
   };
+  if (isPostgresBackend()) {
+    await upsertSheetRows(PRODUCTS_SHEET, PRODUCT_HEADERS, [productToRow(product)]);
+    return product;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -109,7 +132,14 @@ export async function updateProduct(
   payload: UpdateProductRecordPayload,
   actor: string,
 ): Promise<ProductRecord> {
-  const [existing, categories, units] = await Promise.all([getProductsOnly(), getProductCategories(), getProductUnits()]);
+  if (isPostgresBackend()) return writeMasterData(PRODUCTS_SHEET, () => saveUpdatedProduct(payload, actor), actor);
+  return saveUpdatedProduct(payload, actor);
+}
+
+async function saveUpdatedProduct(payload: UpdateProductRecordPayload, actor: string): Promise<ProductRecord> {
+  const [existing, categories, units] = isPostgresBackend()
+    ? [await getProductsOnly(), await getProductCategories(), await getProductUnits()]
+    : await Promise.all([getProductsOnly(), getProductCategories(), getProductUnits()]);
   const current = existing.find((p) => p.productId === payload.productId);
   if (!current) throw new Error(`Product "${payload.productId}" was not found in Products.`);
   const updated: ProductRecord = {
@@ -128,6 +158,10 @@ export async function updateProduct(
   }
   if (existing.some((p) => p.productId !== updated.productId && p.productCode.toLowerCase() === updated.productCode.toLowerCase())) {
     throw new Error(`Product code "${updated.productCode}" already exists in Products.`);
+  }
+  if (isPostgresBackend()) {
+    await upsertSheetRows(PRODUCTS_SHEET, PRODUCT_HEADERS, [productToRow(updated)]);
+    return updated;
   }
   const row = rowNumberFromStableId(payload.productId, existing.map((p) => p.productId));
   const sheets = await getSheetsClient();
