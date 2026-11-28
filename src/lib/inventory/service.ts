@@ -16,6 +16,7 @@ import {
 } from "@/lib/inventory/sheets";
 import {
   canPerform,
+  checkDrParts,
   checkLines,
   computeBalances,
   dateBeforeOpening,
@@ -89,10 +90,13 @@ function blockedMessage(check: StockCheck, warehouseName: (id: string) => string
   return `Not enough stock at ${warehouseName(line.warehouseId)}: ${product(line.productId)} needs ${line.requested}, ${line.onHand} on hand`;
 }
 
-export async function previewCheck(input: { warehouseId: string; lines: { warehouseId?: string; productId?: string; productCode?: string; quantity: number }[]; exclude?: Exclude }): Promise<StockCheck> {
+/** `date` (DR forms only) skips parts dated before their opening count, as the DR save does. */
+export async function previewCheck(input: { warehouseId: string; lines: { warehouseId?: string; productId?: string; productCode?: string; quantity: number }[]; exclude?: Exclude; date?: string }): Promise<StockCheck> {
   const [{ balances, tracked }, names] = await Promise.all([loadBalances(input.exclude), labels()]);
   const lines = input.lines.map((l) => ({ warehouseId: l.warehouseId, productId: l.productId || names.productIdByCode.get(String(l.productCode ?? "").toLowerCase()) || "", quantity: l.quantity }));
-  return checkLines(balances, input.warehouseId, lines, tracked);
+  return input.date
+    ? checkDrParts(balances, input.warehouseId, lines, tracked, input.date)
+    : checkLines(balances, input.warehouseId, lines, tracked);
 }
 
 /* ── Delivery receipts ─────────────────────────────────────────── */
@@ -129,14 +133,8 @@ export async function guardDrStock(input: {
       names.activeWarehouse,
     );
   if (inputError) throw new InventoryValidationError(inputError);
-  const parts = drCheckLines(items, input.warehouseId);
-  for (const part of parts) {
-    if (part.productId && tracked.has(part.productId) && dateBeforeOpening(balances, part.warehouseId, part.productId, input.date)) {
-      const opening = balances.get(stockKey(part.warehouseId, part.productId))?.openingDate;
-      throw new InventoryBlockedError(`${names.product(part.productId)} cannot be delivered before its opening count date (${opening}) at ${names.warehouse(part.warehouseId)}.`);
-    }
-  }
-  const check = checkLines(balances, input.warehouseId, parts, tracked);
+  // Parts dated before their opening count are skipped: the count already reflects them.
+  const check = checkDrParts(balances, input.warehouseId, drCheckLines(items, input.warehouseId), tracked, input.date);
   const resolved = resolveDocumentStatus({
     requested: RESUBMIT_STATUSES.has(requested) ? "created" : requested,
     check,
