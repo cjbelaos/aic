@@ -20,6 +20,7 @@ All 27 expanded parity comparisons passed with the approved coordinate rule. The
 - User approvers, §5. Added key-based PostgreSQL creation and deletion with an actor-stamped transaction. A rollback test verifies the generated mapping, audit stamp and deletion.
 - Vehicles, §4. Added PostgreSQL create, update and delete by vehicle key. The ID allocator runs under the vehicle advisory lock and reserves both the numeric ID and imported rekey row suffix. A rolled-back fixture verifies the allocation and audit stamps.
 - Customer prices, §8. Added PostgreSQL create, update and deactivate under one advisory lock. Validation reads run serially inside the transaction because concurrent queries on its single client produce a `pg` deprecation warning. A rollback test checks the exact monetary amount, audit stamps and inactive status.
+- Warehouses, §4. Added PostgreSQL create, edit and activation by business key while resolving the page's row-based ID through ordered rows. A rolled-back rekey fixture verifies highest-ID allocation and audit stamps.
 
 - Company contacts, ?1a. Exposed the imported primary key for row 26 and compared every other field exactly.
 - Location addresses, ?1b and ?2B. Replaced six-decimal coordinate rounding with snapshot display precision for all coordinate comparisons. LOC-5 matched at seven decimals.

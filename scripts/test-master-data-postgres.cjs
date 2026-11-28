@@ -13,6 +13,7 @@ const paymentTerms = harness.load('src/lib/paymentTermSheets.ts');
 const userApprovers = harness.load('src/lib/userApproverSheets.ts');
 const vehicles = harness.load('src/lib/vehicleSheets.ts');
 const customerPrices = harness.load('src/lib/customerPriceSheets.ts');
+const warehouses = harness.load('src/lib/warehouseSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -25,6 +26,21 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['warehouse create, update and activation by business key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(warehouse_id, '^WH-(\\d+)'))[1]::int), 0) as max from aic.warehouses");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.warehouses (warehouse_id, company_id, code, name) values ($1, $2, $3, $4)', [`WH-${rekeyNumber}~r${rekeyNumber + 1}`, 'COMP-7', marker.slice(0, 8) + 'X', marker + '-rekey']);
+    const input = { code: marker.slice(0, 8), name: marker, addressLines: 'Test address', cityProvincePostal: 'Test city', contactPersonPhone: '', sortOrder: 0 };
+    const created = await warehouses.addWarehouse(input, actor);
+    assert.equal(created.warehouseId, `WH-${rekeyNumber + 2}`);
+    const updated = await warehouses.updateWarehouse(created.id, { ...input, name: marker + '-edited' }, actor);
+    assert.equal(updated.name, marker + '-edited');
+    const inactive = await warehouses.setWarehouseActive(created.id, false, actor);
+    assert.equal(inactive.active, false);
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.warehouses where warehouse_id = $1', [created.warehouseId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+  })],
   ['customer price amount, audit and deactivate round-trip', () => inRolledBack(async () => {
     const [company] = await db.txQuery("select company_id from aic.companies where company_type in ('Customer', 'Both') order by source_row limit 1");
     const [product] = await db.txQuery('select product_id from aic.products order by source_row limit 1');

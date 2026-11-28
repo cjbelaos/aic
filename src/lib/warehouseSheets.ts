@@ -1,6 +1,8 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { isPostgresBackend } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { nextWarehouseId, validateWarehouse } from "@/lib/warehouseRules";
 import type { Warehouse, WarehouseInput } from "@/types/warehouse";
 
@@ -12,6 +14,7 @@ import type { Warehouse, WarehouseInput } from "@/types/warehouse";
 
 const SHEET = "Warehouses";
 const RANGE = `${SHEET}!A2:M`;
+const WAREHOUSE_HEADERS = ["Warehouse ID", "CompanyId", "Code", "Name", "Address lines", "City / Province / Postal code", "Contact person / phone", "Active status", "Sort order", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"];
 /** Warehouses belong to the operating company; Purchase Order ship-to options filter on it. */
 const OWN_COMPANY_ID = "COMP-7";
 
@@ -63,6 +66,22 @@ function currentRow(values: string[][], id: string): { index: number; old: strin
 
 /** Creates a warehouse with the next automatic `WH-<n>` ID. New warehouses start active. */
 export async function addWarehouse(input: WarehouseInput, actor: string): Promise<Warehouse> {
+  if (isPostgresBackend()) return writeMasterData(SHEET, async () => {
+    const rows = await sheetRowsForRange(RANGE);
+    const existing = rows.map(mapRow).filter(row => row.warehouseId);
+    const error = validateWarehouse(input, existing, undefined);
+    if (error) throw new WarehouseValidationError(error);
+    const now = new Date().toISOString();
+    const max = rows.reduce((n, row) => {
+      const match = /^WH-(\d+)(?:~r(\d+))?$/i.exec(row[0] ?? "");
+      return match ? Math.max(n, Number(match[1]), Number(match[2] ?? 0)) : n;
+    }, 0);
+    const values = [`WH-${max + 1}`, OWN_COMPANY_ID, input.code.trim(), input.name.trim(),
+      input.addressLines.trim(), input.cityProvincePostal.trim(), (input.contactPersonPhone ?? "").trim(),
+      "TRUE", String(Number(input.sortOrder) || 0), actor, now, actor, now];
+    await upsertSheetRows(SHEET, WAREHOUSE_HEADERS, [values]);
+    return mapRow(values, rows.length);
+  }, actor);
   const current = await readRows();
   const existing = current.values.map(mapRow).filter((w) => w.warehouseId);
   const error = validateWarehouse(input, existing, undefined);
@@ -89,6 +108,20 @@ export async function addWarehouse(input: WarehouseInput, actor: string): Promis
 
 /** Updates the editable fields. The Warehouse ID, company, active flag and creation stamp never change here. */
 export async function updateWarehouse(id: string, input: WarehouseInput, actor: string): Promise<Warehouse> {
+  if (isPostgresBackend()) return writeMasterData(SHEET, async () => {
+    const rows = await sheetRowsForRange(RANGE);
+    const { index, old } = currentRow(rows, id);
+    const existing = rows.map(mapRow).filter(row => row.warehouseId);
+    const error = validateWarehouse(input, existing, text(old[0]));
+    if (error) throw new WarehouseValidationError(error);
+    const now = new Date().toISOString();
+    const values = [text(old[0]), text(old[1]) || OWN_COMPANY_ID, input.code.trim(), input.name.trim(),
+      input.addressLines.trim(), input.cityProvincePostal.trim(), (input.contactPersonPhone ?? "").trim(),
+      toBool(old[7]) ? "TRUE" : "FALSE", String(Number(input.sortOrder) || 0),
+      text(old[9]), text(old[10]) || now, actor, now];
+    await upsertSheetRows(SHEET, WAREHOUSE_HEADERS, [values]);
+    return mapRow(values, index - 2);
+  }, actor);
   const current = await readRows();
   const { index, old } = currentRow(current.values, id);
   const existing = current.values.map(mapRow).filter((w) => w.warehouseId);
@@ -116,6 +149,16 @@ export async function updateWarehouse(id: string, input: WarehouseInput, actor: 
 
 /** Deactivates or reactivates a warehouse. The row is kept so its history stays intact. */
 export async function setWarehouseActive(id: string, active: boolean, actor: string): Promise<Warehouse> {
+  if (isPostgresBackend()) return writeMasterData(SHEET, async () => {
+    const rows = await sheetRowsForRange(RANGE);
+    const { index, old } = currentRow(rows, id);
+    const updated = [...old];
+    updated[7] = active ? "TRUE" : "FALSE";
+    updated[11] = actor;
+    updated[12] = new Date().toISOString();
+    await upsertSheetRows(SHEET, WAREHOUSE_HEADERS, [updated]);
+    return mapRow(updated, index - 2);
+  }, actor);
   const current = await readRows();
   const { index, old } = currentRow(current.values, id);
   const now = new Date().toISOString();
