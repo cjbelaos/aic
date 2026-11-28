@@ -1259,7 +1259,8 @@ export default function DeliveryReleasePage() {
       };
 
       const res = await deliveryService.createAndPopulateSheet(payload);
-      if (res.contractReleaseError) toast.error(res.contractReleaseError);
+      // Stays until dismissed: a missed contract release must not vanish with the toast.
+      if (res.contractReleaseError) toast.error(res.contractReleaseError, { duration: Infinity, closeButton: true });
       if (res.status === "pending_approval") {
         // Held for a manager: no print, no contract release until approved.
         toast.success("Sent for approval. It can be printed, and any contract release counts, once a manager approves it.");

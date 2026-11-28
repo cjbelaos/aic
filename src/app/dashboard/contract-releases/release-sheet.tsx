@@ -86,6 +86,9 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
       })),
   );
   const [saving, setSaving] = useState(false);
+  // Set when the DR saved but its contract release rows did not: the sheet stays
+  // open on a persistent banner and cannot release again (that would make a second DR).
+  const [notCounted, setNotCounted] = useState<{ res: DeliveryReceiptResponse; message: string } | null>(null);
   // Set synchronously so a second click queued before re-render cannot make a second DR.
   const savingRef = useRef(false);
 
@@ -157,6 +160,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     lines.forEach((r, index) => {
       if (r.contractItemId) contractLines.push({ contractItemId: r.contractItemId, quantity: r.quantity, deliveryLineIndex: index });
     });
+    if (!contractLines.length && !window.confirm(`None of these items are on ${agreement.contractId}, so this DR won't count toward the agreement. Create it anyway?`)) return;
     const payload: CreateDeliveryPayload = {
       companyId: customer.companyId,
       // The agreement's FOR client: strict matching requires it, and it fills "Delivered to".
@@ -187,7 +191,13 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     setSaving(true);
     try {
       const res = await deliveryService.createAndPopulateSheet(payload);
-      if (res.contractReleaseError) toast.error(res.contractReleaseError);
+      if (contractLines.length && (res.contractReleaseError || (res.releasesRecorded ?? 0) < contractLines.length)) {
+        setNotCounted({
+          res,
+          message: res.contractReleaseError || `DR #${res.drNumber} was saved, but it was not counted toward the agreement. Do not release it again; send DR #${res.drNumber} to an admin.`,
+        });
+        return;
+      }
       if (res.status === "pending_approval") {
         toast.success("Sent for approval. It will count once a manager approves it.");
       } else {
@@ -205,7 +215,14 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
   };
 
   return (
-    <Sheet open={open} onOpenChange={(v) => !saving && onOpenChange(v)}>
+    <Sheet
+      open={open}
+      onOpenChange={(v) => {
+        if (saving) return;
+        if (!v && notCounted) onReleased(notCounted.res);
+        onOpenChange(v);
+      }}
+    >
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>Release · {agreement.contractId}</SheetTitle>
@@ -309,12 +326,19 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
           </div>
         </div>
 
+        {notCounted && (
+          <div role="alert" className="mx-4 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <p className="font-medium">Not counted toward {agreement.contractId}</p>
+            <p>{notCounted.message}</p>
+          </div>
+        )}
+
         <div className="px-4">
           <SkippedStockNotice check={stock.check} warehouseName={warehouseName} productName={productName} />
         </div>
 
         <SheetFooter>
-          <Button onClick={submit} disabled={saving}>
+          <Button onClick={submit} disabled={saving || Boolean(notCounted)}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Release
           </Button>

@@ -22,11 +22,48 @@ import { can } from "@/lib/salesOrders/permissions";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { getContracts } from "@/lib/contractSheets";
 import { getContractItems } from "@/lib/contractItemSheets";
-import { appendContractReleases, generateReleaseId } from "@/lib/contractReleaseSheets";
+import { appendContractReleases, generateReleaseId, getContractReleases } from "@/lib/contractReleaseSheets";
 import { buildContractReleaseRows, validateContractLines } from "@/lib/contractReleases/lines";
 import { manilaToday } from "@/lib/contractStatus";
 import { getPeriodInfo } from "@/lib/utils/contractRelease.utils";
 import type { ContractItem } from "@/types/contract";
+
+/**
+ * Writes a DR's contract release rows and reads them back, trying once more when
+ * none landed. Returns how many rows the DR has afterwards. Runs inside the
+ * inventory lock (ids from generateReleaseId stay unique). `build` takes the
+ * last used id so a retry numbers its rows after anything written meanwhile.
+ */
+async function recordContractReleases(
+  drNumber: number,
+  build: (lastReleaseId: string) => ReturnType<typeof buildContractReleaseRows>,
+  expected: number,
+): Promise<number> {
+  const countFor = async () => (await getContractReleases()).filter((r) => r.drNumber === drNumber && r.status !== "Deleted").length;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const nextId = await generateReleaseId();
+      const lastReleaseId = `REL-${Number.parseInt(nextId.slice(4), 10) - 1}`;
+      await appendContractReleases(build(lastReleaseId));
+    } catch (e) {
+      console.error(`DR ${drNumber} contract release write failed (attempt ${attempt}):`, e);
+    }
+    try {
+      const count = await countFor();
+      if (count >= expected) return count;
+      // Never write twice when some rows already landed: report instead.
+      if (count > 0) {
+        console.error(`DR ${drNumber} has ${count} of ${expected} contract release rows.`);
+        return count;
+      }
+    } catch (e) {
+      console.error(`DR ${drNumber} contract release read-back failed (attempt ${attempt}):`, e);
+      return 0;
+    }
+  }
+  console.error(`DR ${drNumber} saved but contract release rows were not recorded.`);
+  return 0;
+}
 
 const DR_PARENT_FOLDER_ID = "1AuGCBFxa-wp-SdfYXf_YTgY7wgtYHILo";
 
@@ -185,6 +222,7 @@ export async function POST(request: Request) {
     }
 
     let contractReleaseError: string | undefined;
+    let releasesRecorded = 0;
 
     // Stock guard + write in one inventory lock. The guard decides the saved
     // status: blocked (409), pending_approval, or the requested status.
@@ -200,24 +238,19 @@ export async function POST(request: Request) {
         // (e.g. still pending approval) is decided from the DR status at read time.
         // Written inside the inventory lock so concurrent DRs cannot reuse release ids.
         if (contractLines.length && stock.status !== "draft") {
-          try {
-            const nextId = await generateReleaseId();
-            const lastReleaseId = `REL-${Number.parseInt(nextId.slice(4), 10) - 1}`;
-            await appendContractReleases(
-              buildContractReleaseRows({
-                lines: contractLines,
-                contractItems,
-                lastReleaseId,
-                date: body.date,
-                releasedBy: body.preparedBy,
-                remarks: body.comments,
-                drNumber: saved.drNumber,
-                periodOf: (frequency) => getPeriodInfo(new Date(body.date + "T00:00:00"), frequency),
-              }),
-            );
-          } catch (e) {
-            console.error(`DR ${saved.drNumber} saved but contract release rows failed:`, e);
-            contractReleaseError = "DR saved but contract release was not recorded. Contact an admin.";
+          const recorded = await recordContractReleases(saved.drNumber, (lastReleaseId) => buildContractReleaseRows({
+            lines: contractLines,
+            contractItems,
+            lastReleaseId,
+            date: body.date,
+            releasedBy: body.preparedBy,
+            remarks: body.comments,
+            drNumber: saved.drNumber,
+            periodOf: (frequency) => getPeriodInfo(new Date(body.date + "T00:00:00"), frequency),
+          }), contractLines.length);
+          releasesRecorded = recorded;
+          if (recorded < contractLines.length) {
+            contractReleaseError = `DR #${saved.drNumber} was saved, but it was not counted toward the agreement. Do not release it again; send DR #${saved.drNumber} to an admin.`;
           }
         }
         return saved;
@@ -323,7 +356,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { ...result, driveFileLink, fulfillment, check: decision.check, contractReleaseError },
+      { ...result, driveFileLink, fulfillment, check: decision.check, contractReleaseError, releasesRecorded },
       { status: 201 },
     );
   } catch (error) {
