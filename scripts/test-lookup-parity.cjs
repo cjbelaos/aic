@@ -100,6 +100,7 @@ async function compare(label, run, { key, ignore = [], coordinateTab } = {}) {
 async function main() {
   try {
     await compare('departments', () => load('src/lib/departmentSheets.ts').getDepartments(), { key: 'departmentId' });
+    await compare('positions', () => load('src/lib/positionSheets.ts').getPositions(), { key: 'positionId' });
     await compare('payment terms', () => load('src/lib/paymentTermSheets.ts').getPaymentTerms(), { key: 'paymentTermId' });
     await compare('miscellaneous', () => load('src/lib/miscellaneousSheets.ts').getAllMiscellaneous(), { key: 'code' });
     await compare('vehicles', () => load('src/lib/vehicleSheets.ts').getVehicles(), { key: 'vehicleId' });

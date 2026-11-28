@@ -7,6 +7,8 @@ if (!usePostgresStaging()) throw new Error('Staging database configuration requi
 const harness = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined }) } });
 const db = harness.load('src/lib/db/postgres.ts');
 const departments = harness.load('src/lib/departmentSheets.ts');
+const positions = harness.load('src/lib/positionSheets.ts');
+const miscellaneous = harness.load('src/lib/miscellaneousSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -19,6 +21,29 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['positions create, update and delete by key', () => inRolledBack(async () => {
+    const created = await positions.addPosition({ positionTitle: marker });
+    assert.equal((await positions.getPositionById(created.positionId)).positionTitle, marker);
+    const updated = await positions.updatePosition(created.positionId, { positionTitle: marker + '-edited' });
+    assert.equal(updated.positionTitle, marker + '-edited');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.positions where position_id = $1', [created.positionId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await positions.deletePosition(created.positionId);
+    assert.equal(await positions.getPositionById(created.positionId), null);
+  })],
+  ['miscellaneous create, update and delete by key', () => inRolledBack(async () => {
+    const code = 'TEST-' + marker.slice(0, 8).toUpperCase();
+    const created = await miscellaneous.addMiscellaneous({ code, description: marker });
+    assert.equal(created.code, code);
+    const updated = await miscellaneous.updateMiscellaneous({ code, description: marker + '-edited' });
+    assert.equal(updated.description, marker + '-edited');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.miscellaneous where code = $1', [code]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await miscellaneous.deleteMiscellaneous(code);
+    assert.equal((await miscellaneous.getAllMiscellaneous()).some(row => row.code === code), false);
+  })],
   ['rekeyed IDs reserve the original number and import row suffix', async () => {
     assert.equal(contacts.nextContactId([['cont_25~r26']]), 'cont_27');
     assert.equal(contacts.nextContactId([['cont_30'], ['cont_25~r26']]), 'cont_31');

@@ -1,6 +1,8 @@
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { isPostgresBackend } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import type {
   Position,
   CreatePositionInput,
@@ -40,6 +42,14 @@ export async function getPositionById(id: number): Promise<Position | null> {
 export async function addPosition(
   input: CreatePositionInput,
 ): Promise<Position> {
+  if (isPostgresBackend()) return writeMasterData(SHEET_NAME, async () => {
+    const title = input.positionTitle.trim();
+    if (!title) throw new Error("Position title is required.");
+    const existing = await getPositions();
+    const positionId = Math.max(0, ...existing.map(row => row.positionId)) + 1;
+    await upsertSheetRows(SHEET_NAME, ["PositionId", "PositionTitle"], [[String(positionId), title]]);
+    return { positionId, positionTitle: title };
+  });
   const spreadsheetId = await getSpreadsheetId();
   const title = input.positionTitle.trim();
   if (!title) throw new Error("Position title is required.");
@@ -68,6 +78,13 @@ export async function updatePosition(
   id: number,
   input: UpdatePositionInput,
 ): Promise<Position> {
+  if (isPostgresBackend()) return writeMasterData(SHEET_NAME, async () => {
+    const current = await getPositionById(id);
+    if (!current) throw new Error("Position not found.");
+    const updated = { ...current, positionTitle: input.positionTitle !== undefined ? input.positionTitle.trim() : current.positionTitle };
+    await upsertSheetRows(SHEET_NAME, ["PositionId", "PositionTitle"], [[String(id), updated.positionTitle]]);
+    return updated;
+  });
   const spreadsheetId = await getSpreadsheetId();
   const positions = await getPositions();
   const rowIndex = positions.findIndex((p) => p.positionId === id);
@@ -98,6 +115,8 @@ export async function updatePosition(
 }
 
 export async function deletePosition(id: number): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(SHEET_NAME, () =>
+    deleteMasterRecord("delete from aic.positions where position_id = $1 returning position_id", id, "Position"));
   const spreadsheetId = await getSpreadsheetId();
   const positions = await getPositions();
   const rowIndex = positions.findIndex((p) => p.positionId === id);
