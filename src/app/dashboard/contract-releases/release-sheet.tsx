@@ -21,6 +21,7 @@ import {
   approvalPrompt,
   useActiveWarehouses,
   useStockCheck,
+  SkippedStockNotice,
 } from "@/components/inventory/dr-stock";
 import { LineSources } from "@/components/inventory/line-sources";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
@@ -116,7 +117,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, products, warehouseId],
   );
-  const stock = useStockCheck({ lines: stockLines, enabled: open });
+  const stock = useStockCheck({ lines: stockLines, date, enabled: open });
 
   const productOptions = useMemo(
     () => products.map((p) => ({ value: p.code, label: p.name ? `${p.name} (${p.code})` : p.code, hidden: p.status === "inactive" })),
@@ -306,6 +307,10 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
               <Plus className="mr-1 h-4 w-4" /> Add extra item
             </Button>
           </div>
+        </div>
+
+        <div className="px-4">
+          <SkippedStockNotice check={stock.check} warehouseName={warehouseName} productName={productName} />
         </div>
 
         <SheetFooter>
