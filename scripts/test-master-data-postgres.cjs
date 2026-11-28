@@ -17,6 +17,7 @@ const warehouses = harness.load('src/lib/warehouseSheets.ts');
 const references = harness.load('src/lib/productReferenceSheets.ts');
 const products = harness.load('src/lib/productSheets.ts');
 const supplierProducts = harness.load('src/lib/supplierProductSheets.ts');
+const companies = harness.load('src/lib/companySheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -29,6 +30,29 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['company create, merge, update and delete by business key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(company_id, '^COMP-(\\d+)'))[1]::int), 0) as max from aic.companies");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.companies (company_id, company_type, company_name, status) values ($1, $2, $3, $4)', [`COMP-${rekeyNumber}~r${rekeyNumber + 1}`, 'Supplier', marker + '-rekey', 'Active']);
+    const payload = { companyId: '', companyType: 'Supplier', companyName: marker, tin: '', address: '', latitude: undefined, longitude: undefined, status: 'active' };
+    const created = await companies.addCompany(payload);
+    assert.equal(created.companyId, `COMP-${rekeyNumber + 2}`);
+    const merged = await companies.addCompany({ ...payload, companyType: 'Customer' });
+    assert.equal(merged.companyId, created.companyId);
+    assert.equal(merged.companyType, 'Both');
+    const updated = await companies.updateCompanyInSheets({ id: created.id, address: 'TEST ADDRESS' });
+    assert.equal(updated.address, 'TEST ADDRESS');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.companies where company_id = $1', [created.companyId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await companies.deleteCompanyFromSheets(created.id);
+    assert.equal((await companies.getCompanies()).some(row => row.companyId === created.companyId), false);
+  })],
+  ['clear-all companies respects referenced records', () => inRolledBack(async () => {
+    await assert.rejects(companies.clearAllCompanies(), /in use/);
+    const [{ count }] = await db.txQuery('select count(*)::int count from aic.companies');
+    assert.ok(count > 0);
+  })],
   ['supplier product create and update by key', () => inRolledBack(async () => {
     const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(supplier_product_id, '^SP-(\\d+)'))[1]::int), 0) as max from aic.supplier_products");
     const rekeyNumber = Number(max) + 100;

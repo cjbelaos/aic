@@ -1,5 +1,9 @@
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { isPostgresBackend } from "@/lib/db/postgres";
+import { txQuery, pgErrorCode } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import { col, ref, sheetRows } from "@/lib/db/sheetRows";
 import {
   Company,
@@ -9,6 +13,7 @@ import {
 } from "@/types/company";
 
 const COMPANIES_SHEET = "Companies";
+const COMPANY_HEADERS = ["CompanyId", "CompanyType", "CompanyName", "TIN", "Address", "Latitude", "Longitude", "Status", "BillingCompanyId"];
 const COMPANIES_RANGE = `${COMPANIES_SHEET}!A2:I`; // A:companyId, B:companyType, C:companyName, D:tin, E:address, F:latitude, G:longitude, H:status
 
 function getRowFromId(id: string): number {
@@ -123,9 +128,74 @@ async function ensureBillingColumn(sheets: Awaited<ReturnType<typeof getSheetsCl
   if (!value) await sheets.spreadsheets.values.update({ spreadsheetId, range: "Companies!I1", valueInputOption: "RAW", requestBody: { values: [["BillingCompanyId"]] } });
 }
 
+async function savedCompany(companyId: string): Promise<Company> {
+  const company = (await getCompanies()).find(row => row.companyId === companyId);
+  if (!company) throw new Error("Company was not saved.");
+  return company;
+}
+
+async function addPostgresCompany(payload: CreateCompanyPayload): Promise<Company> {
+  return writeMasterData(COMPANIES_SHEET, async () => {
+    await validateBillingCompany(payload.billingCompanyId, payload.companyId);
+    const rows = await sheetRowsForRange(COMPANIES_RANGE);
+    const name = (payload.companyName || "").trim();
+    const existing = rows.find(row => String(row[2] || "").trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      const mergedType: CompanyType = parseCompanyType(existing[1]) === payload.companyType ? parseCompanyType(existing[1]) : "Both";
+      const values = [existing[0], mergedType, name.toUpperCase() || existing[2],
+        payload.tin !== undefined ? payload.tin : existing[3] || "",
+        payload.address !== undefined ? payload.address.trim().toUpperCase() : existing[4] || "",
+        payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[5] || "",
+        payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[6] || "",
+        payload.status === "active" ? "Active" : existing[7] || "Active",
+        payload.billingCompanyId ?? existing[8] ?? ""];
+      await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
+      return savedCompany(existing[0]);
+    }
+    const max = rows.reduce((n, row) => {
+      const match = /^COMP-(\d+)(?:~r(\d+))?$/i.exec(row[0] || "");
+      return match ? Math.max(n, Number(match[1]), Number(match[2] ?? 0)) : n;
+    }, 0);
+    const companyId = payload.companyId?.trim() || `COMP-${max + 1}`;
+    if (rows.some(row => row[0] === companyId)) throw new Error(`Company ID "${companyId}" already exists.`);
+    const values = [companyId, payload.companyType || "Supplier", name.toUpperCase(), payload.tin || "",
+      (payload.address || "").trim().toUpperCase(), payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : "",
+      payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : "",
+      payload.status === "active" ? "Active" : "Inactive", payload.billingCompanyId || ""];
+    await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
+    return savedCompany(companyId);
+  });
+}
+
+async function updatePostgresCompany(payload: UpdateCompanyPayload): Promise<Company> {
+  return writeMasterData(COMPANIES_SHEET, async () => {
+    const rows = await sheetRowsForRange(COMPANIES_RANGE);
+    const rowNumber = getRowFromId(payload.id);
+    const existing = rows[rowNumber - 2];
+    if (!existing?.[0]) throw new Error("Company not found.");
+    await validateBillingCompany(payload.billingCompanyId, payload.companyId ?? existing[0]);
+    const name = payload.companyName?.trim().toLowerCase();
+    if (name && rows.some((row, index) => index !== rowNumber - 2 && row[2]?.trim().toLowerCase() === name)) {
+      throw new Error(`Company "${payload.companyName}" already exists. Rename it first or edit the existing record.`);
+    }
+    if (payload.companyId && payload.companyId !== existing[0]) {
+      throw new Error("Company ID cannot be changed while records reference it.");
+    }
+    const values = [existing[0], payload.companyType ?? existing[1], payload.companyName !== undefined ? payload.companyName.trim().toUpperCase() : existing[2],
+      payload.tin ?? existing[3] ?? "", payload.address !== undefined ? payload.address.trim().toUpperCase() : existing[4] || "",
+      payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[5] || "",
+      payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[6] || "",
+      payload.status !== undefined ? (payload.status === "active" ? "Active" : "Inactive") : existing[7] || "Active",
+      payload.billingCompanyId ?? existing[8] ?? ""];
+    await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
+    return savedCompany(existing[0]);
+  });
+}
+
 export async function addCompany(
   payload: CreateCompanyPayload,
 ): Promise<Company> {
+  if (isPostgresBackend()) return addPostgresCompany(payload);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -259,6 +329,7 @@ export async function addCompany(
 export async function updateCompanyInSheets(
   payload: UpdateCompanyPayload,
 ): Promise<Company> {
+  if (isPostgresBackend()) return updatePostgresCompany(payload);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -367,6 +438,14 @@ export async function updateCompanyInSheets(
 }
 
 export async function clearAllCompanies(): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(COMPANIES_SHEET, async () => {
+    try {
+      await txQuery("delete from aic.companies");
+    } catch (error) {
+      if (pgErrorCode(error) === "23503") throw new Error("Companies are in use and can't all be deleted.");
+      throw error;
+    }
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -401,6 +480,12 @@ async function getSheetTabId(
 }
 
 export async function deleteCompanyFromSheets(id: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(COMPANIES_SHEET, async () => {
+    const rows = await sheetRowsForRange(COMPANIES_RANGE);
+    const companyId = rows[getRowFromId(id) - 2]?.[0];
+    if (!companyId) throw new Error("Company not found.");
+    await deleteMasterRecord("delete from aic.companies where company_id = $1 returning company_id", companyId, "Company");
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
