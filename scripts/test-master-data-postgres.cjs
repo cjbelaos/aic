@@ -10,6 +10,7 @@ const departments = harness.load('src/lib/departmentSheets.ts');
 const positions = harness.load('src/lib/positionSheets.ts');
 const miscellaneous = harness.load('src/lib/miscellaneousSheets.ts');
 const paymentTerms = harness.load('src/lib/paymentTermSheets.ts');
+const userApprovers = harness.load('src/lib/userApproverSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -22,6 +23,16 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['user approver create and delete by config key', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const created = await userApprovers.addUserApprover({ departmentId: 0, requesterUserId: user.user_id, approverUserId: user.user_id, approvalLevel: 1, approvalType: 'FTI' });
+    assert.ok(created.configId);
+    const [audit] = await db.txQuery('select created_by from aic.user_approvers where config_id = $1', [created.configId]);
+    assert.equal(audit.created_by, actor);
+    await userApprovers.deleteUserApprover(created.configId);
+    const rows = await db.txQuery('select config_id from aic.user_approvers where config_id = $1', [created.configId]);
+    assert.equal(rows.length, 0);
+  })],
   ['payment terms create and update with actor audit', () => inRolledBack(async () => {
     const created = await paymentTerms.addPaymentTerm({ code: marker.slice(0, 8), name: marker, description: '', balanceTerms: '', status: 'Active', sortOrder: 0 }, actor);
     assert.match(created.paymentTermId, /^PT-\d+$/);

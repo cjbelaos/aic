@@ -17,6 +17,7 @@ All 27 expanded parity comparisons passed with the approved coordinate rule. The
 - Company contacts, §9.3. Chris instructed continuation after the orphan-link decision. The guarded refusal remains the approved staging behavior for an explicit clear on the imported orphan. Reassignment and unrelated edits continue to work.
 - Positions and miscellaneous, §§4 and 5. Added PostgreSQL key-based writes with serialized position ID allocation and friendly foreign-key delete errors. Existing Sheets write paths remain in place.
 - Payment terms, §4. Added PostgreSQL create and update under an advisory lock, with the highest stored numeric ID determining the next `PT` number. The rollback test verifies the actor audit and returned shape.
+- User approvers, §5. Added key-based PostgreSQL creation and deletion with an actor-stamped transaction. A rollback test verifies the generated mapping, audit stamp and deletion.
 
 - Company contacts, ?1a. Exposed the imported primary key for row 26 and compared every other field exactly.
 - Location addresses, ?1b and ?2B. Replaced six-decimal coordinate rounding with snapshot display precision for all coordinate comparisons. LOC-5 matched at seven decimals.

@@ -1,4 +1,7 @@
 import { masterDataRows } from "@/lib/masterDataRows";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import crypto from "crypto";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import type { UserApprover } from "@/types/userApprover";
@@ -75,6 +78,15 @@ export async function getApproverForRequester(
 export async function addUserApprover(
   input: Omit<UserApprover, "configId"> & { configId?: string },
 ): Promise<UserApprover> {
+  if (isPostgresBackend()) return writeMasterData(APPROVERS_SHEET, async () => {
+    const approver: UserApprover = { ...input, configId: input.configId || crypto.randomUUID() };
+    const exists = await txQuery("select config_id from aic.user_approvers where config_id = $1", [approver.configId]);
+    if (exists.length) throw new Error(`UserApprover ${approver.configId} already exists`);
+    await upsertSheetRows(APPROVERS_SHEET,
+      ["ConfigId", "DepartmentId", "RequesterUserId", "ApproverUserId", "ApprovalLevel", "ApprovalType"],
+      [[approver.configId, String(approver.departmentId), approver.requesterUserId, approver.approverUserId, String(approver.approvalLevel), approver.approvalType]]);
+    return approver;
+  });
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const approver: UserApprover = {
@@ -106,6 +118,8 @@ export async function addUserApprover(
 }
 
 export async function deleteUserApprover(configId: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(APPROVERS_SHEET, () =>
+    deleteMasterRecord("delete from aic.user_approvers where config_id = $1 returning config_id", configId, "UserApprover"));
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const res = await sheets.spreadsheets.values.get({
