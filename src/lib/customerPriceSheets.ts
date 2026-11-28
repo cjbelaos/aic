@@ -1,4 +1,7 @@
 import { masterDataRows } from "@/lib/masterDataRows";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { getCompanies } from "@/lib/companySheets";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { getProducts } from "@/lib/productSheets";
@@ -7,6 +10,7 @@ import type { CreateCustomerPricePayload, CustomerPrice, UpdateCustomerPricePayl
 
 export const CUSTOMER_PRICES_SHEET = "CustomerPrices";
 const RANGE = `${CUSTOMER_PRICES_SHEET}!A2:L`;
+const PRICE_HEADERS = ["CustomerProductPriceId", "CustomerId", "ProductId", "CustomerProductName", "PricePerUnit", "EffectiveFrom", "EffectiveTo", "Status", "CreatedAt", "CreatedBy", "UpdatedAt", "UpdatedBy"];
 
 function fromRow(row: unknown[]): CustomerPrice {
   return {
@@ -49,7 +53,9 @@ function overlaps(aFrom?: string, aTo?: string, bFrom?: string, bTo?: string): b
 async function validate(payload: CreateCustomerPricePayload, excludeId?: string): Promise<void> {
   if (!(payload.pricePerUnit > 0)) throw new Error("Price per unit must be greater than zero.");
   if (payload.effectiveFrom && payload.effectiveTo && payload.effectiveFrom > payload.effectiveTo) throw new Error("EffectiveFrom cannot be after EffectiveTo.");
-  const [companies, products, existing] = await Promise.all([getCompanies(), getProducts(), getCustomerPricesOnly()]);
+  const [companies, products, existing] = isPostgresBackend()
+    ? [await getCompanies(), await getProducts(), await getCustomerPricesOnly()]
+    : await Promise.all([getCompanies(), getProducts(), getCustomerPricesOnly()]);
   const customer = companies.find((c) => c.companyId === payload.customerId);
   if (!customer || !["Customer", "Both"].includes(customer.companyType)) throw new Error(`Customer "${payload.customerId}" was not found.`);
   if (!products.some((p) => p.productId === payload.productId)) throw new Error(`Product "${payload.productId}" was not found.`);
@@ -59,6 +65,16 @@ async function validate(payload: CreateCustomerPricePayload, excludeId?: string)
 }
 
 export async function addCustomerPrice(payload: CreateCustomerPricePayload, actor: string): Promise<CustomerPrice> {
+  if (isPostgresBackend()) return writeMasterData(CUSTOMER_PRICES_SHEET, async () => {
+    await validate(payload);
+    const customerId = payload.customerId;
+    const productId = payload.productId;
+    if (!customerId || !productId) throw new Error("Customer and product are required.");
+    const existing = await getCustomerPricesOnly();
+    const record: CustomerPrice = { ...payload, customerId, productId, customerProductPriceId: nextStableId("CPP", existing.map(p => p.customerProductPriceId)), status: payload.status ?? "active", createdAt: new Date().toISOString(), createdBy: actor };
+    await upsertSheetRows(CUSTOMER_PRICES_SHEET, PRICE_HEADERS, [toRow(record)]);
+    return record;
+  }, actor);
   await validate(payload);
   const customerId = payload.customerId;
   const productId = payload.productId;
@@ -71,6 +87,16 @@ export async function addCustomerPrice(payload: CreateCustomerPricePayload, acto
 }
 
 export async function updateCustomerPrice(payload: UpdateCustomerPricePayload, actor: string, options: { skipValidation?: boolean } = {}): Promise<CustomerPrice> {
+  if (isPostgresBackend()) return writeMasterData(CUSTOMER_PRICES_SHEET, async () => {
+    const existing = await getCustomerPricesOnly();
+    const id = "customerProductPriceId" in payload ? payload.customerProductPriceId : (payload.id ?? "");
+    const current = existing.find(p => p.customerProductPriceId === id);
+    if (!current) throw new Error(`Customer price "${id}" was not found.`);
+    const updated: CustomerPrice = { ...current, ...payload, updatedAt: new Date().toISOString(), updatedBy: actor };
+    if (!options.skipValidation) await validate(updated, updated.customerProductPriceId);
+    await upsertSheetRows(CUSTOMER_PRICES_SHEET, PRICE_HEADERS, [toRow(updated)]);
+    return updated;
+  }, actor);
   const existing = await getCustomerPricesOnly();
   const id = "customerProductPriceId" in payload ? payload.customerProductPriceId : (payload.id ?? "");
   const current = existing.find((p) => p.customerProductPriceId === id);

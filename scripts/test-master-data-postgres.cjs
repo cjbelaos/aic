@@ -12,6 +12,7 @@ const miscellaneous = harness.load('src/lib/miscellaneousSheets.ts');
 const paymentTerms = harness.load('src/lib/paymentTermSheets.ts');
 const userApprovers = harness.load('src/lib/userApproverSheets.ts');
 const vehicles = harness.load('src/lib/vehicleSheets.ts');
+const customerPrices = harness.load('src/lib/customerPriceSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -24,6 +25,19 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['customer price amount, audit and deactivate round-trip', () => inRolledBack(async () => {
+    const [company] = await db.txQuery("select company_id from aic.companies where company_type in ('Customer', 'Both') order by source_row limit 1");
+    const [product] = await db.txQuery('select product_id from aic.products order by source_row limit 1');
+    const created = await customerPrices.addCustomerPrice({ customerId: company.company_id, productId: product.product_id, pricePerUnit: 123.45, status: 'active' }, actor);
+    const updated = await customerPrices.updateCustomerPrice({ customerProductPriceId: created.customerProductPriceId, pricePerUnit: 234.56 }, actor);
+    assert.equal(updated.pricePerUnit, 234.56);
+    const [saved] = await db.txQuery('select price_per_unit::text amount, created_by, updated_by from aic.customer_prices where customer_product_price_id = $1', [created.customerProductPriceId]);
+    assert.equal(Number(saved.amount), 234.56);
+    assert.equal(saved.created_by, actor);
+    assert.equal(saved.updated_by, actor);
+    const inactive = await customerPrices.deactivateCustomerPrice(created.customerProductPriceId, actor);
+    assert.equal(inactive.status, 'inactive');
+  })],
   ['vehicle create, update and delete by vehicle key', () => inRolledBack(async () => {
     const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(vehicle_id, '^VEH-(\\d+)'))[1]::int), 0) as max from aic.vehicles");
     const rekeyNumber = Number(max) + 100;
