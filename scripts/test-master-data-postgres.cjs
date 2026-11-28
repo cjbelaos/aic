@@ -9,6 +9,7 @@ const db = harness.load('src/lib/db/postgres.ts');
 const departments = harness.load('src/lib/departmentSheets.ts');
 const positions = harness.load('src/lib/positionSheets.ts');
 const miscellaneous = harness.load('src/lib/miscellaneousSheets.ts');
+const paymentTerms = harness.load('src/lib/paymentTermSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -21,6 +22,15 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['payment terms create and update with actor audit', () => inRolledBack(async () => {
+    const created = await paymentTerms.addPaymentTerm({ code: marker.slice(0, 8), name: marker, description: '', balanceTerms: '', status: 'Active', sortOrder: 0 }, actor);
+    assert.match(created.paymentTermId, /^PT-\d+$/);
+    const updated = await paymentTerms.updatePaymentTerm({ paymentTermId: created.paymentTermId, name: marker + '-edited' }, actor);
+    assert.equal(updated.name, marker + '-edited');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.payment_terms where payment_term_id = $1', [created.paymentTermId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+  })],
   ['positions create, update and delete by key', () => inRolledBack(async () => {
     const created = await positions.addPosition({ positionTitle: marker });
     assert.equal((await positions.getPositionById(created.positionId)).positionTitle, marker);
