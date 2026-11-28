@@ -68,9 +68,19 @@ export interface LineCheck {
   shortfall: number;
 }
 
+/** A DR part dated before its opening count: it does not deduct stock and is not checked. */
+export interface SkippedLine {
+  warehouseId: string;
+  productId: string;
+  requested: number;
+  openingDate: string;
+}
+
 export interface StockCheck {
   result: LineResult;
   lines: LineCheck[];
+  /** DR parts skipped because the DR date is before their opening count; present only when non-empty. */
+  skipped?: SkippedLine[];
 }
 
 export type InventoryAction =
@@ -274,6 +284,36 @@ export function dateBeforeOpening(
   const openingDate = balances.get(stockKey(warehouseId, productId))?.openingDate;
   const iso = toIsoDate(date);
   return Boolean(openingDate && iso && iso < openingDate);
+}
+
+/**
+ * Stock check for a DR's parts on `date`. Parts of a tracked product dated before
+ * that warehouse's opening count are already left out of balances (the count came
+ * after them), so they are reported in `skipped` instead of being checked.
+ */
+export function checkDrParts(
+  balances: Map<string, StockBalance>,
+  warehouseId: string,
+  parts: { warehouseId?: string; productId?: string; quantity: number }[],
+  trackedProductIds: ReadonlySet<string>,
+  date: string,
+): StockCheck {
+  const counted: typeof parts = [];
+  const skipped = new Map<string, SkippedLine>();
+  for (const part of parts) {
+    const productId = String(part.productId ?? "").trim();
+    const partWarehouse = String(part.warehouseId || warehouseId || "").trim();
+    if (productId && partWarehouse && trackedProductIds.has(productId) && dateBeforeOpening(balances, partWarehouse, productId, date)) {
+      const key = stockKey(partWarehouse, productId);
+      const entry = skipped.get(key) ?? { warehouseId: partWarehouse, productId, requested: 0, openingDate: balances.get(key)?.openingDate ?? "" };
+      entry.requested += Number(part.quantity) || 0;
+      skipped.set(key, entry);
+    } else {
+      counted.push(part);
+    }
+  }
+  const check = checkLines(balances, warehouseId, counted, trackedProductIds);
+  return skipped.size ? { ...check, skipped: [...skipped.values()] } : check;
 }
 
 export type EntryType = "OPENING" | "RECEIVED" | "RETURN" | "ADJUSTMENT";

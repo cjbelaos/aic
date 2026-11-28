@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   accessLevelFor,
   canPerform,
+  checkDrParts,
   checkLines,
   computeBalances,
   drCheckLines,
@@ -215,6 +216,32 @@ for (const action of ["entry:OPENING", "entry:RECEIVED", "transfer:create", "tra
   assert.equal(dateBeforeOpening(balances, "W1", "P1", "11/19/2026"), true);
   assert.equal(dateBeforeOpening(balances, "W1", "P1", "2026-11-20"), false);
   assert.equal(dateBeforeOpening(balances, "W1", "P2", "2020-01-01"), false);
+}
+
+// checkDrParts: parts dated before their opening count are skipped, not checked
+{
+  const w2Opening = movement({ movementId: "MOV-2", type: "OPENING", qty: 5, warehouseId: "W2", date: "2026-10-01" });
+  const b = balanceOf([opening, w2Opening], []);
+  const backdated = checkDrParts(b, "W1", [{ productId: "P1", quantity: 50 }], tracked, "2026-10-15");
+  assert.equal(backdated.result, "ok");
+  assert.deepEqual(backdated.lines, []);
+  assert.deepEqual(backdated.skipped, [{ warehouseId: "W1", productId: "P1", requested: 50, openingDate: "2026-11-20" }]);
+
+  const current = checkDrParts(b, "W1", [{ productId: "P1", quantity: 50 }], tracked, "2026-11-21");
+  assert.equal(current.result, "blocked");
+  assert.equal(current.skipped, undefined);
+
+  const mixed = checkDrParts(b, "W1", [{ productId: "P1", quantity: 50 }, { productId: "P2", quantity: 1 }], tracked, "2026-10-15");
+  assert.deepEqual(mixed.skipped?.map((l) => l.productId), ["P1"]);
+  assert.deepEqual(mixed.lines.map((l) => l.productId), ["P2"]);
+
+  const unreadable = checkDrParts(b, "W1", [{ productId: "P1", quantity: 50 }], tracked, "Oct 15");
+  assert.equal(unreadable.result, "blocked", "an unreadable date fails closed: checked, not skipped");
+  assert.equal(unreadable.skipped, undefined);
+
+  const split = checkDrParts(b, "W1", [{ productId: "P1", quantity: 2 }, { warehouseId: "W2", productId: "P1", quantity: 3 }], tracked, "2026-10-15");
+  assert.deepEqual(split.skipped?.map((l) => l.warehouseId), ["W1"]);
+  assert.deepEqual(split.lines.map((l) => [l.warehouseId, l.result]), [["W2", "ok"]]);
 }
 
 console.log("inventory domain tests passed.");

@@ -25,19 +25,21 @@ export function useStockCheck(input: {
   lines: { warehouseId?: string; productId?: string; productCode?: string; quantity: number }[];
   excludeDrNumber?: number;
   excludeTransferId?: string;
+  /** DR date: parts dated before their opening count come back as `check.skipped`. */
+  date?: string;
   enabled?: boolean;
 }): { check: StockCheck | null; level: AccessLevel | null } {
   const [state, setState] = useState<{ check: StockCheck | null; level: AccessLevel | null }>({ check: null, level: null });
   const key = useMemo(
-    () => JSON.stringify({ w: input.warehouseId ?? "", l: input.lines.map((l) => [l.warehouseId ?? "", l.productId || l.productCode || "", l.quantity]), d: input.excludeDrNumber, t: input.excludeTransferId }),
-    [input.warehouseId, input.lines, input.excludeDrNumber, input.excludeTransferId],
+    () => JSON.stringify({ w: input.warehouseId ?? "", l: input.lines.map((l) => [l.warehouseId ?? "", l.productId || l.productCode || "", l.quantity]), d: input.excludeDrNumber, t: input.excludeTransferId, dt: input.date ?? "" }),
+    [input.warehouseId, input.lines, input.excludeDrNumber, input.excludeTransferId, input.date],
   );
   const enabled = input.enabled !== false && (Boolean(input.warehouseId) || input.lines.some((l) => l.warehouseId));
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      const body = JSON.parse(key) as { w: string; d?: number; t?: string };
+      const body = JSON.parse(key) as { w: string; d?: number; t?: string; dt: string };
       fetch("/api/inventory/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -47,6 +49,7 @@ export function useStockCheck(input: {
           lines: input.lines,
           excludeDrNumber: body.d,
           excludeTransferId: body.t,
+          date: body.dt || undefined,
         }),
       })
         .then(async (res) => (res.ok ? ((await res.json()) as { check: StockCheck; level: AccessLevel }) : null))
@@ -97,6 +100,8 @@ export function StockLineHint({ check, productId, warehouseId, warehouseName, pr
   warehouseName: string;
   productName: string;
 }) {
+  const skipped = check?.skipped?.find((l) => l.productId === productId && (!warehouseId || l.warehouseId === warehouseId));
+  if (skipped) return <p className="text-xs text-muted-foreground">Not deducted (before stock count {skipped.openingDate})</p>;
   const line = check?.lines.find((l) => l.productId === productId && (!warehouseId || l.warehouseId === warehouseId));
   if (!line) return null;
   if (line.result === "blocked") {
@@ -111,6 +116,30 @@ export function StockLineHint({ check, productId, warehouseId, warehouseName, pr
       {line.onHand} on hand · {line.safetyStock} safety · {line.available} available
       {line.result === "needs_approval" ? ` · needs approval (uses ${line.safetyUsed} of ${line.safetyStock} safety stock)` : ""}
     </p>
+  );
+}
+
+/** Notice for DR parts that won't deduct stock because the DR date is before their stock count. */
+export function SkippedStockNotice({ check, warehouseName, productName }: {
+  check: StockCheck | null;
+  warehouseName: (id: string) => string;
+  productName: (id: string) => string;
+}) {
+  const skipped = check?.skipped ?? [];
+  if (!skipped.length) return null;
+  return (
+    <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+      <p className="font-medium">
+        {skipped.length} item{skipped.length === 1 ? "" : "s"} won&apos;t be deducted from stock — DR date is before the stock count date.
+      </p>
+      <ul className="mt-1 list-disc pl-4">
+        {skipped.map((l) => (
+          <li key={`${l.warehouseId}|${l.productId}`}>
+            {productName(l.productId)} at {warehouseName(l.warehouseId)} (stock count {l.openingDate})
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
