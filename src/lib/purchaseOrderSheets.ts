@@ -18,8 +18,32 @@ import { withInventoryLock } from "@/lib/inventory/lock";
 import { buildLinkRows, derivePoPrNumbers, validatePoLinks } from "@/lib/purchaseRequests/domain";
 import { readPoStatusMap, readPurchaseRequestSnapshot, renameLinksPurchaseOrder, replaceLinksForPurchaseOrder } from "@/lib/purchaseRequests/sheets";
 import type { PurchaseRequestLink } from "@/types/purchaseRequest";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { parseSheetNumber } from "@/lib/sheets.utils";
 
 const hasPrLinks = (items?: PurchaseOrderItem[]) => !!items?.some((item) => item.prLinks?.length);
+
+async function readPurchaseOrderItems(): Promise<Map<string, PurchaseOrderItem[]>> {
+  if (!isPostgresBackend()) return getPurchaseOrderItems();
+  // The canonical item helper is protected and still uses Sheets for PO items.
+  const rows = await sheetRowsForRange("PurchaseOrderItems!A2:I");
+  const result = new Map<string, PurchaseOrderItem[]>();
+  for (const row of rows) {
+    const po = String(row[0] ?? "").trim();
+    if (!po) continue;
+    const item: PurchaseOrderItem = {
+      purchaseOrderId: po, itemNo: Number(row[1]) || 0,
+      supplierProductId: String(row[2] ?? "") || undefined,
+      productId: String(row[3] ?? "") || undefined,
+      description: String(row[4] ?? ""), quantity: Number(row[5]) || 0,
+      unit: String(row[6] ?? ""), pricePerUnit: parseSheetNumber(row[7]),
+      totalAmount: parseSheetNumber(row[8]),
+    };
+    result.set(po, [...(result.get(po) ?? []), item]);
+  }
+  return result;
+}
 
 /**
  * Validates a PO's PR links against every other PO and returns the link rows to write
@@ -180,19 +204,24 @@ async function findPORow(
 
 export async function getPurchaseOrders(): Promise<PurchaseOrderSummary[]> {
   try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    let poRows: unknown[][] | null | undefined;
+    if (isPostgresBackend()) {
+      poRows = await sheetRowsForRange(PURCHASE_ORDERS_RANGE);
+    } else {
+      const sheets = await getSheetsClient();
+      const spreadsheetId = await getDatabaseSpreadsheetId();
 
-    const poResponse = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: PURCHASE_ORDERS_RANGE,
-    });
+      const poResponse = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: PURCHASE_ORDERS_RANGE,
+      });
 
-    const poRows = poResponse.data.values;
+      poRows = poResponse.data.values;
+    }
     if (!poRows || poRows.length === 0) return [];
 
     // Items live in the canonical PurchaseOrderItems tab.
-    const itemsByPO = await getPurchaseOrderItems();
+    const itemsByPO = await readPurchaseOrderItems();
     // No catch: missing tabs already read as empty; any other failure must surface, or a later
     // item save would replace this PO's links with an empty list.
     const prLinks = (await readPurchaseRequestSnapshot()).links;
@@ -626,7 +655,7 @@ export async function populateAndExportPurchaseOrderFormPdf(
 
   const formattedDate = formatDateMMMMDDYYYY(date);
 
-  const batchData: Array<{ range: string; values: any[][] }> = [
+  const batchData: Array<{ range: string; values: (string | number)[][] }> = [
     { range: `${PRINT_TEMPLATE_SHEET}!H6`, values: [[formattedDate]] },
     { range: `${PRINT_TEMPLATE_SHEET}!H7`, values: [[poNumber]] },
     { range: `${PRINT_TEMPLATE_SHEET}!A9`, values: [[supplierName]] },
@@ -690,6 +719,16 @@ export async function exportPurchaseOrderFormPdf(): Promise<{
 export async function getPOStatusHistory(
   poNumber?: string,
 ): Promise<POStatusEntry[]> {
+  if (isPostgresBackend()) {
+    const rows = await sheetRowsForRange(PO_STATUS_HISTORY_RANGE);
+    let entries: POStatusEntry[] = rows.map((row) => ({
+      poNumber: String(row[0] ?? "").trim(), oldStatus: String(row[1] ?? "").trim(),
+      newStatus: String(row[2] ?? "").trim(), changedBy: String(row[3] ?? "").trim(),
+      changedAt: String(row[4] ?? "").trim(),
+    })).filter((entry) => entry.poNumber);
+    if (poNumber) entries = entries.filter((entry) => entry.poNumber === poNumber);
+    return entries;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   try {

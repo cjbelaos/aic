@@ -182,6 +182,8 @@ async function main() {
     await compare('purchase request items', async () => (await load('src/lib/purchaseRequests/sheets.ts').readPurchaseRequestSnapshot()).items, { key: 'prItemId' });
     await compare('purchase request links', async () => (await load('src/lib/purchaseRequests/sheets.ts').readPurchaseRequestSnapshot()).links, { key: 'linkId' });
     await compare('purchase request PO status map', async () => [...(await load('src/lib/purchaseRequests/sheets.ts').readPoStatusMap())].map(([poNumber, status]) => ({ poNumber, status })), { key: 'poNumber' });
+    await compare('purchase orders', () => load('src/lib/purchaseOrderSheets.ts').getPurchaseOrders(), { key: 'poNumber' });
+    await compare('purchase order status history', () => load('src/lib/purchaseOrderSheets.ts').getPOStatusHistory(), { key: 'poNumber' });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });

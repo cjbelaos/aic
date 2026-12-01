@@ -6,6 +6,7 @@ if (!usePostgresStaging()) throw new Error('Staging database configuration requi
 const harness = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined }) } });
 const db = harness.load('src/lib/db/postgres.ts');
 const purchaseRequests = harness.load('src/lib/purchaseRequests/sheets.ts');
+const purchaseOrders = harness.load('src/lib/purchaseOrderSheets.ts');
 const actor = 'test:purchasing';
 const rollback = new Error('rollback');
 async function inRolledBack(work) {
@@ -32,6 +33,12 @@ run('purchasing-postgres', [
     assert.ok(sample);
     const statuses = await purchaseRequests.readPoStatusMap();
     assert.equal(statuses.get(sample.po_number), sample.status.toLowerCase());
+  }],
+  ['purchase orders and status history read PostgreSQL', async () => {
+    const [{ count: poCount }] = await db.dbQuery('select count(*)::int count from aic.purchase_orders');
+    const [{ count: historyCount }] = await db.dbQuery('select count(*)::int count from aic.purchase_order_status_history');
+    assert.equal((await purchaseOrders.getPurchaseOrders()).length, poCount);
+    assert.equal((await purchaseOrders.getPOStatusHistory()).length, historyCount);
   }],
   ['purchase request allocator advances past a rekeyed ID', async () => {
     assert.deepEqual(purchaseRequests.allocateIds('PR', ['PR-000099', 'PR-000100~r12'], 2), ['PR-000101', 'PR-000102']);
