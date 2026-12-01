@@ -77,7 +77,7 @@ import {
 } from "@/lib/deliveryReference";
 import { deliverySearchFields, formatSerialCell, matchesDeliverySearch, parseSerialInput } from "@/lib/deliverySerials";
 import { DeliverySerialInput } from "@/components/delivery-serial-input";
-import { WarehouseSelect, approvalPrompt, useActiveWarehouses, useStockCheck } from "@/components/inventory/dr-stock";
+import { SkippedStockNotice, WarehouseSelect, approvalPrompt, useActiveWarehouses, useStockCheck } from "@/components/inventory/dr-stock";
 import { LineSources } from "@/components/inventory/line-sources";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
 import { DeliveryItemSerialTags, DeliveryItemSummary } from "@/components/delivery-item-summary";
@@ -481,10 +481,11 @@ export default function DeliveryReleasePage() {
   // Stock is checked per warehouse part, not per line.
   const stockPartsOf = (lines: LineItem[], defaultWarehouseId: string) =>
     lines.flatMap((line) => linePartsOf(line, defaultWarehouseId).map((part) => ({ warehouseId: part.warehouseId, productId: productIdOf(line), productCode: line.productCode, quantity: part.quantity })));
-  const createStock = useStockCheck({ lines: stockPartsOf(lineItems, warehouseId), enabled: modalOpen });
+  const createStock = useStockCheck({ lines: stockPartsOf(lineItems, warehouseId), date: deliveryDate, enabled: modalOpen });
   const editStock = useStockCheck({
     lines: stockPartsOf(editLineItems, editWarehouseId),
     excludeDrNumber: editTarget?.drNumber,
+    date: editDate,
     enabled: Boolean(editTarget),
   });
 
@@ -1258,7 +1259,8 @@ export default function DeliveryReleasePage() {
       };
 
       const res = await deliveryService.createAndPopulateSheet(payload);
-      if (res.contractReleaseError) toast.error(res.contractReleaseError);
+      // Stays until dismissed: a missed contract release must not vanish with the toast.
+      if (res.contractReleaseError) toast.error(res.contractReleaseError, { duration: Infinity, closeButton: true });
       if (res.status === "pending_approval") {
         // Held for a manager: no print, no contract release until approved.
         toast.success("Sent for approval. It can be printed, and any contract release counts, once a manager approves it.");
@@ -1935,6 +1937,8 @@ export default function DeliveryReleasePage() {
             )}
           </div>
 
+          <SkippedStockNotice check={createStock.check} warehouseName={warehouseName} productName={productNameOf} />
+
           <DialogFooter>
             <Button
               variant="outline"
@@ -2254,6 +2258,8 @@ export default function DeliveryReleasePage() {
               />
             </div>
           </div>
+
+          <SkippedStockNotice check={editStock.check} warehouseName={warehouseName} productName={productNameOf} />
 
           <DialogFooter>
             <Button

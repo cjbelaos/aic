@@ -20,7 +20,7 @@
     "test:contract-integrity": "node scripts/audit-contract-integrity.mjs --self-test",
     "test:purchase-order-numbering": "node scripts/test-purchase-order-numbering.mjs",
     "audit:child-row-gaps": "node --env-file=.env.local scripts/audit-child-row-gaps.mjs",
-    "test:sales-orders": "npx tsc -p scripts/sales-order-tests/tsconfig.json && node tmp/sales-order-tests/out/scripts/sales-order-tests/run.js && node scripts/migrate-sales-orders.mjs --self-test && node scripts/test-sales-order-conversion.cjs && node scripts/test-recommender-notice.cjs",
+    "test:sales-orders": "npx tsc -p scripts/sales-order-tests/tsconfig.json && node tmp/sales-order-tests/out/scripts/sales-order-tests/run.js && node scripts/migrate-sales-orders.mjs --self-test && node scripts/test-sales-order-conversion.cjs && node scripts/test-recommender-notice.cjs && node scripts/test-tracker-pic.cjs",
     "test:quotations": "npx tsc -p scripts/quotation-tests/tsconfig.json && node tmp/quotation-tests/out/scripts/quotation-tests/run.js && node scripts/test-quotation-persistence.cjs && node scripts/test-quotation-print.cjs && node scripts/test-quotation-client.cjs && node scripts/test-quotation-send.cjs && node scripts/test-quotation-history.cjs && node scripts/test-quotation-api.cjs && node scripts/test-quotation-recipients.cjs",
     "test:service-reports": "npx tsc -p scripts/service-reports-tests/tsconfig.json && node tmp/service-reports-tests/out/scripts/service-reports-tests/run.js",
     "test:warehouses": "npx tsc -p scripts/warehouse-tests/tsconfig.json && node tmp/warehouse-tests/out/scripts/warehouse-tests/rules-test.js",
@@ -35,6 +35,9 @@
     "migrate:proforma-invoices": "node --env-file=.env.local scripts/migrate-proforma-invoices.cjs --apply",
     "test:sales-invoices": "node scripts/test-sales-invoices.cjs",
     "test:scanned-invoice-batch": "node scripts/test-scanned-invoice-batch.cjs",
+    "test:scanned-copy-file-name": "node scripts/test-scanned-copy-file-name.cjs",
+    "scans:rename": "node --env-file=.env.local scripts/rename-scanned-copies.mjs",
+    "scans:rename:apply": "node --env-file=.env.local scripts/rename-scanned-copies.mjs --apply",
     "test:service-invoice-billing": "node scripts/test-service-invoice-billing.cjs",
     "test:service-invoice-tracker": "node scripts/test-service-invoice-tracker.cjs",
     "verify:service-report-schema": "node --env-file=.env.local scripts/verify-service-report-schema.mjs",
@@ -53,7 +56,8 @@
     "test:releases-inventory-postgres": "node --env-file=.env.local scripts/test-releases-inventory-postgres.cjs",
     "test:dr-writes-postgres": "node --env-file=.env.local scripts/test-dr-writes-postgres.cjs",
     "test:sales-order-commands-postgres": "node --env-file=.env.local scripts/test-sales-order-commands-postgres.cjs",
-    "test:dr-routes-postgres": "node --env-file=.env.local scripts/test-dr-routes-postgres.cjs"
+    "test:dr-routes-postgres": "node --env-file=.env.local scripts/test-dr-routes-postgres.cjs",
+    "test:product-replacement": "npx tsc -p scripts/product-replacement-tests/tsconfig.json && node tmp/product-replacement-tests/out/scripts/product-replacement-tests/run.js"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.11",

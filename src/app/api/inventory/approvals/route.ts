@@ -4,7 +4,7 @@ import { loadBalances } from "@/lib/inventory/service";
 import { listTransfers } from "@/lib/inventory/sheets";
 import { getProductsOnly } from "@/lib/productSheets";
 import { getWarehouses } from "@/lib/warehouseSheets";
-import { checkLines, drCheckLines } from "@/lib/inventory/domain";
+import { checkDrParts, checkLines, drCheckLines } from "@/lib/inventory/domain";
 
 /** DRs and transfers waiting for safety-stock approval, with what each would consume. */
 export async function GET() {
@@ -20,8 +20,9 @@ export async function GET() {
     const productName = new Map(products.map((p) => [p.productId, p.productName]));
     const warehouseName = new Map(warehouses.map((w) => [w.warehouseId, w.name]));
     const resolve = (l: { productId?: string; productCode?: string }) => l.productId || idByCode.get(String(l.productCode ?? "").toLowerCase()) || "";
-    const describe = (warehouseId: string, lines: { warehouseId?: string; productId: string; quantity: number }[]) => {
-      const check = checkLines(balances, warehouseId, lines, tracked);
+    // `date` (DRs only): parts dated before their opening count are skipped, as on save.
+    const describe = (warehouseId: string, lines: { warehouseId?: string; productId: string; quantity: number }[], date?: string) => {
+      const check = date ? checkDrParts(balances, warehouseId, lines, tracked, date) : checkLines(balances, warehouseId, lines, tracked);
       return {
         ...check,
         lines: check.lines.map((l) => ({ ...l, productName: productName.get(l.productId) ?? l.productId, warehouseName: warehouseName.get(l.warehouseId) ?? l.warehouseId })),
@@ -45,7 +46,7 @@ export async function GET() {
           warehouseName: drWarehouseNames(parts, r.warehouseId ?? ""),
           requestedBy: r.createdBy ?? "",
           preparedBy: r.preparedBy,
-          check: describe(r.warehouseId ?? "", parts),
+          check: describe(r.warehouseId ?? "", parts, r.date),
         };
       });
     const moves = transfers

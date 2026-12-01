@@ -2,6 +2,8 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useUrlParam } from "@/hooks/use-url-param";
 import { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpDown, ExternalLink, FileClock, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -330,6 +332,7 @@ export default function CustomerContractsPage() {
     }));
   }, [data, companyMap]);
 
+
   /* ── Columns Definition ───────────────────────────────── */
   const filteredContracts = useMemo(() => groupedContracts.filter(contract =>
     (statusFilter === "All" || effectiveContractStatus(contract, today) === statusFilter) &&
@@ -579,6 +582,21 @@ export default function CustomerContractsPage() {
     setError("");
     setModalOpen(true);
   };
+
+  // `?contract=CTR-0010` (e.g. from the inactive product bell) opens that contract for editing.
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  useUrlParam("contract", (id) => {
+    if (loading) return false;
+    const match = groupedContracts.find((contract) => contract.id === id);
+    if (match) openEdit(match);
+    return true;
+  });
+  // Once the form is open, drop the parameter so the same link works again later.
+  useEffect(() => {
+    if (modalOpen && searchParams.get("contract")) router.replace(pathname, { scroll: false });
+  }, [modalOpen, searchParams, router, pathname]);
 
   const addProductRow = () => {
     setForm((prev) => ({
