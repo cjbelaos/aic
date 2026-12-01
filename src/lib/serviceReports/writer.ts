@@ -4,6 +4,8 @@
 // by sequences.ts over the lock cells below.
 
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { currentActor, dbQuery, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import type {
   ServiceReport,
   ServiceReportHistoryEvent,
@@ -19,6 +21,11 @@ import {
   SERVICE_REPORTS_COMMANDS_TAB,
   SERVICE_REPORTS_ROW_WIDTH,
   WATER_TREATMENT_DETAILS_ROW_WIDTH,
+  SERVICE_REPORTS_HEADERS,
+  WATER_TREATMENT_DETAILS_HEADERS,
+  SERVICE_REPORTS_HISTORY_HEADERS,
+  SERVICE_REPORTS_SEQUENCES_HEADERS,
+  SERVICE_REPORTS_COMMANDS_HEADERS,
 } from "./constants";
 import { findServiceReportByInvoiceNo } from "./repository";
 import {
@@ -50,6 +57,17 @@ function assertRowWidth(row: unknown[], expected: number, label: string): void {
 
 export async function createServiceReport(report: ServiceReport): Promise<void> {
   assertRowWidth(reportToRow(report), SERVICE_REPORTS_ROW_WIDTH, "ServiceReports");
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? report.createdBy) || "system:service-reports", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:service-reports'))");
+      const existing = report.serviceInvoiceNo ? await findServiceReportByInvoiceNo(report.serviceInvoiceNo) : null;
+      if (existing) throw duplicate(`A Service Report already exists for invoice ${report.serviceInvoiceNo}. Open the existing report instead of creating a duplicate.`);
+      const row = reportToRow(report);
+      row[17] = report.consentConfirmed ? "TRUE" : "FALSE";
+      await upsertSheetRows(SERVICE_REPORTS_TAB, SERVICE_REPORTS_HEADERS, [row]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   // One active report per invoice: the authoritative row set decides.
@@ -82,6 +100,24 @@ export async function updateServiceReport(
   report: ServiceReport,
   expectedVersion: number,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? report.updatedBy) || "system:service-reports", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:service-reports'))");
+      const [current] = await txQuery<{ version: number }>(
+        "select version from aic.service_reports where service_report_id = $1",
+        [report.serviceReportId],
+      );
+      if (!current) throw dependencyUnavailable(`Service Report ${report.serviceReportId} was not found while saving.`);
+      if (Number(current.version) !== expectedVersion) throw versionConflict(
+        `This report was changed by another save (expected version ${expectedVersion}, current version ${current.version}).`,
+        Number(current.version),
+      );
+      const row = reportToRow(report);
+      row[17] = report.consentConfirmed ? "TRUE" : "FALSE";
+      await upsertSheetRows(SERVICE_REPORTS_TAB, SERVICE_REPORTS_HEADERS, [row]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowIndex = await findReportRowIndex(sheets, spreadsheetId, report.serviceReportId);
@@ -108,6 +144,13 @@ export async function updateServiceReport(
 
 /** Compensation: removes a freshly-created parent row (best effort). */
 export async function deleteServiceReport(serviceReportId: string): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:service-reports", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:service-reports'))");
+      await txQuery("delete from aic.service_reports where service_report_id = $1", [serviceReportId]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowIndex = await findReportRowIndex(sheets, spreadsheetId, serviceReportId);
@@ -132,6 +175,13 @@ async function findWaterTreatmentDetailsRowIndex(
 
 /** Exactly one detail row per WATER_TREATMENT report (idempotent by ServiceReportId). */
 export async function upsertWaterTreatmentDetails(details: WaterTreatmentServiceReportDetails): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:service-reports", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:service-reports'))");
+      await upsertSheetRows(WATER_TREATMENT_DETAILS_TAB, WATER_TREATMENT_DETAILS_HEADERS, [waterTreatmentDetailsToRow(details)]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowIndex = await findWaterTreatmentDetailsRowIndex(sheets, spreadsheetId, details.serviceReportId);
@@ -156,6 +206,12 @@ export async function upsertWaterTreatmentDetails(details: WaterTreatmentService
 
 /** Compensation: removes the detail row (best effort). */
 export async function deleteWaterTreatmentDetails(serviceReportId: string): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:service-reports", async () => {
+      await txQuery("delete from aic.water_treatment_report_details where service_report_id = $1", [serviceReportId]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowIndex = await findWaterTreatmentDetailsRowIndex(sheets, spreadsheetId, serviceReportId);
@@ -169,6 +225,12 @@ export async function deleteWaterTreatmentDetails(serviceReportId: string): Prom
 }
 
 export async function appendServiceReportHistory(event: ServiceReportHistoryEvent): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? event.actorUserId) || "system:service-reports", async () => {
+      await upsertSheetRows(SERVICE_REPORTS_HISTORY_TAB, SERVICE_REPORTS_HISTORY_HEADERS, [historyToRow(event)]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -180,6 +242,12 @@ export async function appendServiceReportHistory(event: ServiceReportHistoryEven
 }
 
 export async function saveServiceReportCommand(receipt: ServiceReportCommandReceipt): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? receipt.actorUserId) || "system:service-reports", async () => {
+      await upsertSheetRows(SERVICE_REPORTS_COMMANDS_TAB, SERVICE_REPORTS_COMMANDS_HEADERS, [commandToRow(receipt)]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -192,6 +260,21 @@ export async function saveServiceReportCommand(receipt: ServiceReportCommandRece
 }
 
 export async function readServiceReportSequence(businessYear: string): Promise<ServiceReportSequence | null> {
+  if (isPostgresBackend()) {
+    const wantedKey = `AIC-SR-${businessYear}`;
+    const [row] = await dbQuery<{ sequence_key: string; prefix: string; business_year: number; last_number: number; updated_at: string }>(
+      "select sequence_key, prefix, business_year, last_number, updated_at::text from aic.service_report_sequences where sequence_key = $1",
+      [wantedKey],
+    );
+    if (!row) return null;
+    return {
+      sequenceKey: row.sequence_key,
+      prefix: row.prefix,
+      businessYear: String(row.business_year),
+      lastNumber: Number(row.last_number) || 0,
+      updatedAt: row.updated_at,
+    };
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: SEQUENCES_RANGE });
@@ -208,6 +291,13 @@ export async function readServiceReportSequence(businessYear: string): Promise<S
 }
 
 export async function writeServiceReportSequence(sequence: ServiceReportSequence): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:service-reports", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:service-report-sequences'))");
+      await upsertSheetRows(SERVICE_REPORTS_SEQUENCES_TAB, SERVICE_REPORTS_SEQUENCES_HEADERS, [sequenceToRow(sequence)]);
+    });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_REPORTS_SEQUENCES_TAB}!A2:A` });
@@ -232,6 +322,7 @@ export async function writeServiceReportSequence(sequence: ServiceReportSequence
 }
 
 export async function readServiceReportLock(): Promise<{ token: string; expiresAt: string; owner: string }> {
+  if (isPostgresBackend()) return { token: "", expiresAt: "", owner: "" };
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: LOCK_RANGE });
@@ -240,6 +331,7 @@ export async function readServiceReportLock(): Promise<{ token: string; expiresA
 }
 
 export async function writeServiceReportLock(token: string, expiresAt: string, owner: string): Promise<void> {
+  if (isPostgresBackend()) return;
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.update({

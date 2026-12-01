@@ -184,6 +184,9 @@ async function main() {
     await compare('purchase request PO status map', async () => [...(await load('src/lib/purchaseRequests/sheets.ts').readPoStatusMap())].map(([poNumber, status]) => ({ poNumber, status })), { key: 'poNumber' });
     await compare('purchase orders', () => load('src/lib/purchaseOrderSheets.ts').getPurchaseOrders(), { key: 'poNumber' });
     await compare('purchase order status history', () => load('src/lib/purchaseOrderSheets.ts').getPOStatusHistory(), { key: 'poNumber' });
+    await compare('service reports', () => load('src/lib/serviceReports/repository.ts').readServiceReports(), { key: 'serviceReportId' });
+    await compare('service report sequences', () => load('src/lib/serviceReports/repository.ts').readServiceReportSequences(), { key: 'sequenceKey' });
+    await compare('service report commands', () => load('src/lib/serviceReports/repository.ts').readServiceReportCommands(), { key: 'commandId' });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });

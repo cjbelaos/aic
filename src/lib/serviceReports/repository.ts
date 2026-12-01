@@ -6,6 +6,8 @@
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { parseSheetNumber } from "@/lib/sheets.utils";
 import { getCompanies } from "@/lib/companySheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import type {
   ServiceReport,
   ServiceReportHistoryEvent,
@@ -31,7 +33,6 @@ import {
 } from "./constants";
 import {
   waterTreatmentDetailsFromRow,
-  waterTreatmentDetailsToRow,
 } from "./waterTreatmentDetails";
 
 // Row <-> entity mappers for the canonical 34-column ServiceReports schema live
@@ -112,6 +113,9 @@ function tabEndColumn(tabName: string): string {
 }
 
 async function readTabValues(tabName: string): Promise<unknown[][]> {
+  if (isPostgresBackend()) {
+    return sheetRowsForRange(`${tabName}!A2:${tabEndColumn(tabName)}`);
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${tabName}!A2:${tabEndColumn(tabName)}` });
@@ -155,6 +159,25 @@ export async function readServiceReportSequences(): Promise<ServiceReportSequenc
 
 /** Reads ServiceInvoices rows and enriches them with company name/address. */
 export async function listServiceInvoiceRows(): Promise<ServiceInvoiceCoarseRow[]> {
+  if (isPostgresBackend()) {
+    const rows = (await sheetRowsForRange(`${SERVICE_INVOICES_TAB}!A2:U`))
+      .map(invoiceCoarseFromRow)
+      .filter((row) => row.invoiceNo);
+    const companies = await getCompanies().catch(() => []);
+    const reports = await readServiceReports().catch(() => []);
+    const typeByReportId = new Map(
+      reports.filter((report) => report.status !== "VOID").map((report) => [report.serviceReportId, report.reportType]),
+    );
+    return rows.map((row) => {
+      const company = companies.find((c) => c.companyId === row.customerId || c.id === row.customerId);
+      return {
+        ...row,
+        companyName: company?.companyName || row.companyName,
+        address: company?.address || "",
+        reportType: row.serviceReportId ? typeByReportId.get(row.serviceReportId) ?? "" : "",
+      };
+    });
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({
