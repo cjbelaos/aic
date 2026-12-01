@@ -281,6 +281,56 @@ run('fti-liquidation-postgres', [
     assert.equal(Number(segment.toll_fee), 4);
     assert.equal(Number(expense.amount), 3.25);
   })],
+  ['FTI detail edit keeps its ID and replaces child values', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const detailId = randomUUID();
+    const oldLegId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, fuel_sub_total) values ($1, $2, '2026-11-28', 1)", [detailId, controlNo]);
+    await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id, amount) values ($1, $2, 2)', [randomUUID(), detailId]);
+    await db.txQuery('insert into aic.fti_legs (leg_id, detail_id, control_no) values ($1, $2, $3)', [oldLegId, detailId, controlNo]);
+    await db.txQuery('insert into aic.fti_segments (segment_id, leg_id, detail_id, control_no) values ($1, $2, $3, $4)', [randomUUID(), oldLegId, detailId, controlNo]);
+    const price = await fuelPrice.getGlobalFuelPrice();
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((60 / rate * price).toFixed(2));
+    assert.equal(await fti.updateFTIDetail(controlNo, detailId, {
+      date: '2026-11-29', itinerary: 'new route', description: 'new work', km: 60, fuelPrice: price, tollFee: 7,
+      expenses: [{ miscCode: 'NEW', amount: 3.5 }],
+      legs: [{ originName: 'A', originAddress: 'A', destName: 'B', destAddress: 'B', tollFee: 6, distanceKm: 60,
+        segments: [{ group: 'NLEX', entry: 'A', exit: 'B', tollFee: 6 }] }],
+    }, user.user_id), undefined);
+    const [detail] = await db.txQuery('select itinerary, fuel_sub_total from aic.fti_details where detail_id = $1', [detailId]);
+    const [expense] = await db.txQuery('select count(*)::int count, max(amount) amount from aic.fti_expenses where detail_id = $1', [detailId]);
+    const [leg] = await db.txQuery('select count(*)::int count, max(toll_fee) toll_fee from aic.fti_legs where detail_id = $1', [detailId]);
+    const [segment] = await db.txQuery('select count(*)::int count from aic.fti_segments where detail_id = $1', [detailId]);
+    const [request] = await db.txQuery('select total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(detail.itinerary, 'NEW ROUTE');
+    assert.equal(Number(detail.fuel_sub_total), expectedFuel);
+    assert.equal(expense.count, 1);
+    assert.equal(Number(expense.amount), 3.5);
+    assert.equal(leg.count, 1);
+    assert.equal(Number(leg.toll_fee), 6);
+    assert.equal(segment.count, 1);
+    assert.equal(Number(request.total_amount), expectedFuel + 7 + 3.5);
+  })],
+  ['FTI detail delete protects referenced children', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const referenced = randomUUID();
+    const empty = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, fuel_sub_total) values ($1, $3, '2026-11-28', 10), ($2, $3, '2026-11-29', 5)", [referenced, empty, controlNo]);
+    await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id, amount) values ($1, $2, 2)', [randomUUID(), referenced]);
+    await assert.rejects(fti.deleteFTIDetailRow(referenced), /in use/);
+    const [kept] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [referenced]);
+    assert.equal(kept.count, 1);
+    assert.equal(await fti.deleteFTIDetailRow(empty), undefined);
+    const [deleted] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [empty]);
+    const [request] = await db.txQuery('select total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(deleted.count, 0);
+    assert.equal(Number(request.total_amount), 12);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

@@ -1237,6 +1237,19 @@ async function updateFTIDetailUnlocked(
   detail: FTIDetailInput,
   userId?: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await guardEditableStatus(controlNo);
+    const existing = (await getAllDetails()).find((row) => row.detailId === detailId);
+    if (!existing || existing.controlNo !== controlNo) throw new Error("FTI detail not found.");
+    await txQuery(
+      `delete from aic.fti_segments where detail_id = $1 or leg_id in
+       (select leg_id from aic.fti_legs where detail_id = $1)`, [detailId],
+    );
+    await txQuery("delete from aic.fti_expenses where detail_id = $1", [detailId]);
+    await txQuery("delete from aic.fti_legs where detail_id = $1", [detailId]);
+    await appendFTIDetailUnlocked(controlNo, { ...detail, detailId }, userId);
+    return;
+  }
   await guardEditableStatus(controlNo);
   await deleteSingleDetailRow(detailId);
   await appendFTIDetail(controlNo, { ...detail, detailId }, userId);
@@ -1248,6 +1261,17 @@ async function deleteFTIDetailRowUnlocked(detailId: string): Promise<void> {
   const det = allDetails.find((d) => d.detailId === detailId);
   if (!det) return;
   await guardEditableStatus(det.controlNo);
+  if (isPostgresBackend()) {
+    try {
+      await txQuery("delete from aic.fti_details where detail_id = $1", [detailId]);
+    } catch (error) {
+      if (pgErrorCode(error) === "23503") throw new Error("FTI detail is in use and can't be deleted.");
+      throw error;
+    }
+    invalidateFTICache();
+    await recomputeRequestTotal(det.controlNo);
+    return;
+  }
   await deleteSingleDetailRow(detailId);
   await recomputeRequestTotal(det.controlNo);
 }

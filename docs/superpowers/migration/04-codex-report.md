@@ -77,3 +77,7 @@ The FTI detail and expense group passed all 33 `test:*` scripts sequentially, Ty
 - FTI immediate save, §8. Added PostgreSQL request creation and one-detail append with leg, segment and expense rows under the advisory lock. The rolled-back test checks uppercase itinerary, exact fuel and toll amounts, expense amount and the summed request total. Writes use the request control number and generated child IDs.
 
 The FTI immediate-save group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI detail edit and delete, §§3 and 5. The PostgreSQL edit retains the detail key, updates the detail and replaces its child lists by key; the rollback test verifies the new leg, segment, expense, fuel subtotal and request total exactly. A standalone detail delete refuses referenced children with a clear in-use message and deletes only unreferenced details, then recomputes the request total.
+
+The FTI detail edit and delete group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
