@@ -26,6 +26,8 @@ All 27 expanded parity comparisons passed with the approved coordinate rule. The
 - Supplier products, §4. Added PostgreSQL create, edit and deactivate by supplier-product key. A rolled-back rekey fixture verifies ID allocation, exact unit cost and audit stamps.
 - Companies, §§3–5. Added PostgreSQL create, duplicate-name merge, update, delete and clear-all inside actor-stamped advisory transactions. Row-based page IDs resolve to business keys before writes. A rekeyed fixture verifies ID allocation and the rollback suite verifies merge, audit and physical deletion. Changing a company business key is rejected on PostgreSQL because it could break references.
 
+- Location addresses, ??3?5. Added PostgreSQL create, duplicate-name merge, edit and physical delete, plus company provisioning, rename sync and link detachment. Row-based page IDs resolve to location business keys. A rekeyed fixture verifies allocation. The rollback suite verifies audit stamps and company linkage. An imported orphan link keeps its original display value during unrelated edits and refuses an explicit clear until a schema override is available.
+
 - Company contacts, ?1a. Exposed the imported primary key for row 26 and compared every other field exactly.
 - Location addresses, ?1b and ?2B. Replaced six-decimal coordinate rounding with snapshot display precision for all coordinate comparisons. LOC-5 matched at seven decimals.
 
@@ -35,6 +37,6 @@ All 27 expanded parity comparisons passed with the approved coordinate rule. The
 
 Chris approved continuation with the narrow refusal for explicitly clearing the imported orphan contact link. The guard rolls back that edit. The module can still update other fields, reassign the contact, or delete it.
 
-The latest complete run passed every existing npm test script, including expanded snapshot parity and the master-data PostgreSQL suite with 23 cases. TypeScript and changed-file ESLint passed. The staging leftover check returned zero delivery receipts with a null source row.
+The latest complete run passed all existing npm test scripts, including expanded snapshot parity and the master-data PostgreSQL suite with 27 cases. TypeScript and changed-file ESLint passed. The staging leftover check returned zero delivery receipts with a null source row.
 
-Batch 1 still needs the write paths in `companySheets.ts` and `locationAddressSheets.ts`, followed by the full verification gate. Batches 2?4 have not started. No schema migration or protected-file edit was made.
+Batch 1's application paths and verification gate are complete. Batches 2?4 have not started. No schema migration or protected-file edit was made.

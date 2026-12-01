@@ -18,6 +18,7 @@ const references = harness.load('src/lib/productReferenceSheets.ts');
 const products = harness.load('src/lib/productSheets.ts');
 const supplierProducts = harness.load('src/lib/supplierProductSheets.ts');
 const companies = harness.load('src/lib/companySheets.ts');
+const locations = harness.load('src/lib/locationAddressSheets.ts');
 const contacts = harness.load('src/lib/companyContactSheets.ts');
 const actor = 'test:master-data';
 const marker = randomUUID();
@@ -30,6 +31,36 @@ async function inRolledBack(work) {
 }
 
 run('master-data-postgres', [
+  ['location create, merge, update and delete by business key', () => inRolledBack(async () => {
+    const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(location_id, '^LOC-(\\d+)'))[1]::int), 0) as max from aic.location_addresses");
+    const rekeyNumber = Number(max) + 100;
+    await db.txQuery('insert into aic.location_addresses (location_id, location_name) values ($1, $2)', [`LOC-${rekeyNumber}~r${rekeyNumber + 1}`, marker + '-rekey']);
+    const payload = { locationName: marker, address: 'TEST ADDRESS', latitude: 14.1234567, longitude: 121.1234567 };
+    const created = await locations.addLocationAddress(payload);
+    assert.equal(created.locationId, `LOC-${rekeyNumber + 2}`);
+    const merged = await locations.addLocationAddress({ ...payload, address: 'MERGED ADDRESS' });
+    assert.equal(merged.locationId, created.locationId);
+    const updated = await locations.updateLocationAddressInSheets({ id: created.id, locationName: marker, address: 'UPDATED ADDRESS' });
+    assert.equal(updated.address, 'UPDATED ADDRESS');
+    const [audit] = await db.txQuery('select created_by, updated_by from aic.location_addresses where location_id = $1', [created.locationId]);
+    assert.equal(audit.created_by, actor);
+    assert.equal(audit.updated_by, actor);
+    await locations.deleteLocationAddressFromSheets(created.id);
+    assert.equal((await locations.getLocationAddresses()).some(row => row.locationId === created.locationId), false);
+  })],
+  ['company location provision, rename and detach', () => inRolledBack(async () => {
+    const company = await companies.addCompany({ companyId: '', companyType: 'Supplier', companyName: marker + '-linked', tin: '', address: '', status: 'active' });
+    const created = await locations.provisionLocationFromCompany({ companyId: company.companyId, companyName: company.companyName });
+    assert.equal(created.companyId, company.companyId);
+    const replay = await locations.provisionLocationFromCompany({ companyId: company.companyId, companyName: company.companyName });
+    assert.equal(replay.locationId, created.locationId);
+    await locations.syncLocationNameFromCompany({ companyId: company.companyId, companyName: marker + '-renamed' });
+    assert.equal((await locations.getLocationAddresses()).find(row => row.locationId === created.locationId).locationName, marker + '-renamed');
+    assert.equal(await locations.detachCompanyFromLocations(company.companyId), 1);
+    const [saved] = await db.txQuery('select company_id, updated_by from aic.location_addresses where location_id = $1', [created.locationId]);
+    assert.equal(saved.company_id, null);
+    assert.equal(saved.updated_by, actor);
+  })],
   ['company create, merge, update and delete by business key', () => inRolledBack(async () => {
     const [{ max }] = await db.txQuery("select coalesce(max((regexp_match(company_id, '^COMP-(\\d+)'))[1]::int), 0) as max from aic.companies");
     const rekeyNumber = Number(max) + 100;

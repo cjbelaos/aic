@@ -1,4 +1,8 @@
 import { masterDataRows } from "@/lib/masterDataRows";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import {
   LocationAddress,
@@ -7,6 +11,7 @@ import {
 } from "@/types/locationAddress";
 
 const LOCATION_ADDRESSES_SHEET = "LocationAddresses";
+const LOCATION_HEADERS = ["LocationId", "LocationName", "Address", "Latitude", "Longitude", "CompanyId"];
 const LOCATION_ADDRESSES_RANGE = `${LOCATION_ADDRESSES_SHEET}!A2:J`;
 // A=LocationId, B=LocationName, C=Address, D=Latitude, E=Longitude,
 // F=CompanyId, G=CreatedBy, H=CreatedAt, I=UpdatedBy, J=UpdatedAt
@@ -90,10 +95,78 @@ async function generateLocationId(rows: unknown[][]): Promise<string> {
   });
   return `LOC-${max + 1}`;
 }
+async function savedLocation(locationId: string): Promise<LocationAddress> {
+  const location = (await getLocationAddresses()).find(row => row.locationId === locationId);
+  if (!location) throw new Error("Location was not saved.");
+  return location;
+}
+
+function nextPostgresLocationId(rows: string[][]): string {
+  const max = rows.reduce((n, row) => {
+    const match = /^LOC-(\d+)(?:~r(\d+))?$/i.exec(row[0] || "");
+    return match ? Math.max(n, Number(match[1]), Number(match[2] ?? 0)) : n;
+  }, 0);
+  return `LOC-${max + 1}`;
+}
+
+async function writePostgresLocation(values: string[]): Promise<LocationAddress> {
+  const [stored] = await txQuery<{ company_id: string | null }>(
+    "select company_id from aic.location_addresses where location_id = $1", [values[0]]);
+  if (stored?.company_id === null && values[5]) {
+    const [company] = await txQuery("select company_id from aic.companies where company_id = $1", [values[5]]);
+    if (!company) {
+      const original = (await savedLocation(values[0])).companyId;
+      if (values[5] === original) values[5] = "";
+    }
+  }
+  await upsertSheetRows(LOCATION_ADDRESSES_SHEET, LOCATION_HEADERS, [values]);
+  return savedLocation(values[0]);
+}
+
+async function addPostgresLocation(payload: CreateLocationAddressPayload): Promise<LocationAddress> {
+  return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const rows = await sheetRowsForRange(LOCATION_ADDRESSES_RANGE);
+    const name = payload.locationName.trim();
+    const existing = rows.find(row => row[1]?.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      const values = [existing[0], name || existing[1], payload.address !== undefined ? payload.address : existing[2] || "",
+        payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[3] || "",
+        payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[4] || "",
+        payload.companyId !== undefined ? payload.companyId.trim() : existing[5] || ""];
+      return writePostgresLocation(values);
+    }
+    const locationId = payload.locationId?.trim() || nextPostgresLocationId(rows);
+    if (rows.some(row => row[0] === locationId)) throw new Error(`Location ID "${locationId}" already exists.`);
+    return writePostgresLocation([locationId, name, payload.address.trim(),
+      payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : "",
+      payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : "",
+      payload.companyId?.trim() || ""]);
+  });
+}
+
+async function updatePostgresLocation(payload: CreateLocationAddressPayload & { id: string }): Promise<LocationAddress> {
+  return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const rows = await sheetRowsForRange(LOCATION_ADDRESSES_RANGE);
+    const existing = rows[getRowFromId(payload.id) - 2];
+    if (!existing?.[0]) throw new Error("Location not found.");
+    if (payload.locationId && payload.locationId !== existing[0]) throw new Error("Location ID cannot be changed while records reference it.");
+    if (payload.companyId === "" && existing[5]) {
+      const [stored] = await txQuery<{ company_id: string | null }>(
+        "select company_id from aic.location_addresses where location_id = $1", [existing[0]]);
+      if (stored?.company_id === null) throw new Error("This imported company link cannot be cleared. Assign an existing company instead.");
+    }
+    return writePostgresLocation([existing[0], payload.locationName?.trim() ?? existing[1],
+      payload.address?.trim() ?? existing[2],
+      payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[3] || "",
+      payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[4] || "",
+      payload.companyId !== undefined ? payload.companyId.trim() : existing[5] || ""]);
+  });
+}
 
 export async function updateLocationAddressInSheets(
   payload: CreateLocationAddressPayload & { id: string },
 ): Promise<LocationAddress> {
+  if (isPostgresBackend()) return updatePostgresLocation(payload);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -162,6 +235,12 @@ export async function updateLocationAddressInSheets(
 }
 
 export async function deleteLocationAddressFromSheets(id: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const rows = await sheetRowsForRange(LOCATION_ADDRESSES_RANGE);
+    const locationId = rows[getRowFromId(id) - 2]?.[0];
+    if (!locationId) throw new Error("Location not found.");
+    await deleteMasterRecord("delete from aic.location_addresses where location_id = $1 returning location_id", locationId, "Location");
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -203,6 +282,7 @@ export async function deleteLocationAddressFromSheets(id: string): Promise<void>
 export async function addLocationAddress(
   payload: CreateLocationAddressPayload,
 ): Promise<LocationAddress> {
+  if (isPostgresBackend()) return addPostgresLocation(payload);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -386,6 +466,18 @@ export async function provisionLocationFromCompany(company: {
   companyId: string;
   companyName: string;
 }): Promise<LocationAddress | null> {
+  if (isPostgresBackend()) return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const rows = await sheetRowsForRange(LOCATION_ADDRESSES_RANGE);
+    const target = resolveCompanyLocationTarget(rows, company.companyId, company.companyName);
+    if (target.kind === "match") {
+      const existing = rows[target.index];
+      return writePostgresLocation([existing[0], company.companyName.trim() || existing[1],
+        existing[2] || "", existing[3] || "", existing[4] || "",
+        company.companyId.trim() || existing[5] || ""]);
+    }
+    const locationId = nextPostgresLocationId(rows);
+    return writePostgresLocation([locationId, company.companyName.trim(), "", "", "", company.companyId.trim()]);
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -502,6 +594,18 @@ export async function syncLocationNameFromCompany(company: {
   companyId: string;
   companyName: string;
 }): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const rows = await sheetRowsForRange(LOCATION_ADDRESSES_RANGE);
+    const target = resolveCompanyLocationTarget(rows, company.companyId, company.companyName);
+    if (target.kind === "ambiguous") return;
+    if (target.kind === "append") {
+      await provisionLocationFromCompany(company);
+      return;
+    }
+    const existing = rows[target.index];
+    await writePostgresLocation([existing[0], company.companyName.trim() || existing[1],
+      existing[2] || "", existing[3] || "", existing[4] || "", existing[5] || ""]);
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -567,6 +671,12 @@ export async function syncLocationNameFromCompany(company: {
 export async function detachCompanyFromLocations(
   companyId: string,
 ): Promise<number> {
+  if (isPostgresBackend()) return writeMasterData(LOCATION_ADDRESSES_SHEET, async () => {
+    const detached = await txQuery<{ location_id: string }>(
+      "update aic.location_addresses set company_id = null where company_id = $1 returning location_id",
+      [companyId.trim()]);
+    return detached.length;
+  });
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
