@@ -1,0 +1,261 @@
+// Google Sheets I/O for bulk product rename: one snapshot read of every stored
+// copy of a product name, cell writes, Sales Order command writes, tracker
+// re-sync and the ProductRenames audit trail.
+
+import { randomUUID } from "node:crypto";
+import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { parseDeliveryItemRow } from "@/lib/deliverySerials";
+import { loadBalances } from "@/lib/inventory/service";
+import { readProformas } from "@/lib/proforma/repository";
+import { rowToItem } from "@/lib/purchaseRequests/rows";
+import { payloadHash } from "@/lib/salesOrders/crypto-hash";
+import { readSalesOrderDetailSnapshot, readSalesOrderListSnapshot, writeSalesOrderCommand } from "@/lib/salesOrders/repository";
+import { syncSalesOrderToTracker } from "@/lib/salesOrders/trackerWriter";
+import { isMissingSheetError } from "@/lib/sheets.utils";
+import type { SalesOrder, SalesOrderHistory, SalesOrderItem } from "@/types/salesOrder";
+import type { CellEdit, NameCopy, RenameProduct, RenameSnapshot, SalesOrderRenameEdit } from "./types";
+
+const text = (value: unknown) => String(value ?? "").trim();
+
+const RAW_RANGES = {
+  products: "Products!A2:K",
+  prItems: "PurchaseRequestItems!A2:X",
+  drItems: "DeliveryReceiptItems!A2:L",
+  quotationDetails: "QuotationDetails!A2:M",
+  poItems: "PurchaseOrderItems!A2:I",
+} as const;
+type RawKey = keyof typeof RAW_RANGES;
+
+async function readRawTabs(): Promise<Record<RawKey, unknown[][]>> {
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const keys = Object.keys(RAW_RANGES) as RawKey[];
+  const result = {} as Record<RawKey, unknown[][]>;
+  try {
+    const response = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: keys.map((k) => RAW_RANGES[k]) });
+    keys.forEach((key, i) => { result[key] = response.data.valueRanges?.[i]?.values ?? []; });
+    return result;
+  } catch (error) {
+    if (!isMissingSheetError(error)) throw error;
+  }
+  // A tab that was never set up fails the whole batch; read one by one instead.
+  for (const key of keys) {
+    try {
+      result[key] = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RAW_RANGES[key] })).data.values ?? [];
+    } catch (error) {
+      if (!isMissingSheetError(error)) throw error;
+      result[key] = [];
+    }
+  }
+  return result;
+}
+
+export interface LoadedRenameSnapshot {
+  snapshot: RenameSnapshot;
+  salesOrders: SalesOrder[];
+  salesOrderItems: SalesOrderItem[];
+}
+
+/** Reads the products and every stored copy of a product name. */
+export async function readRenameSnapshot(): Promise<LoadedRenameSnapshot> {
+  const [raw, so, proformas, balances] = await Promise.all([
+    readRawTabs(), readSalesOrderListSnapshot(), readProformas().catch(() => []), loadBalances().then((r) => r.balances),
+  ]);
+
+  const onHand = new Map<string, number>();
+  for (const balance of balances.values()) onHand.set(balance.productId, (onHand.get(balance.productId) ?? 0) + balance.onHand);
+
+  const products: RenameProduct[] = [];
+  raw.products.forEach((row, index) => {
+    const productId = text(row[0]);
+    const productCode = text(row[1]);
+    if (!productId || !productCode) return;
+    products.push({
+      productId, productCode, productName: text(row[2]), rowNumber: index + 2,
+      status: text(row[6]).toLowerCase() === "inactive" ? "inactive" : "active", onHand: onHand.get(productId) ?? 0,
+    });
+  });
+
+  const copies: NameCopy[] = [];
+  const add = (copy: NameCopy) => { if (copy.value.trim()) copies.push(copy); };
+
+  raw.prItems.forEach((row, index) => {
+    const item = rowToItem(row);
+    if (!item.prItemId) return;
+    add({
+      kind: "purchaseRequestItem", sheet: "PurchaseRequestItems", rowNumber: index + 2, column: "F",
+      productId: item.productId, productCode: item.productCodeSnapshot, value: item.productNameSnapshot,
+      documentId: item.prId, documentNo: item.prId,
+    });
+  });
+  raw.drItems.forEach((row, index) => {
+    const { drNumber, status, item } = parseDeliveryItemRow(row);
+    if (!drNumber || status === "deleted") return;
+    add({
+      kind: "deliveryItem", sheet: "DeliveryReceiptItems", rowNumber: index + 2, column: "E",
+      productId: item.productId ?? "", productCode: item.productCode, value: item.description,
+      documentId: String(drNumber), documentNo: `DR ${drNumber}`,
+    });
+  });
+  raw.quotationDetails.forEach((row, index) => {
+    if (!text(row[0])) return;
+    add({
+      kind: "quotationDetail", sheet: "QuotationDetails", rowNumber: index + 2, column: "D",
+      productId: text(row[1]), productCode: text(row[2]), value: text(row[3]), documentId: text(row[0]), documentNo: text(row[0]),
+    });
+  });
+  raw.poItems.forEach((row, index) => {
+    if (!text(row[0])) return;
+    add({
+      kind: "purchaseOrderItem", sheet: "PurchaseOrderItems", rowNumber: index + 2, column: "E",
+      productId: text(row[3]), productCode: "", value: text(row[4]), documentId: text(row[0]), documentNo: text(row[0]),
+    });
+  });
+
+  const orderNo = new Map(so.orders.map((o) => [o.salesOrderId, o.salesOrderNo || o.salesOrderId]));
+  const salesOrderVersions: Record<string, number> = {};
+  for (const order of so.orders) salesOrderVersions[order.salesOrderId] = order.version;
+  for (const item of so.items) {
+    for (const [column, value] of [["ProductNameSnapshot", item.productNameSnapshot], ["Description", item.description]] as const) {
+      add({
+        kind: "salesOrderItem", sheet: "SalesOrderItems", rowNumber: 0, column, productId: item.productId,
+        productCode: item.productCodeSnapshot, value: text(value), documentId: item.salesOrderId,
+        documentNo: orderNo.get(item.salesOrderId) ?? item.salesOrderId, itemId: item.salesOrderItemId,
+      });
+    }
+  }
+
+  const soItemById = new Map(so.items.map((i) => [i.salesOrderItemId, i]));
+  for (const invoice of proformas) {
+    for (const line of invoice.items) {
+      const linked = soItemById.get(line.salesOrderItemId);
+      add({
+        kind: "proformaItem", sheet: "ProformaInvoices", rowNumber: 0, column: "productName",
+        productId: linked?.productId ?? "", productCode: linked?.productCodeSnapshot ?? "", value: text(line.productName),
+        documentId: invoice.id, documentNo: invoice.invoiceNo || invoice.id, itemId: line.salesOrderItemId,
+      });
+    }
+  }
+
+  return { snapshot: { products, copies, salesOrderVersions }, salesOrders: so.orders, salesOrderItems: so.items };
+}
+
+/** Writes each edit as plain text (names are never coerced to numbers). */
+export async function applyCellEdits(edits: readonly CellEdit[]): Promise<void> {
+  if (!edits.length) return;
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      valueInputOption: "RAW",
+      data: edits.map((e) => ({ range: `${e.sheet}!${e.column}${e.rowNumber}`, values: [[e.newValue]] })),
+    },
+  });
+}
+
+/** Renames the listed lines of one Sales Order through its versioned command writer (no status guard, so closed orders are renamed too). */
+export async function applySalesOrderRename(
+  edit: SalesOrderRenameEdit, loaded: LoadedRenameSnapshot, actor: string, nowIso: string, renameId: string,
+): Promise<CellEdit[]> {
+  const order = loaded.salesOrders.find((o) => o.salesOrderId === edit.salesOrderId);
+  if (!order) throw new Error(`Sales Order ${edit.salesOrderId} was not found.`);
+  const changes = new Map(edit.items.map((i) => [i.itemId, i]));
+  const items = loaded.salesOrderItems.filter((i) => i.salesOrderId === order.salesOrderId && changes.has(i.salesOrderItemId));
+  const updated = items.map((item) => {
+    const change = changes.get(item.salesOrderItemId)!;
+    return {
+      ...item,
+      productNameSnapshot: change.productNameSnapshot ?? item.productNameSnapshot,
+      description: change.description ?? item.description,
+      updatedAt: nowIso, updatedBy: actor,
+    };
+  });
+  const commandId = randomUUID();
+  const history: SalesOrderHistory[] = items.map((item) => ({
+    eventId: randomUUID(), salesOrderId: order.salesOrderId, salesOrderItemId: item.salesOrderItemId,
+    eventType: "PRODUCT_RENAMED", fromStatus: order.orderStatus, toStatus: order.orderStatus,
+    changedFieldsJson: JSON.stringify({ productNameSnapshot: { from: item.productNameSnapshot, to: changes.get(item.salesOrderItemId)?.productNameSnapshot ?? item.productNameSnapshot } }),
+    reason: `Product renamed (${renameId})`, commandId, actorUserId: actor, createdAt: nowIso,
+  }));
+  const payload = {
+    salesOrderId: order.salesOrderId, receivedDate: order.receivedDate,
+    order: { ...order, updatedAt: nowIso, updatedBy: actor }, items: updated, history, hadItems: true,
+  };
+  await writeSalesOrderCommand({
+    commandId, commandType: "so.update", salesOrderId: order.salesOrderId, expectedVersion: edit.expectedVersion,
+    actorUserId: actor, requestHash: payloadHash(payload), payload,
+  });
+  const audit: CellEdit[] = [];
+  for (const item of items) {
+    const change = changes.get(item.salesOrderItemId)!;
+    if (change.productNameSnapshot !== undefined) audit.push({ sheet: "SalesOrderItems", rowNumber: 0, column: `ProductNameSnapshot:${item.salesOrderItemId}`, oldValue: item.productNameSnapshot, newValue: change.productNameSnapshot });
+    if (change.description !== undefined) audit.push({ sheet: "SalesOrderItems", rowNumber: 0, column: `Description:${item.salesOrderItemId}`, oldValue: item.description, newValue: change.description });
+  }
+  return audit;
+}
+
+/** Re-projects one Sales Order onto the Sales Order Tracker after its lines were renamed. */
+export async function resyncSalesOrderTracker(salesOrderId: string): Promise<void> {
+  const detail = await readSalesOrderDetailSnapshot(salesOrderId);
+  if (!detail.order) throw new Error(`Sales Order ${salesOrderId} was not found.`);
+  await syncSalesOrderToTracker(detail.order, detail.items);
+}
+
+// ── Audit trail ──────────────────────────────────────────────
+
+const AUDIT_TAB = "ProductRenames";
+const AUDIT_ROWS_TAB = "ProductRenameRows";
+const AUDIT_HEADERS = ["RenameId", "Actor", "StartedAt", "FinishedAt", "Status", "ProductCount", "Error"];
+const AUDIT_ROWS_HEADERS = ["RenameId", "Sheet", "RowNumber", "Column", "OldValue", "NewValue", "AppliedAt"];
+
+export async function ensureRenameAuditTabs(): Promise<void> {
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
+  const titles = new Set((meta.data.sheets ?? []).map((s) => s.properties?.title));
+  const missing = ([[AUDIT_TAB, AUDIT_HEADERS], [AUDIT_ROWS_TAB, AUDIT_ROWS_HEADERS]] as [string, string[]][]).filter(([title]) => !titles.has(title));
+  if (!missing.length) return;
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: missing.map(([title]) => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) } });
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId,
+    requestBody: { valueInputOption: "RAW", data: missing.map(([title, headers]) => ({ range: `${title}!A1`, values: [headers] })) },
+  });
+}
+
+export async function appendRenameAuditStart(renameId: string, actor: string, startedAt: string, productCount: number): Promise<void> {
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  await sheets.spreadsheets.values.append({
+    spreadsheetId, range: `${AUDIT_TAB}!A:G`, valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
+    requestBody: { values: [[renameId, actor, startedAt, "", "running", productCount, ""]] },
+  });
+}
+
+export async function appendRenameAuditRows(renameId: string, edits: readonly CellEdit[], appliedAt: string): Promise<void> {
+  if (!edits.length) return;
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  await sheets.spreadsheets.values.append({
+    spreadsheetId, range: `${AUDIT_ROWS_TAB}!A:G`, valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
+    requestBody: { values: edits.map((e) => [renameId, e.sheet, e.rowNumber, e.column, e.oldValue, e.newValue, appliedAt]) },
+  });
+}
+
+export async function finishRenameAudit(renameId: string, status: "completed" | "partial", finishedAt: string, error = ""): Promise<void> {
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${AUDIT_TAB}!A2:A` })).data.values ?? [];
+  const index = ids.findIndex((row) => text(row[0]) === renameId);
+  if (index < 0) return;
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      valueInputOption: "RAW",
+      data: [
+        { range: `${AUDIT_TAB}!D${index + 2}:E${index + 2}`, values: [[finishedAt, status]] },
+        { range: `${AUDIT_TAB}!G${index + 2}`, values: [[error]] },
+      ],
+    },
+  });
+}

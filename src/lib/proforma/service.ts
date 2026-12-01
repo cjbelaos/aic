@@ -115,6 +115,30 @@ export async function saveProforma(raw: ProformaInput, actor: SessionUser, isAdm
     return invoice;
   });
 }
+/**
+ * Product rename: changes only the lines whose name still equals `oldName` (case-insensitive)
+ * and keeps the version. Issued invoices go through the mirrored save so the source tracker's
+ * joined-name cell is updated with the same guards as a normal save; if that tracker was edited
+ * by hand the save throws and nothing is overwritten.
+ */
+export async function renameProformaItems(edit: { proformaId: string; lines: { salesOrderItemId: string; oldName: string; newName: string }[] }): Promise<{ salesOrderItemId: string; oldName: string; newName: string }[]> {
+  return withProformaLock(async () => {
+    const invoice = (await readProformas()).find(row => row.id === edit.proformaId);
+    if (!invoice) throw new ProformaError("Proforma Invoice not found.", 404);
+    const previous = structuredClone(invoice);
+    const applied: { salesOrderItemId: string; oldName: string; newName: string }[] = [];
+    for (const line of edit.lines) {
+      const item = invoice.items.find(candidate => candidate.salesOrderItemId === line.salesOrderItemId && candidate.productName.trim().toUpperCase() === line.oldName.trim().toUpperCase());
+      if (!item) continue;
+      applied.push({ salesOrderItemId: line.salesOrderItemId, oldName: item.productName, newName: line.newName });
+      item.productName = line.newName;
+    }
+    if (!applied.length) return applied;
+    if (invoice.status === "DRAFT") await writeProforma(invoice);
+    else await saveMirrored(invoice, previous);
+    return applied;
+  });
+}
 export async function changeProforma(id: string, action: string, expectedVersion: number, actor: SessionUser, notes?: unknown, isAdmin = false): Promise<ProformaInvoice> {
   return withProformaLock(async () => {
     const all = await readProformas();
