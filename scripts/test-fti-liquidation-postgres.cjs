@@ -221,6 +221,40 @@ run('fti-liquidation-postgres', [
     const [deleted] = await db.txQuery('select count(*)::int count from aic.fti_requests where control_no = $1', [sibling]);
     assert.equal(deleted.count, 0);
   })],
+  ['FTI detail replacement computes exact fuel and request total', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const oldDetailId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date) values ($1, $2, '2026-11-28')", [oldDetailId, controlNo]);
+    const price = await fuelPrice.getGlobalFuelPrice();
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((120 / rate * price).toFixed(2));
+    const saved = await fti.saveFTIDetails(controlNo, [{ date: '2026-11-29', itinerary: 'TEST', description: 'TEST', km: 120, fuelPrice: price, tollFee: 5 }]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].fuelSubTotal, expectedFuel);
+    const [old] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [oldDetailId]);
+    const [detail] = await db.txQuery('select fuel_sub_total, toll_fee from aic.fti_details where detail_id = $1', [saved[0].detailId]);
+    const [request] = await db.txQuery('select total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(old.count, 0);
+    assert.equal(Number(detail.fuel_sub_total), expectedFuel);
+    assert.equal(Number(detail.toll_fee), 5);
+    assert.equal(Number(request.total_amount), expectedFuel + 5);
+  })],
+  ['FTI expense append preserves exact amount and total', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const detailId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, fuel_sub_total, toll_fee) values ($1, $2, '2026-11-28', 10, 5)", [detailId, controlNo]);
+    const saved = await fti.saveFTIExpenses(detailId, [{ miscCode: 'TEST', amount: 3.25 }]);
+    assert.equal(saved.length, 1);
+    const [expense] = await db.txQuery('select miscellaneous_code, amount from aic.fti_expenses where expense_id = $1', [saved[0].expenseId]);
+    const [request] = await db.txQuery('select total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(Number(expense.amount), 3.25);
+    assert.equal(expense.miscellaneous_code, 'TEST');
+    assert.equal(Number(request.total_amount), 18.25);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

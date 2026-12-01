@@ -69,3 +69,7 @@ The FTI request-metadata group passed all 33 `test:*` scripts sequentially, Type
 - FTI withdrawal and delete, §§3 and 5. Added a keyed PostgreSQL withdrawal that clears approval fields. Draft deletion addresses the request primary key directly; a foreign key block gives a clear in-use error and preserves its children, while an unreferenced draft deletes. This deliberately follows the standing rule against pre-deleting children, even though the Sheets path physically removes them.
 
 The FTI withdrawal and deletion group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI details and expenses, §8. Added PostgreSQL replacement of a draft's detail rows and keyed expense appends under the existing FTI lock. The rollback suite verifies the old detail is removed, fuel subtotal and toll fee are exact, the expense code and amount persist, and the request total equals the exact component sum. The replacement path intentionally replaces its own detail set, as the Sheets path does; request deletion still refuses referenced children.
+
+The FTI detail and expense group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

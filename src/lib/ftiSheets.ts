@@ -724,6 +724,29 @@ async function saveFTIDetailsUnlocked(
     tollFee: number;
   }[],
 ): Promise<FTIDetails[]> {
+  if (isPostgresBackend()) {
+    await guardEditableStatus(controlNo);
+    await deleteDetailsAndExpensesForRequest(controlNo);
+    if (items.length === 0) { await recomputeRequestTotal(controlNo); return []; }
+    const req = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
+    const kmPerLiter = await getKmPerLiter(req?.userId || "");
+    const fuelPrice = await getRequiredGlobalFuelPrice();
+    const details: FTIDetails[] = items.map((item) => ({
+      detailId: generateUUID(), controlNo, date: item.date,
+      itinerary: item.itinerary, description: item.description, km: item.km,
+      fuelPrice, fuelSubTotal: computeFuelSubTotal(item.km, fuelPrice, kmPerLiter),
+      tollFee: item.tollFee,
+    }));
+    const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+    await upsertSheetRows(FTI_DETAILS_SHEET,
+      ["DetailId", "ControlNo", "Date", "Itinerary", "Description", "Kilometer", "FuelPrice", "FuelSubTotal", "TollFee"],
+      details.map((detail) => [detail.detailId, detail.controlNo, detail.date, detail.itinerary,
+        detail.description, detail.km, detail.fuelPrice, detail.fuelSubTotal, detail.tollFee]),
+    );
+    invalidateFTICache();
+    await recomputeRequestTotal(controlNo);
+    return details;
+  }
   await guardEditableStatus(controlNo);
 
   // Wipe out existing detail rows for this controlNo to avoid orphan row accumulation
@@ -902,6 +925,21 @@ async function saveFTIExpensesUnlocked(
   detailId: string,
   items: { miscCode: string; amount: number }[],
 ): Promise<FTIExpenses[]> {
+  if (isPostgresBackend()) {
+    const detail = (await getAllDetails()).find((row) => row.detailId === detailId);
+    if (detail) await guardEditableStatus(detail.controlNo);
+    const expenses: FTIExpenses[] = items.map((item) => ({
+      expenseId: generateUUID(), detailId, miscCode: item.miscCode, amount: item.amount,
+    }));
+    if (expenses.length > 0) {
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      await upsertSheetRows(FTI_EXPENSES_SHEET, ["ExpenseId", "DetailId", "MiscellaneousCode", "Amount"],
+        expenses.map((expense) => [expense.expenseId, expense.detailId, expense.miscCode, expense.amount]));
+    }
+    invalidateFTICache();
+    if (detail) await recomputeRequestTotal(detail.controlNo);
+    return expenses;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
 
@@ -1023,6 +1061,19 @@ async function saveDetailExpenses(
 }
 
 async function recomputeRequestTotal(controlNo: string): Promise<void> {
+  if (isPostgresBackend()) {
+    const details = await getAllDetails();
+    const expenses = await getAllExpenses();
+    const request = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
+    if (!request) return;
+    const total = details.filter((detail) => detail.controlNo === controlNo).reduce((sum, detail) => {
+      const detailExpenses = expenses.filter((expense) => expense.detailId === detail.detailId);
+      return sum + computeDetailTotal(detail, detailExpenses);
+    }, 0);
+    await txQuery("update aic.fti_requests set total_amount = $2 where control_no = $1", [controlNo, total]);
+    invalidateFTICache();
+    return;
+  }
   const [details, expenses, all] = await Promise.all([
     getAllDetails(),
     getAllExpenses(),
