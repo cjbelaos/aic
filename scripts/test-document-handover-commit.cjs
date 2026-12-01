@@ -94,6 +94,7 @@ async function main() {
     "@/lib/userSheets": mocks["@/lib/userSheets"],
     "@/lib/companySheets": { getCompanies: async () => [{ companyId: "customer", companyName: "Customer" }] },
     "@/lib/deliveryReference": load("src/lib/deliveryReference.ts", {}),
+    "@/lib/deliveryPrintForm": load("src/lib/deliveryPrintForm.ts", {}),
     "@/lib/documentHandoverCommit": { commitDocumentWithHandover: async (source, assignment) => { recorded = { source, assignment }; throw stop; } },
   });
   const logError = console.error;

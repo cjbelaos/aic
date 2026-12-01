@@ -54,6 +54,7 @@
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",
     "test:db-outbox-sequences": "node --env-file=.env.local scripts/test-db-outbox-sequences.cjs",
     "test:handover-postgres": "node --env-file=.env.local scripts/test-handover-postgres.cjs",
+    "test:document-handover-commit": "node scripts/test-document-handover-commit.cjs",
     "test:releases-inventory-postgres": "node --env-file=.env.local scripts/test-releases-inventory-postgres.cjs",
     "test:dr-writes-postgres": "node --env-file=.env.local scripts/test-dr-writes-postgres.cjs",
     "test:sales-order-commands-postgres": "node --env-file=.env.local scripts/test-sales-order-commands-postgres.cjs",

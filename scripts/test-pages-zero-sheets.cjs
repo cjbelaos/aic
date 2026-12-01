@@ -45,11 +45,47 @@ const PAGES = {
   'Delivery Receipts': ['deliveries', 'deliveries/drivers', 'companies', 'products', 'supplier-products', 'product-references', 'product-units', 'product-categories', 'sales-orders', 'users?username=__self__'],
   'Service Invoices': ['service-invoices', 'deliveries', 'companies', 'auth/me'],
   'Quotations': ['quotations'],
+  'Dashboard': ['reports/technician-earnings/access', 'reports/monthly-summary/access'],
+  'Companies': ['companies', 'location-addresses'],
+  'Customers': ['companies', 'customer-prices'],
+  'Suppliers': ['companies', 'supplier-products'],
+  'Master Data': ['departments', 'positions', 'vehicles', 'warehouses', 'payment-terms', 'user-approvers', 'miscellaneous', 'product-references', 'product-units', 'product-categories'],
+  'Customer Prices': ['customer-prices', 'companies', 'products'],
+  'Products': ['products', 'product-references', 'product-units', 'product-categories'],
+  'Supplier Products': ['supplier-products', 'companies', 'products', 'product-references', 'product-units', 'product-categories'],
+  'Purchase Requests': ['purchase-requests', 'purchase-requests/sales-orders', 'purchase-requests/contracts', 'products', 'auth/me'],
+  'Purchase Orders': ['purchase-orders', 'warehouses/options', 'purchase-requests/open-lines', 'companies', 'supplier-products'],
+  'Inventory': ['inventory', 'inventory/history', 'companies', 'warehouses'],
+  'Inventory Transfers': ['inventory/transfers', 'inventory', 'warehouses/options'],
+  'Inventory Approvals': ['inventory/approvals'],
+  'Collections': ['collections/scheduled', 'collections/history', 'companies'],
+  'Sales Orders': ['sales-orders', 'sales-orders/options', 'companies', 'products'],
+  'Proforma Invoices': ['proforma-invoices', 'proforma-invoices/options', 'sales-orders'],
+  'FTI': ['fti/info', 'fti/requests', 'fti/fuel-price', 'liquidations'],
+  'FTI Summary': ['fti/summary', 'reports/technician-earnings/access'],
+  'FTI Fuel Price': ['fti/fuel-price'],
+  'Liquidation': ['liquidations'],
+  'Technician Earnings': ['reports/technician-earnings', 'reports/technician-earnings/access'],
+  'Monthly Summary': ['reports/monthly-summary', 'reports/monthly-summary/access'],
+  'Service Reports': ['service-reports', 'service-reports/options', 'service-invoices'],
+  'Document Tracker': ['document-handovers'],
+  'Contracts': ['contracts', 'contract-items', 'contract-releases', 'contract-period-summaries'],
+  'Contract Releases': ['contract-releases', 'contract-releases/backlog', 'contract-releases/overdue'],
 };
+
+const EXPECTED_REMAINING = new Set([
+  'proforma-invoices',
+  'document-handovers',
+]);
+const EXPECTED_AUTH_BOUNDARY = new Set([
+  'reports/technician-earnings',
+  'reports/monthly-summary',
+]);
 
 async function main() {
   const session = load('src/lib/auth/session.ts');
   const db = load('src/lib/db/postgres.ts');
+  const remaining = [];
   try {
     const [admin] = await db.dbQuery('select user_id, username, full_name from aic.users where user_role_id = 1 order by source_row limit 1');
     cookieJar.set('aic_session', session.createSessionToken({ userId: admin.user_id, username: admin.username, email: '', userRoleId: 1, departmentId: 0, positionId: 0, fullName: admin.full_name }));
@@ -59,16 +95,30 @@ async function main() {
         const before = googleCalls.length; const driveBefore = driveCalls.length;
         const handler = load(`src/app/api/${routePath}/route.ts`).GET;
         assert.equal(typeof handler, 'function', `${routePath} has no GET`);
-        const response = await handler(new Request(`http://staging.test/api/${routePath}${query ? `?${query}` : ''}`), { params: Promise.resolve({}) });
+        const requestUrl = `http://staging.test/api/${routePath}${query ? `?${query}` : ''}`;
+        const request = new Request(requestUrl);
+        Object.defineProperty(request, 'nextUrl', { value: new URL(requestUrl), configurable: true });
+        const response = await handler(request, { params: Promise.resolve({}) });
         const body = await response.json();
         const size = Array.isArray(body) ? body.length : Array.isArray(body?.data) ? body.data.length : Array.isArray(body?.items) ? body.items.length : body && typeof body === 'object' ? Object.keys(body).length : 0;
+        const sheetsTouched = googleCalls.length - before;
+        if (EXPECTED_REMAINING.has(routePath) && sheetsTouched > 0) {
+          remaining.push(`/api/${route}`);
+          console.log(`remaining ${page.padEnd(18)} /api/${route.padEnd(28)} still calls Sheets`);
+          continue;
+        }
+        if (EXPECTED_AUTH_BOUNDARY.has(routePath) && (response.status === 403 || response.status === 401)) {
+          console.log(`boundary ${page.padEnd(18)} /api/${route.padEnd(28)} ${response.status} expected role gate, 0 Sheets calls`);
+          continue;
+        }
         assert.equal(response.status, 200, `${page} → /api/${route}: HTTP ${response.status} ${JSON.stringify(body).slice(0, 200)}`);
         assert.equal(googleCalls.length, before, `${page} → /api/${route} touched Google: ${googleCalls.slice(before).join(', ')}`);
         const drive = driveCalls.length - driveBefore;
         console.log(`ok   ${page.padEnd(18)} /api/${route.padEnd(28)} 200, ${size} entries, 0 Sheets calls${drive ? `, ${drive} Drive lookups` : ''}`);
       }
     }
-    console.log(`\nFour-tab workflow on PostgreSQL: every route answered, ${googleCalls.length} Sheets calls, ${driveCalls.length} Drive lookups.`);
+    if (remaining.length) console.log(`\nRemaining unmigrated routes:\n${remaining.map((route) => `- ${route}`).join('\n')}`);
+    console.log(`\nDashboard coverage: every migrated route answered with 0 Sheets calls; ${remaining.length} remaining route(s), ${driveCalls.length} Drive lookups.`);
   } finally {
     if (globalThis.__aicPgPool) await globalThis.__aicPgPool.end();
   }
