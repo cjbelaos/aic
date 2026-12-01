@@ -39,11 +39,11 @@ Chris approved continuation with the narrow refusal for explicitly clearing the 
 
 The latest complete run passed all existing npm test scripts, including expanded snapshot parity and the master-data PostgreSQL suite with 27 cases. TypeScript and changed-file ESLint passed. The staging leftover check returned zero delivery receipts with a null source row.
 
-Batch 1's application paths and verification gate are complete. Batch 2 reads are in progress. No schema migration or protected-file edit was made.
+Batch 1's application paths and verification gate are complete. Batch 2 application paths and the verification gate are complete. No schema migration or protected-file edit was made.
 
 ## Batch 2 read progress
 
-FTI request, detail, expense, leg, segment, user fuel and global fuel-price reads now use PostgreSQL. The shared toll matrix reader reads the `toll_matrix_rows` grid in row order, and both FTI toll entry points use it. Liquidation and receipt-item list reads also use PostgreSQL. The `test:fti-liquidation-postgres` staging harness exercises counts and joined FTI segments; the expanded snapshot parity suite compares FTI objects, the toll grid, all 116 liquidations and all 1,230 receipt items. Writes, recalculation, returns, attendance, field-work logs and PDF side effects remain in the Batch 2 queue.
+FTI request, detail, expense, leg, segment, user fuel and global fuel-price reads now use PostgreSQL. The shared toll matrix reader reads the `toll_matrix_rows` grid in row order, and both FTI toll entry points use it. Liquidation and receipt-item list reads also use PostgreSQL. The `test:fti-liquidation-postgres` staging harness exercises counts and joined FTI segments; the expanded snapshot parity suite compares FTI objects, the toll grid, all 116 liquidations and all 1,230 receipt items. Batch 2 writes, recalculation, returns, attendance, and field-work logs have since moved to PostgreSQL. PDF rendering and Drive export are recorded as an outbox follow-up.
 
 The read-group commit gate passed all 33 `test:*` scripts sequentially with snapshot parity enabled, `npx tsc --noEmit -p .`, changed-file ESLint, and the zero leftover-delivery-receipts assertion.
 
@@ -93,3 +93,7 @@ The FTI PDF job group passed all 33 `test:*` scripts sequentially, TypeScript, c
 - Liquidation drafts, advances and receipt append, §8. Added actor-stamped PostgreSQL draft creation under an advisory lock, preserving the one-editable-draft rule for FTI-linked requests and unique drafts for “Other.” Advance edits check ownership and status. Receipt append validates before writing, stores the complete receipt row, and recomputes the parent total from gross amount when present. Rollback cases assert exact money and audit fields.
 
 The liquidation draft, advance and receipt-append group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- Liquidation receipt replacement, status, approval, linkage, withdrawal and delete, §§5 and 8. Receipt replacement validates before changing child rows and stores the exact gross-amount total. Status and approval decisions persist by liquidation primary key with exact approval fields. FTI linkage reads the referenced request total and stores SQL null when cleared; the linkage check runs under the liquidation advisory lock. Withdrawal clears approval fields. Deletion refuses a draft with referenced receipts with a clear in-use message and deletes only an unreferenced draft. The Sheets path is unchanged.
+
+The final liquidation group passed all 33 `test:*` scripts sequentially, including the 36-case rolled-back `test:fti-liquidation-postgres` suite, snapshot parity and the zero leftover-delivery-receipts assertion. TypeScript and changed-file ESLint passed.

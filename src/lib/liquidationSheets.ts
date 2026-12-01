@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
-import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import type {
   Liquidation,
@@ -832,6 +832,40 @@ export async function replaceReceiptItems(
   );
   const validItems = itemsToSave.length > 0 ? validateItems(itemsToSave, existingItems) : [];
 
+  if (isPostgresBackend()) {
+    const who = updatedBy || "System";
+    const now = new Date().toISOString();
+    return inTransaction(currentActor() ?? who, async () => {
+      const [parent] = await txQuery<{ status: string }>(
+        "select status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!parent) throw new Error("Liquidation not found.");
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes(parent.status.toUpperCase())) {
+        throw new Error(`Cannot edit items: liquidation status is "${parent.status}".`);
+      }
+      await txQuery("delete from aic.receipt_items where liquidation_id = $1", [liquidationId]);
+      if (validItems.length) {
+        const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+        const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
+        const rows = validItems.map((item) => mapReceiptItemToRow({
+          ...item, receiptItemId: generateUUID(), liquidationId,
+          receiptImageUrl: item.receiptImageUrl || "",
+        }, who, now, liquidation.createdBy || who, liquidation.createdAt || now));
+        await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers, rows);
+      }
+      const [{ total }] = await txQuery<{ total: string }>(
+        "select coalesce(sum(coalesce(gross_amount, amount, 0)), 0)::text total from aic.receipt_items where liquidation_id = $1",
+        [liquidationId],
+      );
+      await txQuery(
+        "update aic.liquidations set total_amount = $2, updated_by = $3, updated_at = $4 where liquidation_id = $1",
+        [liquidationId, total, who, now],
+      );
+      invalidateLiquidationCache();
+      return liquidation;
+    });
+  }
+
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
   const who = updatedBy || "System";
@@ -959,6 +993,54 @@ export async function updateLiquidationStatus(
   status: string,
   updatedBy = "System",
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? updatedBy, async () => {
+      const [current] = await txQuery<{ status: string; user_id: string; approved_by_user_id: string | null }>(
+        "select status, user_id, approved_by_user_id from aic.liquidations where liquidation_id = $1 for update",
+        [liquidationId],
+      );
+      if (!current) throw new Error(`Liquidation ${liquidationId} not found`);
+      if (current.status.toUpperCase() === "APPROVED") throw new Error("Approved liquidations cannot be resubmitted or reopened.");
+      if (status.toUpperCase() === "SUBMITTED") {
+        const receiptItems = (await getAllReceiptItemsRaw()).filter((item) => item.liquidationId === liquidationId);
+        const vatReferenceError = getVatReferenceError(receiptItems);
+        if (vatReferenceError) throw new Error(vatReferenceError);
+        const vatVendorError = getVatVendorError(receiptItems);
+        if (vatVendorError) throw new Error(vatVendorError);
+      }
+      const now = new Date().toISOString();
+      if (status.toUpperCase() === "SUBMITTED" && !current.approved_by_user_id) {
+        const { getUsers } = await import("@/lib/userSheets");
+        const requester = (await getUsers().catch(() => [])).find((user) => user.userId === current.user_id);
+        if (requester?.requiresApproval === false) {
+          await txQuery(
+            `update aic.liquidations set status = 'APPROVED', approved_by_user_id = $2,
+             approved_by_name = $3, approved_date = $4, updated_by = $5, updated_at = $6
+             where liquidation_id = $1`,
+            [liquidationId, current.user_id, requester.fullName, now, updatedBy, now],
+          );
+          invalidateLiquidationCache();
+          return;
+        }
+        const approver = await resolveApproverForRequester(current.user_id);
+        if (!approver) throw new Error(
+          "No approver is configured for this user. Contact your administrator before submitting.",
+        );
+        await txQuery(
+          "update aic.liquidations set status = $2, approved_by_user_id = $3, updated_by = $4, updated_at = $5 where liquidation_id = $1",
+          [liquidationId, status, approver.approverUserId, updatedBy, now],
+        );
+        invalidateLiquidationCache();
+        return;
+      }
+      await txQuery(
+        "update aic.liquidations set status = $2, updated_by = $3, updated_at = $4 where liquidation_id = $1",
+        [liquidationId, status, updatedBy, now],
+      );
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllLiquidationsRaw();
   const idx = all.findIndex((entry) => entry.liquidationId === liquidationId);
@@ -1062,6 +1144,29 @@ export async function updateLiquidationApproval(
   approvedBySignatureUrl?: string,
   comment?: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? approvedByUserId, async () => {
+      const [current] = await txQuery<{ status: string }>(
+        "select status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!current) throw new Error(`Liquidation ${liquidationId} not found`);
+      if (current.status.toUpperCase() !== "SUBMITTED") {
+        throw new Error("Only submitted liquidations can receive an approval decision.");
+      }
+      const status = action === "approve" ? "APPROVED" : action === "request_change" ? "REQUESTED_FOR_CHANGE" : "REJECTED";
+      const isApprove = action === "approve";
+      const now = new Date().toISOString();
+      await txQuery(
+        `update aic.liquidations set status = $2, approved_by_user_id = $3,
+         approved_by_name = $4, approved_by_signature_url = $5, approved_date = $6,
+         approval_comment = $7, updated_by = $3, updated_at = $8 where liquidation_id = $1`,
+        [liquidationId, status, approvedByUserId, isApprove ? approvedByName || null : null,
+          isApprove ? approvedBySignatureUrl || null : null, isApprove ? now : null, comment || null, now],
+      );
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllLiquidationsRaw();
   const idx = all.findIndex((entry) => entry.liquidationId === liquidationId);
@@ -1140,6 +1245,38 @@ export async function updateLiquidationControlNo(
   newControlNo: string,
   requestingUserId: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? requestingUserId, async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:liquidation'))");
+      const [liquidation] = await txQuery<{ user_id: string; status: string }>(
+        "select user_id, status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!liquidation) throw new Error(`Liquidation ${liquidationId} not found.`);
+      if (liquidation.user_id !== requestingUserId) throw new Error("You can only update your own liquidations.");
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes(liquidation.status.toUpperCase())) {
+        throw new Error(`Cannot update FTI linkage: liquidation status is "${liquidation.status}". Only SAVED or REQUESTED_FOR_CHANGE liquidations can be updated.`);
+      }
+      const trimmed = newControlNo.trim();
+      if (trimmed) {
+        const [existing] = await txQuery<{ liquidation_id: string }>(
+          "select liquidation_id from aic.liquidations where control_no = $1 and liquidation_id <> $2 limit 1", [trimmed, liquidationId],
+        );
+        if (existing) throw new Error(`FTI ControlNo "${trimmed}" is already linked to another liquidation (${existing.liquidation_id.slice(0, 8)}…). Each FTI can only be linked to one liquidation.`);
+      }
+      const [request] = trimmed ? await txQuery<{ total_amount: string | null }>(
+        "select total_amount from aic.fti_requests where control_no = $1", [trimmed],
+      ) : [];
+      const now = new Date().toISOString();
+      await txQuery(
+        `update aic.liquidations set control_no = nullif($2, ''),
+         total_amount_requested = case when $2 = '' then null when $3::numeric > 0 then $3::numeric else total_amount_requested end,
+         updated_by = $4, updated_at = $5 where liquidation_id = $1`,
+        [liquidationId, newControlNo, request?.total_amount ?? null, requestingUserId, now],
+      );
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const all = await getAllLiquidations();
   const idx = all.findIndex((entry) => entry.liquidationId === liquidationId);
   if (idx === -1) throw new Error(`Liquidation ${liquidationId} not found.`);
@@ -1227,6 +1364,26 @@ export async function withdrawLiquidation(
   userId: string,
   force: boolean = false,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? userId, async () => {
+      const [liq] = await txQuery<{ status: string; approved_by_user_id: string | null; user_id: string }>(
+        "select status, approved_by_user_id, user_id from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!liq) throw new Error(`Liquidation ${liquidationId} not found.`);
+      if (liq.status.toUpperCase() !== "SUBMITTED") throw new Error(`Cannot withdraw liquidation ${liquidationId}: status is "${liq.status}". Only SUBMITTED liquidations can be withdrawn.`);
+      if (!force && liq.approved_by_user_id) throw new Error(`Cannot withdraw liquidation ${liquidationId}: an approver has already been assigned. Contact an administrator.`);
+      if (!force && liq.user_id !== userId) throw new Error("You can only withdraw your own liquidations.");
+      const now = new Date().toISOString();
+      await txQuery(
+        `update aic.liquidations set status = 'SAVED', approved_by_user_id = null,
+         approved_by_name = null, approved_by_signature_url = null, approved_date = null,
+         approval_comment = null, updated_by = $2, updated_at = $3 where liquidation_id = $1`,
+        [liquidationId, userId, now],
+      );
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const all = await getAllLiquidations();
   const idx = all.findIndex((e) => e.liquidationId === liquidationId);
   if (idx === -1) throw new Error(`Liquidation ${liquidationId} not found.`);
@@ -1260,6 +1417,26 @@ export async function deleteLiquidation(
   liquidationId: string,
   requestingUserId: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? requestingUserId, async () => {
+      const [liquidation] = await txQuery<{ user_id: string; status: string }>(
+        "select user_id, status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!liquidation) throw new Error(`Liquidation ${liquidationId} not found.`);
+      if (liquidation.user_id !== requestingUserId) throw new Error("You can only delete your own liquidations.");
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes(liquidation.status.toUpperCase())) {
+        throw new Error(`Cannot delete liquidation with status "${liquidation.status}". Only SAVED or REQUESTED_FOR_CHANGE liquidations can be deleted.`);
+      }
+      try {
+        await txQuery("delete from aic.liquidations where liquidation_id = $1", [liquidationId]);
+      } catch (error) {
+        if (pgErrorCode(error) === "23503") throw new Error("Liquidation is in use and can't be deleted.");
+        throw error;
+      }
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const all = await getAllLiquidations();
   const idx = all.findIndex((entry) => entry.liquidationId === liquidationId);
   if (idx === -1) throw new Error(`Liquidation ${liquidationId} not found.`);
