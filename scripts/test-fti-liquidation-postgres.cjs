@@ -331,6 +331,44 @@ run('fti-liquidation-postgres', [
     assert.equal(deleted.count, 0);
     assert.equal(Number(request.total_amount), 12);
   })],
+  ['FTI full save replaces rows and preserves submitted total', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const oldDetailId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date) values ($1, $2, '2026-11-28')", [oldDetailId, controlNo]);
+    const price = await fuelPrice.getGlobalFuelPrice();
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((60 / rate * price).toFixed(2));
+    assert.equal(await fti.saveFullFTIRequest(controlNo, 'SUBMITTED', [
+      { date: '2026-11-29', itinerary: 'test trip', description: 'work', km: 60, fuelPrice: price, tollFee: 7,
+        expenses: [{ miscCode: 'TEST', amount: 3.5 }] },
+    ], user.user_id), undefined);
+    const [request] = await db.txQuery('select status, total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    const [details] = await db.txQuery('select count(*)::int count, max(fuel_sub_total) fuel from aic.fti_details where control_no = $1', [controlNo]);
+    const [old] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [oldDetailId]);
+    assert.equal(request.status, 'SUBMITTED');
+    assert.equal(Number(request.total_amount), expectedFuel + 7 + 3.5);
+    assert.equal(details.count, 1);
+    assert.equal(Number(details.fuel), expectedFuel);
+    assert.equal(old.count, 0);
+  })],
+  ['legacy FTI entry submission uses the keyed full save', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id, full_name from aic.users where nullif(full_name, \'\') is not null order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const price = await fuelPrice.getGlobalFuelPrice();
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((60 / rate * price).toFixed(2));
+    await fti.submitFTIEntries([{ technician: user.full_name, date: '2026-11-29', itinerary: 'test trip', description: 'work',
+      kilometer: '60', fuelPrice: String(price), tollFee: '7', miscellaneous: 'CODE1, CODE2', miscAmount: '3.50', ftiRef: controlNo, status: 'SAVED' }]);
+    const [request] = await db.txQuery('select user_id, status, total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    const [expenses] = await db.txQuery('select count(*)::int count, sum(amount) total from aic.fti_expenses where detail_id in (select detail_id from aic.fti_details where control_no = $1)', [controlNo]);
+    assert.equal(request.user_id, user.user_id);
+    assert.equal(request.status, 'SAVED');
+    assert.equal(Number(request.total_amount), expectedFuel + 7 + 3.5);
+    assert.equal(expenses.count, 2);
+    assert.equal(Number(expenses.total), 3.5);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

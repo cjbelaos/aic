@@ -1458,6 +1458,48 @@ async function saveFullFTIRequestUnlocked(
   details: FTIDetailInput[],
   userId?: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+    const existing = (await getAllFTIRequests()).find((request) => request.controlNo === controlNo);
+    const effectiveUserId = existing?.userId || userId || "";
+    const kmPerLiter = await getKmPerLiter(effectiveUserId);
+    const fuelPrice = await getRequiredGlobalFuelPrice();
+    if (existing) {
+      if (status.toUpperCase() === "SUBMITTED") {
+        if (!["DRAFT", "REQUESTED_FOR_CHANGE"].includes(existing.status.toUpperCase())) {
+          throw new Error(`Cannot submit request ${controlNo}: status is "${existing.status}".`);
+        }
+      } else {
+        await guardEditableStatus(controlNo);
+      }
+      await updateFTIRequestStatusUnlocked(controlNo, status);
+    } else {
+      await upsertSheetRows(FTI_REQUEST_SHEET,
+        ["ControlNo", "UserId", "Status", "DateCreated"],
+        [[controlNo, effectiveUserId, status, formatPhilippineTimestamp()]]);
+      invalidateFTICache();
+    }
+    await deleteDetailsAndExpensesForRequest(controlNo);
+    if (!details.length) { await recomputeRequestTotal(controlNo); return; }
+    const savedDetails: FTIDetails[] = details.map((item) => ({
+      detailId: item.detailId || generateUUID(), controlNo, date: item.date,
+      itinerary: item.itinerary.toUpperCase(), description: (item.description || "").toUpperCase(),
+      km: item.km, fuelPrice,
+      fuelSubTotal: computeFuelSubTotal(item.km, fuelPrice, kmPerLiter), tollFee: item.tollFee,
+    }));
+    await upsertSheetRows(FTI_DETAILS_SHEET,
+      ["DetailId", "ControlNo", "Date", "Itinerary", "Description", "Kilometer", "FuelPrice", "FuelSubTotal", "TollFee"],
+      savedDetails.map((detail) => [detail.detailId, detail.controlNo, detail.date, detail.itinerary,
+        detail.description, detail.km, detail.fuelPrice, detail.fuelSubTotal, detail.tollFee]),
+    );
+    for (let index = 0; index < details.length; index++) {
+      if (details[index].legs?.length) await saveFTILegs(controlNo, savedDetails[index].detailId, details[index].legs!);
+      await saveDetailExpenses(savedDetails[index].detailId, details[index].expenses || []);
+    }
+    await recomputeRequestTotal(controlNo);
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
   const all = await getAllFTIRequests();
@@ -1805,7 +1847,7 @@ async function submitFTIEntriesUnlocked(
   const allRequests = await getAllFTIRequests();
   const existingReq = allRequests.find((r) => r.controlNo === controlNo);
 
-  if (!existingReq) {
+  if (!existingReq && !isPostgresBackend()) {
     const spreadsheetId = await getDatabaseSpreadsheetId();
     const sheets = await getSheetsClient();
     await sheets.spreadsheets.values.append({
@@ -1855,6 +1897,7 @@ async function submitFTIEntriesUnlocked(
     controlNo,
     rows[0].status || "SAVED",
     formattedDetails,
+    isPostgresBackend() ? userId : undefined,
   );
 }
 

@@ -81,3 +81,7 @@ The FTI immediate-save group passed all 33 `test:*` scripts sequentially, TypeSc
 - FTI detail edit and delete, §§3 and 5. The PostgreSQL edit retains the detail key, updates the detail and replaces its child lists by key; the rollback test verifies the new leg, segment, expense, fuel subtotal and request total exactly. A standalone detail delete refuses referenced children with a clear in-use message and deletes only unreferenced details, then recomputes the request total.
 
 The FTI detail edit and delete group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI full save and legacy submission, §8. Added keyed PostgreSQL full-request replacement, including detail, leg, segment and expense rows. Existing draft submission keeps the Sheets status gate; exact fuel, expenses and request total are checked in rollback. The legacy entry submission passes the resolved user ID into the same PostgreSQL full-save path.
+
+The FTI full-save and legacy-submission group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
