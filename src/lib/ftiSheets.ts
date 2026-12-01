@@ -10,7 +10,7 @@ import {
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
 import { getUsers } from "@/lib/userSheets";
 import { getCompanies } from "@/lib/companySheets";
-import { EXPRESSWAY_GROUPS } from "@/lib/tollMatrix";
+import { EXPRESSWAY_GROUPS, getExpresswayGroups as getPostgresExpresswayGroups, getTollMatrix as getPostgresTollMatrix } from "@/lib/tollMatrix";
 import type {
   FTIRequest,
   FTIDetails,
@@ -22,6 +22,8 @@ import type {
   FTIRequestFull,
 } from "@/types/fti";
 import { getGlobalFuelPrice } from "@/lib/ftiFuelPrice";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import {
   computeDetailTotal,
   computeFuelCost,
@@ -72,6 +74,7 @@ const CACHE_TTL_MS = 10_000;
 const FUEL_CACHE_TTL_MS = 60_000;
 
 function cacheGet<T>(key: string): T | undefined {
+  if (isPostgresBackend()) return undefined;
   if (isFTIWriteLocked()) return undefined;
   const entry = cache.get(key);
   if (!entry) return undefined;
@@ -206,13 +209,12 @@ export async function getKmPerLiter(userId: string): Promise<number> {
 
   let value = DEFAULT_KM_PER_LITER;
   try {
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-    const sheets = await getSheetsClient();
-    const res = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: RANGE_USER_FUEL,
-    });
-    const rows = res.data.values || [];
+    const rows = isPostgresBackend()
+      ? await sheetRowsForRange(RANGE_USER_FUEL)
+      : (await (await getSheetsClient()).spreadsheets.values.get({
+          spreadsheetId: await getDatabaseSpreadsheetId(),
+          range: RANGE_USER_FUEL,
+        })).data.values || [];
     const row = rows.find((r) => (r[0] || "").toString().trim() === userId);
     if (row) {
       const parsed = parseFloat((row[1] || "").toString().trim());
@@ -242,13 +244,12 @@ function computeFuelSubTotal(
 // N+1 Google Sheets API call pattern that caused rate-limit runtime errors.
 
 async function getAllFTIRequestsRaw(): Promise<FTIRequest[]> {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_REQUEST,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_REQUEST)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_REQUEST,
+      })).data.values || [];
   return rows.map((row) => ({
     controlNo: (row[0] || "").toString().trim(),
     userId: (row[1] || "").toString().trim(),
@@ -272,13 +273,12 @@ async function getAllDetails(): Promise<FTIDetails[]> {
   const cached = cacheGet<FTIDetails[]>(cacheKey);
   if (cached !== undefined) return cached;
 
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_DETAILS,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_DETAILS)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_DETAILS,
+      })).data.values || [];
   const details = rows.map((row) => ({
     detailId: (row[0] || "").toString().trim(),
     controlNo: (row[1] || "").toString().trim(),
@@ -299,13 +299,12 @@ async function getAllExpenses(): Promise<FTIExpenses[]> {
   const cached = cacheGet<FTIExpenses[]>(cacheKey);
   if (cached !== undefined) return cached;
 
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_EXPENSES,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_EXPENSES)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_EXPENSES,
+      })).data.values || [];
   const expenses = rows.map((row) => ({
     expenseId: (row[0] || "").toString().trim(),
     detailId: (row[1] || "").toString().trim(),
@@ -321,13 +320,12 @@ async function getAllLegs(): Promise<FTILegs[]> {
   const cached = cacheGet<FTILegs[]>(cacheKey);
   if (cached !== undefined) return cached;
 
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_LEGS,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_LEGS)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_LEGS,
+      })).data.values || [];
   const legs = rows.map((row) => ({
     legId: (row[0] || "").toString().trim(),
     detailId: (row[1] || "").toString().trim(),
@@ -348,13 +346,12 @@ async function getAllSegments(): Promise<FTISegments[]> {
   const cached = cacheGet<FTISegments[]>(cacheKey);
   if (cached !== undefined) return cached;
 
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_SEGMENTS,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_SEGMENTS)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_SEGMENTS,
+      })).data.values || [];
   const segments = rows.map((row) => ({
     segmentId: (row[0] || "").toString().trim(),
     legId: (row[1] || "").toString().trim(),
@@ -1374,6 +1371,7 @@ export async function getCompanyList(): Promise<
 export async function getExpresswayGroups(): Promise<
   { name: string; gates: string[] }[]
 > {
+  if (isPostgresBackend()) return getPostgresExpresswayGroups();
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const res = await sheets.spreadsheets.values.get({
@@ -1396,6 +1394,7 @@ export async function getTollMatrix(): Promise<{
   gates: string[];
   matrix: number[][];
 }> {
+  if (isPostgresBackend()) return getPostgresTollMatrix();
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const res = await sheets.spreadsheets.values.get({
@@ -1470,7 +1469,7 @@ export async function getAllFTIEntries(): Promise<
     entry.total += exp.amount;
   }
 
-  const detailsMap = new Map<string, any[]>();
+  const detailsMap = new Map<string, (FTIDetails & { miscCodes: string[]; miscAmount: number })[]>();
   for (const det of details) {
     const expData = expenseMap.get(det.detailId) || { codes: [], total: 0 };
     if (!detailsMap.has(det.controlNo)) {
@@ -1483,7 +1482,7 @@ export async function getAllFTIEntries(): Promise<
     });
   }
 
-  const entries: any[] = [];
+  const entries: Awaited<ReturnType<typeof getAllFTIEntries>> = [];
   for (const req of requests) {
     const technician = userMap.get(req.userId) || req.userId;
     const reqDetails = detailsMap.get(req.controlNo) || [];

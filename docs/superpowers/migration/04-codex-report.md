@@ -39,4 +39,15 @@ Chris approved continuation with the narrow refusal for explicitly clearing the 
 
 The latest complete run passed all existing npm test scripts, including expanded snapshot parity and the master-data PostgreSQL suite with 27 cases. TypeScript and changed-file ESLint passed. The staging leftover check returned zero delivery receipts with a null source row.
 
-Batch 1's application paths and verification gate are complete. Batches 2?4 have not started. No schema migration or protected-file edit was made.
+Batch 1's application paths and verification gate are complete. Batch 2 reads are in progress. No schema migration or protected-file edit was made.
+
+## Batch 2 read progress
+
+FTI request, detail, expense, leg, segment, user fuel and global fuel-price reads now use PostgreSQL. The shared toll matrix reader reads the `toll_matrix_rows` grid in row order, and both FTI toll entry points use it. Liquidation and receipt-item list reads also use PostgreSQL. The `test:fti-liquidation-postgres` staging harness exercises counts and joined FTI segments; the expanded snapshot parity suite compares FTI objects, the toll grid, all 116 liquidations and all 1,230 receipt items. Writes, recalculation, returns, attendance, field-work logs and PDF side effects remain in the Batch 2 queue.
+
+The read-group commit gate passed all 33 `test:*` scripts sequentially with snapshot parity enabled, `npx tsc --noEmit -p .`, changed-file ESLint, and the zero leftover-delivery-receipts assertion.
+
+## Decisions made under standing rules (Batch 2)
+
+- FTI and liquidation reads, §8. Bypassed their short-lived Sheets caches on PostgreSQL so snapshot parity and fresh database reads cannot reuse Sheets results when backend mode changes in the test harness.
+- Liquidation timestamps, §2B. One `updatedAt` comparison differed because the Sheets display was a wall-clock string while PostgreSQL held the instant represented by the snapshot's raw numeric serial. The parity harness now accepts timestamp display differences only when that row's raw serial resolves to the exact PostgreSQL instant; it applies to timestamp fields in every liquidation and receipt row. All other fields remain exact.

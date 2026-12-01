@@ -1,6 +1,16 @@
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { dbQuery, isPostgresBackend } from "@/lib/db/postgres";
 
 const TOLL_MATRIX_SHEET = "Toll Matrix Table";
+
+export async function getTollMatrixRows(): Promise<string[][]> {
+  const rows = await dbQuery<{ cells: unknown }>(
+    "select cells from aic.toll_matrix_rows order by row_no",
+  );
+  return rows.map(({ cells }) =>
+    Array.isArray(cells) ? cells.map((cell) => String(cell ?? "")) : [],
+  );
+}
 
 export const EXPRESSWAY_GROUPS: {
   name: string;
@@ -21,13 +31,12 @@ export const EXPRESSWAY_GROUPS: {
 export async function getExpresswayGroups(): Promise<
   { name: string; gates: string[] }[]
 > {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: `${TOLL_MATRIX_SHEET}!A:A`,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? (await getTollMatrixRows()).map((row) => row.slice(0, 1))
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: `${TOLL_MATRIX_SHEET}!A:A`,
+      })).data.values || [];
 
   return EXPRESSWAY_GROUPS.map(({ name, startRow, endRow }) => {
     const gates: string[] = [];
@@ -46,13 +55,12 @@ export async function getTollMatrix(): Promise<{
   gates: string[];
   matrix: number[][];
 }> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: TOLL_MATRIX_SHEET,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await getTollMatrixRows()
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: TOLL_MATRIX_SHEET,
+      })).data.values || [];
   if (rows.length < 2) {
     return { gates: [], matrix: [] };
   }

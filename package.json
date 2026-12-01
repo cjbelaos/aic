@@ -60,6 +60,7 @@
     "test:product-replacement-postgres": "node --env-file=.env.local scripts/test-product-replacement-postgres.cjs",
     "test:product-replacement": "npx tsc -p scripts/product-replacement-tests/tsconfig.json && node tmp/product-replacement-tests/out/scripts/product-replacement-tests/run.js",
     "test:master-data-postgres": "node --env-file=.env.local scripts/test-master-data-postgres.cjs",
+    "test:fti-liquidation-postgres": "node --env-file=.env.local scripts/test-fti-liquidation-postgres.cjs",
     "test:purchasing-postgres": "node --env-file=.env.local scripts/test-purchasing-postgres.cjs",
     "test:service-reports-postgres": "node --env-file=.env.local scripts/test-service-reports-postgres.cjs"
   },

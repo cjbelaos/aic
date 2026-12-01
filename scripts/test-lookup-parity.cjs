@@ -17,6 +17,12 @@ const snapshot = JSON.parse(fs.readFileSync(`${snapDir}/database.json`, 'utf8'))
 // A1 range "Tab!A2:K" -> snapshot formatted rows, like values.get returns them (trailing blanks trimmed).
 const colIndex = (letters) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 function valuesFor(range) {
+  if (snapshot[range]) return snapshot[range].formatted.map(row => row.map(value => String(value ?? '')));
+  const wholeColumn = /^'?(.+?)'?!([A-Z]+):([A-Z]+)$/.exec(range);
+  if (wholeColumn) {
+    const from = colIndex(wholeColumn[2]); const to = colIndex(wholeColumn[3]);
+    return (snapshot[wholeColumn[1]]?.formatted ?? []).map(row => row.slice(from, to + 1).map(value => String(value ?? '')));
+  }
   const m = /^'?(.+?)'?!([A-Z]+)(\d+)(?::([A-Z]+)(\d+)?)?$/.exec(range);
   if (!m) throw new Error(`unsupported range ${range}`);
   const rows = snapshot[m[1]]?.formatted ?? [];
@@ -78,7 +84,29 @@ function matchCoordinatePrecision(tab, expected, actual, key) {
   }
 }
 
-async function compare(label, run, { key, ignore = [], coordinateTab } = {}) {
+// Timestamp cells can display a different wall clock from their raw serial.
+// The importer uses the raw serial, so accept the display only when that serial
+// resolves to exactly the PostgreSQL instant for the same field and row.
+function matchTimestampSerials(tab, expected, actual, key, fields) {
+  const [headers, ...formatted] = snapshot[tab].formatted;
+  const rawRows = snapshot[tab].raw;
+  const rowById = new Map(formatted.map((row, index) => [String(row[0]), index + 1]));
+  for (let index = 0; index < expected.length; index++) {
+    const sheet = expected[index]; const pg = actual[index];
+    if (!pg || sheet[key] !== pg[key]) continue;
+    const rowIndex = rowById.get(String(sheet[key]));
+    if (rowIndex === undefined) continue;
+    for (const [field, header] of Object.entries(fields)) {
+      if (sheet[field] === pg[field]) continue;
+      const serial = rawRows[rowIndex]?.[headers.indexOf(header)];
+      if (typeof serial !== 'number') continue;
+      const instant = Date.UTC(1899, 11, 30) + Math.round(serial * 86400000);
+      if (Date.parse(pg[field]) === instant) pg[field] = sheet[field];
+    }
+  }
+}
+
+async function compare(label, run, { key, ignore = [], coordinateTab, timestampTab, timestampFields } = {}) {
   delete process.env.DATA_BACKEND;
   const sheet = normalize(await run());
   process.env.DATA_BACKEND = 'postgres';
@@ -88,6 +116,7 @@ async function compare(label, run, { key, ignore = [], coordinateTab } = {}) {
   const a = canonical(strip(sheet)); const b = canonical(strip(db)); // object key order is not significant
   if (key) { a.sort((x, y) => String(x[key]).localeCompare(String(y[key]))); b.sort((x, y) => String(x[key]).localeCompare(String(y[key]))); }
   if (coordinateTab) matchCoordinatePrecision(coordinateTab, a, b, key);
+  if (timestampTab) matchTimestampSerials(timestampTab, a, b, key, timestampFields);
   const firstDiff = a.findIndex((r, i) => JSON.stringify(r) !== JSON.stringify(b[i]));
   if (a.length !== b.length || firstDiff >= 0) {
     const i = firstDiff >= 0 ? firstDiff : Math.min(a.length, b.length);
@@ -127,6 +156,24 @@ async function main() {
     console.log(`ok   company contacts: ${actualContacts.length} matching records including one approved rekey`);
     await compare('location addresses', () => load('src/lib/locationAddressSheets.ts').getLocationAddresses(), { key: 'locationId', coordinateTab: 'LocationAddresses' });
     await compare('user approvers', () => load('src/lib/userApproverSheets.ts').getUserApprovers(), { key: 'configId' });
+    await compare('FTI requests', () => load('src/lib/ftiSheets.ts').getAllFTIRequests(), { key: 'controlNo' });
+    const sampleFtiDetail = snapshot.FTIDetails.formatted.slice(1).find(row => row[0] && row[1]);
+    await compare('FTI details', () => load('src/lib/ftiSheets.ts').getFTIDetails(sampleFtiDetail[1]), { key: 'detailId' });
+    const sampleFtiLeg = snapshot.FTILegs.formatted.slice(1).find(row => row[0] && row[1]);
+    const sampleFtiExpense = snapshot.FTIExpenses.formatted.slice(1).find(row => row[0] && row[1]);
+    await compare('FTI legs', () => load('src/lib/ftiSheets.ts').getFTILegs(sampleFtiLeg[1]), { key: 'legId' });
+    await compare('FTI expenses', () => load('src/lib/ftiSheets.ts').getFTIExpenses(sampleFtiExpense[1]), { key: 'expenseId' });
+    const sampleFtiSegment = snapshot.FTISegments.formatted.slice(1).find(row => row[0] && row[3]);
+    await compare('FTI full request', async () => [await load('src/lib/ftiSheets.ts').getFTIRequestFull(sampleFtiSegment[3])], { key: 'controlNo' });
+    const sampleFtiFuel = snapshot.UserFuelPerKm.formatted.slice(1).find(row => row[0]);
+    await compare('FTI user fuel', async () => [{ userId: sampleFtiFuel[0], kmPerLiter: await load('src/lib/ftiSheets.ts').getKmPerLiter(sampleFtiFuel[0]) }], { key: 'userId' });
+    await compare('FTI fuel price', async () => [{ price: await load('src/lib/ftiFuelPrice.ts').getGlobalFuelPrice() }]);
+    await compare('toll groups', () => load('src/lib/tollMatrix.ts').getExpresswayGroups(), { key: 'name' });
+    await compare('toll matrix', async () => [await load('src/lib/tollMatrix.ts').getTollMatrix()]);
+    await compare('FTI toll groups', () => load('src/lib/ftiSheets.ts').getExpresswayGroups(), { key: 'name' });
+    await compare('FTI toll matrix', async () => [await load('src/lib/ftiSheets.ts').getTollMatrix()]);
+    await compare('liquidations', () => load('src/lib/liquidationSheets.ts').getAllLiquidations(), { key: 'liquidationId', timestampTab: 'Liquidations', timestampFields: { approvedDate: 'ApprovedDate', createdAt: 'CreatedAt', updatedAt: 'UpdatedAt', returnUpdatedAt: 'ReturnUpdatedAt' } });
+    await compare('receipt items', () => load('src/lib/liquidationSheets.ts').getAllReceiptItems(), { key: 'receiptItemId', timestampTab: 'ReceiptItems', timestampFields: { createdAt: 'CreatedAt', updatedAt: 'UpdatedAt' } });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });

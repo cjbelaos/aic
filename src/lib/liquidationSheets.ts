@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import type {
   Liquidation,
   LiquidationFull,
@@ -19,6 +21,7 @@ const cache = new Map<string, { value: unknown; expires: number }>();
 const CACHE_TTL_MS = 10_000;
 
 function cacheGet<T>(key: string): T | undefined {
+  if (isPostgresBackend()) return undefined;
   const entry = cache.get(key);
   if (!entry) return undefined;
   if (Date.now() > entry.expires) {
@@ -111,13 +114,12 @@ async function deleteSheetRows(
 }
 
 async function getAllLiquidationsRaw(): Promise<Liquidation[]> {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_LIQUIDATIONS,
-  });
-  const rows = (res.data.values || []).slice(1);
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(`${LIQUIDATIONS_SHEET}!A2:T`)
+    : ((await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_LIQUIDATIONS,
+      })).data.values || []).slice(1);
   return rows
     .map((row) => ({
       liquidationId: (row[0] || "").toString().trim(),
@@ -148,13 +150,12 @@ async function getAllLiquidationsRaw(): Promise<Liquidation[]> {
 }
 
 async function getAllReceiptItemsRaw(): Promise<ReceiptItem[]> {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: RANGE_RECEIPT_ITEMS,
-  });
-  const rows = res.data.values || [];
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(RANGE_RECEIPT_ITEMS)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: RANGE_RECEIPT_ITEMS,
+      })).data.values || [];
   return rows
     .map((row) => {
       const parseStr = (idx: number) =>
