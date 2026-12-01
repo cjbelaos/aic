@@ -85,3 +85,7 @@ The FTI detail edit and delete group passed all 33 `test:*` scripts sequentially
 - FTI full save and legacy submission, §8. Added keyed PostgreSQL full-request replacement, including detail, leg, segment and expense rows. Existing draft submission keeps the Sheets status gate; exact fuel, expenses and request total are checked in rollback. The legacy entry submission passes the resolved user ID into the same PostgreSQL full-save path.
 
 The FTI full-save and legacy-submission group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI PDF jobs, §8. Queue summaries read PostgreSQL request rows and queued jobs update PDF metadata by control number. The PostgreSQL processor skips PDF rendering and Google Drive export and returns the queue counts; that external effect needs an outbox follow-up. A rollback test confirms pending fields and no Drive call.
+
+The FTI PDF job group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

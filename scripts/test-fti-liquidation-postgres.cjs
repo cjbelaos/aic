@@ -14,6 +14,7 @@ const attendance = harness.load('src/lib/attendance.ts');
 const liquidationReturns = harness.load('src/lib/liquidationReturnSheets.ts');
 const ftiLock = harness.load('src/lib/ftiWriteLock.ts');
 const ftiRecalculation = harness.load('src/lib/ftiRecalculation.ts');
+const ftiPdfJobs = harness.load('src/lib/ftiPdfJobs.ts');
 const { randomUUID } = require('node:crypto');
 const actor = 'test:fti-liquidation';
 const rollback = new Error('rollback');
@@ -368,6 +369,20 @@ run('fti-liquidation-postgres', [
     assert.equal(Number(request.total_amount), expectedFuel + 7 + 3.5);
     assert.equal(expenses.count, 2);
     assert.equal(Number(expenses.total), 3.5);
+  })],
+  ['FTI PDF queue records pending while processing skips Drive', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    await ftiPdfJobs.queueFTIPdf(controlNo);
+    const [saved] = await db.txQuery('select pdf_status, pdf_retry_at, pdf_attempts from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(saved.pdf_status, 'PENDING');
+    assert.equal(saved.pdf_retry_at, null);
+    assert.equal(saved.pdf_attempts, 0);
+    const result = await ftiPdfJobs.processFTIPdfJobs(1);
+    assert.equal(result.completed, 0);
+    assert.equal(result.failedThisRun, 0);
+    assert.ok(result.pending >= 1);
   })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');

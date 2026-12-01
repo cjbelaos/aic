@@ -5,11 +5,14 @@ import { ensureFTIWorkflowSchema, type FTIRow } from "@/lib/ftiRecalculation";
 import { getFTIRequestFull, invalidateFTICache } from "@/lib/ftiSheets";
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
 import { renderFTIPdf } from "@/lib/ftiPdf";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 
 const folderId = "1Lzr8kqlrZ94RPVwhVfCgt2H6p5nFORzG";
 const pending = (row: FTIRow) => row[11] === "PENDING" || row[11] === "FAILED";
 
 async function readRequests(): Promise<FTIRow[]> {
+  if (isPostgresBackend()) return sheetRowsForRange("FTIRequests!A2:N");
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   return (await sheets.spreadsheets.values.get({ spreadsheetId, range: "FTIRequests!A2:N" })).data.values ?? [];
@@ -26,6 +29,14 @@ export async function queueFTIPdf(controlNo: string) {
     const rows = await readRequests();
     const index = rows.findIndex(r => r[0] === controlNo);
     if (index < 0) throw new Error("FTI request not found.");
+    if (isPostgresBackend()) {
+      await txQuery(
+        "update aic.fti_requests set pdf_status = 'PENDING', pdf_retry_at = null, pdf_attempts = 0 where control_no = $1",
+        [controlNo],
+      );
+      invalidateFTICache();
+      return;
+    }
     const sheets = await getSheetsClient();
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: await getDatabaseSpreadsheetId(),
@@ -36,6 +47,10 @@ export async function queueFTIPdf(controlNo: string) {
 }
 
 export async function processFTIPdfJobs(limit = 3) {
+  if (isPostgresBackend()) {
+    // PostgreSQL: PDF export to Drive moves to the outbox (follow-on).
+    return { completed: 0, failedThisRun: 0, ...await getFTIPdfJobSummary() };
+  }
   let completed = 0, failed = 0;
   const started = Date.now();
   for (let job = 0; job < limit && Date.now() - started < 30_000; job++) {
