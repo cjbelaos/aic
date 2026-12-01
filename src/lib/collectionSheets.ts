@@ -5,6 +5,9 @@ import {
   CreateScheduledCollectionPayload,
   LogCollectionPayload,
 } from "@/types/collection";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 
 const SCHEDULED_SHEET = "ScheduledCollections"; // Tab for active/pending collections
 const SCHEDULED_RANGE = `${SCHEDULED_SHEET}!A2:E`; // Columns: [ID, CompanyId, ScheduledDate, Notes, Status]
@@ -36,6 +39,21 @@ function getRowFromSchedId(id: string): number {
 export async function getScheduledCollections(): Promise<
   ScheduledCollection[]
 > {
+  if (isPostgresBackend()) {
+    const rows = await sheetRowsForRange(SCHEDULED_RANGE);
+    return rows.map((row, index): ScheduledCollection | null => {
+      const status = String(row[4] ?? "PENDING").trim();
+      if (status === "COMPLETED" || !row[1]) return null;
+      return {
+        id: row[0] && String(row[0]).startsWith("sched_") ? String(row[0]) : `sched_${index + 2}`,
+        companyId: String(row[1] ?? ""),
+        companyName: String(row[1] ?? ""),
+        scheduledDate: String(row[2] ?? ""),
+        notes: String(row[3] ?? ""),
+        status: status as "PENDING" | "COLLECTED" | "CANCELLED",
+      };
+    }).filter((item): item is ScheduledCollection => item !== null);
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -85,6 +103,28 @@ export async function getScheduledCollections(): Promise<
 export async function addScheduledCollection(
   payload: CreateScheduledCollectionPayload,
 ): Promise<ScheduledCollection> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? "system:collections", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:collections'))");
+      const ids = await txQuery<{ id: string }>("select id from aic.scheduled_collections");
+      const max = ids.reduce((n, row) => {
+        const match = /^sched_(\d+)(?:~r\d+)?$/i.exec(String(row.id));
+        return match ? Math.max(n, Number(match[1])) : n;
+      }, 0);
+      const id = `sched_${max + 1}`;
+      await upsertSheetRows(SCHEDULED_SHEET, ["Id", "CompanyId", "ScheduledDate", "Notes", "Status"], [[
+        id, payload.companyId || "", payload.scheduledDate || "", payload.notes || "", "PENDING",
+      ]]);
+      return {
+        id,
+        companyId: payload.companyId,
+        companyName: payload.companyId,
+        scheduledDate: payload.scheduledDate,
+        notes: payload.notes || "",
+        status: "PENDING",
+      };
+    });
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -141,6 +181,15 @@ export async function updateScheduledStatus(
   id: string,
   status: "PENDING" | "COLLECTED" | "CANCELLED" | "COMPLETED",
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:collections", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:collections'))");
+      const [current] = await txQuery<{ id: string }>("select id from aic.scheduled_collections where id = $1", [id]);
+      if (!current) throw new Error(`Scheduled collection "${id}" was not found.`);
+      await txQuery("update aic.scheduled_collections set status = $2 where id = $1", [id, status]);
+    });
+    return;
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -171,6 +220,12 @@ export async function updateScheduledStatus(
 export async function deleteScheduledCollectionFromSheets(
   id: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:collections", async () => {
+      await txQuery("delete from aic.scheduled_collections where id = $1", [id]);
+    });
+    return;
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -199,6 +254,20 @@ export async function deleteScheduledCollectionFromSheets(
  * GET: Fetches all logged collection transactions from Google Sheets.
  */
 export async function getCollectionHistory(): Promise<CollectionHistory[]> {
+  if (isPostgresBackend()) {
+    const rows = await sheetRowsForRange(HISTORY_RANGE);
+    return rows.map((row, index): CollectionHistory => {
+      const rawAmount = String(row[3] ?? "0").replace(/[₱$,]/g, "");
+      return {
+        collectionId: String(row[0] ?? "") || `COL-${index + 2}`,
+        companyId: String(row[1] ?? ""),
+        companyName: String(row[1] ?? ""),
+        description: String(row[2] ?? ""),
+        amountCollected: parseFloat(rawAmount) || 0,
+        collectedDate: String(row[4] ?? ""),
+      };
+    });
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -238,6 +307,35 @@ export async function getCollectionHistory(): Promise<CollectionHistory[]> {
 export async function logCollectionToSheets(
   payload: LogCollectionPayload,
 ): Promise<CollectionHistory> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? "system:collections", async () => {
+      if (payload.amountCollected <= 0) throw new Error("Amount collected must be greater than 0.");
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:collections'))");
+      const collectionId = `COL-${Date.now()}`;
+      await upsertSheetRows(HISTORY_SHEET, ["CollectionId", "CompanyId", "Description", "AmountCollected", "CollectedDate"], [[
+        collectionId,
+        payload.companyId || "",
+        payload.description || "",
+        payload.amountCollected || 0,
+        payload.collectedDate || "",
+      ]]);
+      if (payload.scheduledCollectionId) {
+        const [scheduled] = await txQuery<{ id: string }>(
+          "select id from aic.scheduled_collections where id = $1",
+          [payload.scheduledCollectionId],
+        );
+        if (scheduled) await txQuery("update aic.scheduled_collections set status = 'COMPLETED' where id = $1", [payload.scheduledCollectionId]);
+      }
+      return {
+        collectionId,
+        companyId: payload.companyId,
+        companyName: payload.companyId,
+        description: payload.description,
+        amountCollected: payload.amountCollected,
+        collectedDate: payload.collectedDate,
+      };
+    });
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();

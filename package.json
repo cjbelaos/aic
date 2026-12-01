@@ -63,7 +63,8 @@
     "test:master-data-postgres": "node --env-file=.env.local scripts/test-master-data-postgres.cjs",
     "test:fti-liquidation-postgres": "node --env-file=.env.local scripts/test-fti-liquidation-postgres.cjs",
     "test:purchasing-postgres": "node --env-file=.env.local scripts/test-purchasing-postgres.cjs",
-    "test:service-reports-postgres": "node --env-file=.env.local scripts/test-service-reports-postgres.cjs"
+    "test:service-reports-postgres": "node --env-file=.env.local scripts/test-service-reports-postgres.cjs",
+    "test:collections-postgres": "node --env-file=.env.local scripts/test-collections-postgres.cjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.11",
