@@ -189,6 +189,9 @@ async function main() {
     await compare('service report commands', () => load('src/lib/serviceReports/repository.ts').readServiceReportCommands(), { key: 'commandId' });
     await compare('scheduled collections', () => load('src/lib/collectionSheets.ts').getScheduledCollections(), { key: 'id' });
     await compare('collection history', () => load('src/lib/collectionSheets.ts').getCollectionHistory(), { key: 'collectionId' });
+    await compare('stock movements', () => load('src/lib/inventory/sheets.ts').listMovements(), { key: 'movementId' });
+    await compare('safety stock', () => load('src/lib/inventory/sheets.ts').listSafetyStock(), { key: 'warehouseId' });
+    await compare('stock transfers', () => load('src/lib/inventory/sheets.ts').listTransfers(), { key: 'transferId' });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });

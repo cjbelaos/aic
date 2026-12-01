@@ -1,6 +1,7 @@
 import { lineSources } from "@/lib/deliverySources";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { isMissingSheetError, nextStableId, parseSheetNumber } from "@/lib/sheets.utils";
 import { replaceChildRowsInPlace } from "@/lib/sheetChildRows";
@@ -102,6 +103,26 @@ export async function listMovements(): Promise<StockMovement[]> {
 
 export async function appendMovements(rows: Omit<StockMovement, "movementId">[]): Promise<StockMovement[]> {
   if (!rows.length) return [];
+  if (isPostgresBackend()) {
+    return inTransaction((currentActor() ?? rows[0].createdBy) || "system:inventory", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:inventory'))");
+      const existing = await txQuery<{ movement_id: string }>("select movement_id from aic.stock_movements");
+      const ids = existing.map((row) => row.movement_id);
+      const created: StockMovement[] = [];
+      for (const row of rows) {
+        const movementId = nextStableId("MOV", [...ids]);
+        ids.push(movementId);
+        const saved = { ...row, movementId };
+        await upsertSheetRows(MOVEMENTS_SHEET, INVENTORY_SHEET_HEADERS[MOVEMENTS_SHEET], [[
+          movementId, saved.date, saved.warehouseId, saved.productId, saved.qty,
+          saved.type, saved.sourceType, saved.sourceId, saved.referenceNo, saved.note,
+          saved.status, saved.createdBy, saved.createdAt, "", "",
+        ]]);
+        created.push(saved);
+      }
+      return created;
+    });
+  }
   const existing = await listMovements();
   const ids = existing.map((m) => m.movementId);
   const created = rows.map((row) => {
@@ -122,6 +143,16 @@ export async function appendMovements(rows: Omit<StockMovement, "movementId">[])
 
 export async function setMovementStatus(movementIds: string[], status: "active" | "void", actor: string): Promise<void> {
   if (!movementIds.length) return;
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? actor) || "system:inventory", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:inventory'))");
+      await txQuery(
+        "update aic.stock_movements set status = $2, updated_by = $3, updated_at = now() where movement_id = any($1::text[])",
+        [movementIds, status, actor],
+      );
+    });
+    return;
+  }
   const rows = await readRows(`${MOVEMENTS_SHEET}!A2:A`);
   const wanted = new Set(movementIds);
   const now = new Date().toISOString();
@@ -143,6 +174,18 @@ export async function listSafetyStock(): Promise<SafetyStockRow[]> {
 }
 
 export async function upsertSafetyStock(row: SafetyStockRow, actor: string): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction((currentActor() ?? actor) || "system:inventory", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:inventory'))");
+      await txQuery("delete from aic.safety_stock where warehouse_id = $1 and product_id = $2", [row.warehouseId, row.productId]);
+      const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.safety_stock");
+      await txQuery(
+        "insert into aic.safety_stock (line_no, warehouse_id, product_id, qty) values ($1,$2,$3,$4)",
+        [next, row.warehouseId, row.productId, row.qty],
+      );
+    });
+    return;
+  }
   const rows = await readRows(`${SAFETY_SHEET}!A2:B`);
   const index = rows.findIndex((r) => text(r[0]) === row.warehouseId && text(r[1]) === row.productId);
   const values = [[row.warehouseId, row.productId, row.qty, actor, new Date().toISOString()]];
@@ -195,6 +238,34 @@ export async function saveTransfer(
   input: Omit<StockTransfer, "transferId" | "transferNo"> & { transferId?: string },
   actor: string,
 ): Promise<StockTransfer> {
+  if (isPostgresBackend()) {
+    return inTransaction((currentActor() ?? actor) || "system:inventory", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:inventory'))");
+      const existingRows = await readRows(`${TRANSFERS_SHEET}!A2:O`);
+      const existing = existingRows.map(rowToTransfer);
+      const index = input.transferId ? existing.findIndex((t) => t.transferId === input.transferId) : -1;
+      if (input.transferId && index < 0) throw new Error(`Stock transfer "${input.transferId}" was not found.`);
+      const transferId = input.transferId ?? nextStableId("TRF", existing.map((t) => t.transferId));
+      const transferNo = index >= 0 ? existing[index].transferNo : nextTransferNo(existing.map((t) => t.transferNo), input.date);
+      const now = new Date().toISOString();
+      const createdAt = index >= 0 ? existing[index].createdAt : now;
+      const createdBy = index >= 0 ? existing[index].createdBy : actor;
+      await upsertSheetRows(TRANSFERS_SHEET, INVENTORY_SHEET_HEADERS[TRANSFERS_SHEET], [[
+        transferId, transferNo, input.date, input.fromWarehouseId, input.toWarehouseId,
+        input.status, input.preparedBy, input.note, input.approvedBy, input.approvedAt,
+        input.approvalNote, createdBy, createdAt, actor, now,
+      ]]);
+      await txQuery("delete from aic.stock_transfer_items where transfer_id = $1", [transferId]);
+      const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.stock_transfer_items");
+      for (const [itemIndex, item] of input.items.entries()) {
+        await txQuery(
+          "insert into aic.stock_transfer_items (line_no, transfer_id, product_id, qty, serial_numbers) values ($1,$2,$3,$4,$5)",
+          [next + itemIndex, transferId, item.productId, item.qty, formatSerialCell(item.serialNumbers)],
+        );
+      }
+      return { ...input, transferId, transferNo, createdAt, createdBy };
+    });
+  }
   const { sheets, spreadsheetId } = await client();
   const headerRows = await readRows(`${TRANSFERS_SHEET}!A2:O`);
   const existing = headerRows.map(rowToTransfer);
