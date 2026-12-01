@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import type {
   Liquidation,
@@ -509,6 +509,41 @@ export async function createLiquidationDraft(input: {
   /** Manually entered amount for "Other" (no ControlNo) liquidations. Ignored when a ControlNo exists. */
   totalAmountRequested?: number;
 }): Promise<Liquidation> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? input.userId, async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:liquidation'))");
+      const controlNo = (input.controlNo || "").toString().trim();
+      if (controlNo) {
+        const existing = (await getLiquidationsByUser(input.userId)).find((entry) =>
+          entry.controlNo === controlNo && ["SAVED", "REQUESTED_FOR_CHANGE"].includes(entry.status.toUpperCase()));
+        if (existing) return existing;
+      }
+      let totalAmountRequested: number | undefined;
+      if (controlNo) {
+        const { getAllFTIRequests } = await import("@/lib/ftiSheets");
+        const requests = await getAllFTIRequests().catch(() => []);
+        totalAmountRequested = requests.find((request) => request.controlNo === controlNo)?.totalAmount;
+      } else {
+        const manual = parseFloat(String(input.totalAmountRequested ?? "0"));
+        totalAmountRequested = isNaN(manual) || manual < 0 ? 0 : manual;
+      }
+      const now = new Date().toISOString();
+      const liquidation: Liquidation = {
+        liquidationId: generateUUID(), controlNo, userId: input.userId,
+        totalAmount: 0, totalAmountRequested, status: "SAVED",
+        createdBy: input.userId, createdAt: now, updatedBy: input.userId, updatedAt: now,
+      };
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      await upsertSheetRows(LIQUIDATIONS_SHEET,
+        ["LiquidationId", "ControlNo", "UserId", "TotalAmount", "Status", "TotalAmountRequested",
+          "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
+        [[liquidation.liquidationId, controlNo, input.userId, 0, "SAVED", totalAmountRequested,
+          input.userId, now, input.userId, now]],
+      );
+      invalidateLiquidationCache();
+      return liquidation;
+    });
+  }
   // Enforce one FTI ControlNo → one liquidation. If the technician already
   // has an EDITABLE liquidation for this ControlNo, return it instead of
   // creating a duplicate parent row (this is the source of the original bug
@@ -610,6 +645,25 @@ export async function updateLiquidationRequestedAmount(
   totalAmountRequested: number,
   updatedBy = "System",
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? updatedBy, async () => {
+      const [liquidation] = await txQuery<{ user_id: string; status: string }>(
+        "select user_id, status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!liquidation) throw new Error(`Liquidation ${liquidationId} not found`);
+      if (liquidation.user_id !== updatedBy) throw new Error("You can only update your own liquidation.");
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes(liquidation.status.toUpperCase())) {
+        throw new Error("The cash advance can only be changed before approval.");
+      }
+      const safe = Math.max(0, parseFloat(String(totalAmountRequested)) || 0);
+      await txQuery(
+        "update aic.liquidations set total_amount_requested = $2, updated_by = $3, updated_at = $4 where liquidation_id = $1",
+        [liquidationId, safe, updatedBy, new Date().toISOString()],
+      );
+      invalidateLiquidationCache();
+    });
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllLiquidationsRaw();
   const idx = all.findIndex((entry) => entry.liquidationId === liquidationId);
@@ -648,9 +702,6 @@ export async function addReceiptItems(
   }
 
   const validItems = validateItems(itemsToAdd);
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-
   const who = updatedBy || "System";
   const now = new Date().toISOString();
   const added: ReceiptItem[] = validItems.map((item) => ({
@@ -683,6 +734,35 @@ export async function addReceiptItems(
     vat: item.vat,
     ewt: item.ewt,
   }));
+
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? who, async () => {
+      const [parent] = await txQuery<{ status: string }>(
+        "select status from aic.liquidations where liquidation_id = $1 for update", [liquidationId],
+      );
+      if (!parent) throw new Error("Liquidation not found.");
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes(parent.status.toUpperCase())) {
+        throw new Error(`Cannot add items: liquidation status is "${parent.status}".`);
+      }
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
+      await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers,
+        added.map((item) => mapReceiptItemToRow(item, who, now)));
+      const [{ total }] = await txQuery<{ total: string }>(
+        "select coalesce(sum(coalesce(gross_amount, amount, 0)), 0)::text total from aic.receipt_items where liquidation_id = $1",
+        [liquidationId],
+      );
+      await txQuery(
+        "update aic.liquidations set total_amount = $2, updated_by = $3, updated_at = $4 where liquidation_id = $1",
+        [liquidationId, total, who, now],
+      );
+      invalidateLiquidationCache();
+      return { liquidation, added };
+    });
+  }
+
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const sheets = await getSheetsClient();
 
   await sheets.spreadsheets.values.append({
     spreadsheetId,

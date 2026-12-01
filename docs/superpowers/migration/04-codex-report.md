@@ -89,3 +89,7 @@ The FTI full-save and legacy-submission group passed all 33 `test:*` scripts seq
 - FTI PDF jobs, §8. Queue summaries read PostgreSQL request rows and queued jobs update PDF metadata by control number. The PostgreSQL processor skips PDF rendering and Google Drive export and returns the queue counts; that external effect needs an outbox follow-up. A rollback test confirms pending fields and no Drive call.
 
 The FTI PDF job group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- Liquidation drafts, advances and receipt append, §8. Added actor-stamped PostgreSQL draft creation under an advisory lock, preserving the one-editable-draft rule for FTI-linked requests and unique drafts for “Other.” Advance edits check ownership and status. Receipt append validates before writing, stores the complete receipt row, and recomputes the parent total from gross amount when present. Rollback cases assert exact money and audit fields.
+
+The liquidation draft, advance and receipt-append group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

@@ -384,6 +384,41 @@ run('fti-liquidation-postgres', [
     assert.equal(result.failedThisRun, 0);
     assert.ok(result.pending >= 1);
   })],
+  ['liquidation draft creates unique Other records with exact advance', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const first = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 250.75 });
+    const second = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 250.75 });
+    assert.notEqual(first.liquidationId, second.liquidationId);
+    const [saved] = await db.txQuery('select total_amount_requested, status, created_by from aic.liquidations where liquidation_id = $1', [first.liquidationId]);
+    assert.equal(Number(saved.total_amount_requested), 250.75);
+    assert.equal(saved.status, 'SAVED');
+    assert.equal(saved.created_by, actor);
+  })],
+  ['liquidation advance update checks owner and stores exact amount', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 100 });
+    await assert.rejects(liquidations.updateLiquidationRequestedAmount(draft.liquidationId, 1, 'other-user'), /own liquidation/);
+    assert.equal(await liquidations.updateLiquidationRequestedAmount(draft.liquidationId, 275.25, user.user_id), undefined);
+    const [saved] = await db.txQuery('select total_amount_requested, updated_by from aic.liquidations where liquidation_id = $1', [draft.liquidationId]);
+    assert.equal(Number(saved.total_amount_requested), 275.25);
+    assert.equal(saved.updated_by, actor);
+  })],
+  ['liquidation receipt append stores exact amount and total', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 200 });
+    const result = await liquidations.addReceiptItems(draft.liquidationId, [{
+      date: '2026-11-28', description: 'test meal', category: 'TEST', amount: 123.45, grossAmount: 125.5,
+      supplierName: 'Test Supplier', address: 'Test Address',
+    }], user.user_id);
+    assert.equal(result.added.length, 1);
+    const [receipt] = await db.txQuery('select amount, gross_amount, created_by from aic.receipt_items where receipt_item_id = $1', [result.added[0].receiptItemId]);
+    const [parent] = await db.txQuery('select total_amount, updated_by from aic.liquidations where liquidation_id = $1', [draft.liquidationId]);
+    assert.equal(Number(receipt.amount), 123.45);
+    assert.equal(Number(receipt.gross_amount), 125.5);
+    assert.equal(receipt.created_by, actor);
+    assert.equal(Number(parent.total_amount), 125.5);
+    assert.equal(parent.updated_by, actor);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);
