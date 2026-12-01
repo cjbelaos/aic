@@ -49,6 +49,32 @@ function blockedRow(row: RenameRequestRow, reason: string, product?: RenameProdu
   };
 }
 
+type ProformaLine = ProformaRenameEdit["lines"][number];
+
+/**
+ * Renames the proforma lines that still carry the old name (same normalisation as planning) by mutating `items`.
+ * Lines that no longer match come back in `missing` so the caller can report them instead of dropping them.
+ */
+export function applyProformaLineRenames(
+  items: { salesOrderItemId: string; productName: string }[], lines: readonly ProformaLine[],
+): { applied: ProformaLine[]; missing: ProformaLine[] } {
+  const applied: ProformaLine[] = [];
+  const missing: ProformaLine[] = [];
+  for (const line of lines) {
+    const item = items.find((c) => c.salesOrderItemId === line.salesOrderItemId && normalizeName(c.productName) === normalizeName(line.oldName));
+    if (!item) { missing.push(line); continue; }
+    applied.push({ ...line, oldName: item.productName });
+    item.productName = line.newName;
+  }
+  return { applied, missing };
+}
+
+/** Ok rows whose documents failed (Sales Order / proforma ids) or whose planned cell was skipped keep their old name so a re-run finishes them. */
+export function rowsHeldBack(okRows: readonly RenameRowResult[], failedDocumentIds: ReadonlySet<string>, skippedEdits: readonly CellEdit[]): RenameRowResult[] {
+  const skipped = new Set(skippedEdits.map((e) => `${e.sheet}!${e.column}${e.rowNumber}`));
+  return okRows.filter((r) => r.changes.some((c) => failedDocumentIds.has(c.documentId) || skipped.has(`${c.sheet}!${c.column}${c.rowNumber}`)));
+}
+
 type SalesOrderItemEdit = { itemId: string; productNameSnapshot?: string; description?: string };
 
 export function planRename(snapshot: RenameSnapshot, rows: RenameRequestRow[]): RenamePlan {

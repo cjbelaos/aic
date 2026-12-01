@@ -5,6 +5,7 @@ import type { ProformaInput, ProformaInvoice, ProformaItem, ProformaLegacyRefere
 import type { SalesOrder } from "@/types/salesOrder";
 import type { SessionUser } from "@/types/user";
 import { assertWithinOrderTotal, defaultProformaItems, isLegacyProforma, priceProformaItems, ProformaError, proformaNumber, sequenceOf, sourceNumber } from "./domain";
+import { applyProformaLineRenames } from "@/lib/productRename/classify";
 import { readProformas, withProformaLock, writeProforma } from "./repository";
 import { prepareProformaTrackerWrite } from "./tracker";
 
@@ -126,16 +127,13 @@ export async function renameProformaItems(edit: { proformaId: string; lines: { s
     const invoice = (await readProformas()).find(row => row.id === edit.proformaId);
     if (!invoice) throw new ProformaError("Proforma Invoice not found.", 404);
     const previous = structuredClone(invoice);
-    const applied: { salesOrderItemId: string; oldName: string; newName: string }[] = [];
-    for (const line of edit.lines) {
-      const item = invoice.items.find(candidate => candidate.salesOrderItemId === line.salesOrderItemId && candidate.productName.trim().toUpperCase() === line.oldName.trim().toUpperCase());
-      if (!item) continue;
-      applied.push({ salesOrderItemId: line.salesOrderItemId, oldName: item.productName, newName: line.newName });
-      item.productName = line.newName;
+    const { applied, missing } = applyProformaLineRenames(invoice.items, edit.lines);
+    if (applied.length) {
+      if (invoice.status === "DRAFT") await writeProforma(invoice);
+      else await saveMirrored(invoice, previous);
     }
-    if (!applied.length) return applied;
-    if (invoice.status === "DRAFT") await writeProforma(invoice);
-    else await saveMirrored(invoice, previous);
+    // Lines that no longer carry the old name are reported, never dropped silently; the product then keeps its old name.
+    if (missing.length) throw new ProformaError(`${missing.length} line(s) no longer match the old name and were not renamed.`);
     return applied;
   });
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { renameProformaItems } from "@/lib/proforma/service";
 import { invalidateUsageCache } from "@/lib/productReplacement/service";
-import { planRename } from "./classify";
+import { planRename, rowsHeldBack } from "./classify";
 import {
   appendRenameAuditRows, appendRenameAuditStart, applyCellEdits, applySalesOrderRename, ensureRenameAuditTabs,
   finishRenameAudit, readRenameSnapshot, resyncSalesOrderTracker,
@@ -18,7 +18,7 @@ export async function previewRename(rows: RenameRequestRow[]): Promise<RenamePla
 
 /**
  * Renames every `ok` row. The plan is rebuilt from fresh data (a client preview is never trusted).
- * Sheets has no transactions, so every write is audited first and a failure part-way is reported as
+ * Sheets has no transactions, so every write is audited right after it succeeds and a failure part-way is reported as
  * `partial`; re-running the same list finishes the job because renamed copies no longer match the old name.
  */
 export async function applyRename(rows: RenameRequestRow[], actor: string): Promise<RenameResult> {
@@ -40,8 +40,9 @@ export async function applyRename(rows: RenameRequestRow[], actor: string): Prom
     // Documents first, the Products row last: a product whose documents failed keeps its old name,
     // so running the same list again finds the leftover copies and finishes the job.
     const documentEdits = plan.cellEdits.filter((e) => e.sheet !== "Products");
-    await applyCellEdits(documentEdits);
-    await audit(documentEdits);
+    const skippedEdits = await applyCellEdits(documentEdits);
+    await audit(documentEdits.filter((e) => !skippedEdits.includes(e)));
+    if (skippedEdits.length) failures.push(`${skippedEdits.length} document line(s) changed while renaming and were left as they are (${[...new Set(skippedEdits.map((e) => e.sheet))].join(", ")}).`);
 
     for (const edit of plan.salesOrderEdits) {
       const orderNo = loaded.salesOrders.find((o) => o.salesOrderId === edit.salesOrderId)?.salesOrderNo || edit.salesOrderId;
@@ -55,7 +56,7 @@ export async function applyRename(rows: RenameRequestRow[], actor: string): Prom
       try {
         await resyncSalesOrderTracker(edit.salesOrderId);
       } catch (error) {
-        failures.push(`Sales Order ${orderNo} was renamed but the Sales Order Tracker was not updated: ${message(error)}. Save the order once to refresh it.`);
+        failures.push(`Sales Order ${orderNo} was renamed but the Sales Order Tracker was not updated: ${message(error)}. The tracker still shows the old name for this order.`);
       }
     }
 
@@ -69,14 +70,16 @@ export async function applyRename(rows: RenameRequestRow[], actor: string): Prom
       }
     }
 
-    const ready = okRows.filter((r) => !r.changes.some((c) => failedDocuments.has(c.documentId)));
+    const held = rowsHeldBack(okRows, failedDocuments, skippedEdits);
+    const ready = okRows.filter((r) => !held.includes(r));
     const productRows = new Set(ready.map((r) => productRowOf.get(r.productId)));
     const productEdits = plan.cellEdits.filter((e) => e.sheet === "Products" && productRows.has(e.rowNumber));
-    await applyCellEdits(productEdits);
-    await audit(productEdits);
-    renamed = ready.length;
-    for (const held of okRows.filter((r) => !ready.includes(r))) {
-      failures.push(`${held.row.code.trim()} keeps its old name until its failed documents are fixed; run the same list again.`);
+    const skippedProducts = await applyCellEdits(productEdits);
+    await audit(productEdits.filter((e) => !skippedProducts.includes(e)));
+    if (skippedProducts.length) failures.push(`${skippedProducts.length} product name(s) changed while renaming and were not overwritten.`);
+    renamed = ready.length - skippedProducts.length;
+    for (const heldRow of held) {
+      failures.push(`${heldRow.row.code.trim()} keeps its old name until its failed documents are fixed; run the same list again.`);
     }
   } catch (error) {
     failures.push(message(error));

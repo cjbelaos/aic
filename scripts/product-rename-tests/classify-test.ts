@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseRenameInput, planRename, rowsFromRequest } from "../../src/lib/productRename/classify.ts";
+import { applyProformaLineRenames, parseRenameInput, planRename, rowsHeldBack, rowsFromRequest } from "../../src/lib/productRename/classify.ts";
 import { RenameInputError } from "../../src/lib/productRename/types.ts";
 import type { NameCopy, RenameProduct, RenameRequestRow, RenameSnapshot } from "../../src/lib/productRename/types.ts";
 
@@ -139,6 +139,31 @@ assert.equal(parseRenameInput("JUSTACODE")[0].newName, "", "a line with no separ
   assert.throws(() => rowsFromRequest({ text: 42 }), RenameInputError, "non-text input is rejected");
   const many = Array.from({ length: 501 }, (_, i) => `C${i},N${i}`).join("\n");
   assert.throws(() => rowsFromRequest({ text: many }), RenameInputError, "more than 500 rows is rejected");
+}
+
+// ── review fixes ────────────────────────────────────────────
+{
+  // I1: a proforma line with a double space still matches the old name, and a missing line is reported.
+  const items = [{ salesOrderItemId: "SOI-1", productName: "SEMI  AUTOMATED VALVE" }, { salesOrderItemId: "SOI-2", productName: "custom" }];
+  const { applied, missing } = applyProformaLineRenames(items, [
+    { salesOrderItemId: "SOI-1", oldName: OLD, newName: "NEW NAME" },
+    { salesOrderItemId: "SOI-2", oldName: OLD, newName: "NEW NAME" },
+  ]);
+  assert.equal(items[0].productName, "NEW NAME", "proforma match ignores inner whitespace and case");
+  assert.equal(items[1].productName, "custom", "custom proforma text is untouched");
+  assert.deepEqual(applied.map((l) => l.salesOrderItemId), ["SOI-1"]);
+  assert.deepEqual(missing.map((l) => l.salesOrderItemId), ["SOI-2"], "a line that no longer matches is reported as missing, not silently dropped");
+}
+{
+  // I3 + I9: products whose documents failed, or whose cell no longer held the old name, keep their old name.
+  const plan = planRename(snapshot(), [row("VALVE-A", "NEW NAME A"), row("VALVE-B", "NEW NAME B")]);
+  const ok = plan.rows.filter((r) => r.status === "ok");
+  assert.equal(ok.length, 2);
+  assert.deepEqual(rowsHeldBack(ok, new Set(), []), [], "nothing failed: nothing held back");
+  assert.deepEqual(rowsHeldBack(ok, new Set(["SO-1"]), []).map((r) => r.row.code), ["VALVE-A"], "a failed Sales Order holds back only its products");
+  assert.deepEqual(rowsHeldBack(ok, new Set(["PF-1"]), []).map((r) => r.row.code), ["VALVE-A"], "a failed proforma holds back only its products");
+  const skippedCell = { sheet: "DeliveryReceiptItems", rowNumber: 12, column: "E", oldValue: "SEMI AUTO VALVE", newValue: "NEW NAME B" };
+  assert.deepEqual(rowsHeldBack(ok, new Set(), [skippedCell]).map((r) => r.row.code), ["VALVE-B"], "a cell that no longer held the old name holds back its product");
 }
 
 console.log("classify-test ok");

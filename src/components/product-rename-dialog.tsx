@@ -55,9 +55,10 @@ function RenameBody({ onClose, onDone }: Props) {
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [failures, setFailures] = useState<string[]>([]);
 
   const runPreview = async (nextConfirmed: string[]) => {
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setFailures([]);
     try {
       setPlan(await productRenameService.preview(text, nextConfirmed));
       setPreviewedText(text);
@@ -87,10 +88,16 @@ function RenameBody({ onClose, onDone }: Props) {
     setWorking(true); setError("");
     try {
       const result = await productRenameService.apply(text, confirmed);
-      if (result.status === "completed") toast.success(`Renamed ${result.renamed} product(s).`);
-      else toast.warning(`Renamed ${result.renamed} product(s), but some documents need attention: ${result.failures.join(" | ")}`, { duration: 20000 });
       onDone?.();
-      onClose();
+      if (result.status === "completed") {
+        toast.success(`Renamed ${result.renamed} product(s).`);
+        onClose();
+        return;
+      }
+      // Keep the list on screen: running the same list again finishes whatever is left.
+      toast.warning(`Renamed ${result.renamed} product(s); some documents need attention.`);
+      setFailures(result.failures);
+      setPlan(null);
     } catch (err) {
       setError(errorMessage(err, "Failed to rename the products."));
     } finally {
@@ -163,6 +170,12 @@ function RenameBody({ onClose, onDone }: Props) {
       )}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {failures.length > 0 && (
+        <div className="space-y-1 rounded-md border border-amber-500 p-3 text-sm">
+          <p className="font-medium">Some of the rename is not finished. Fix these, then press Preview and rename again with the same list:</p>
+          <ul className="list-disc pl-5 text-xs">{failures.map((failure, index) => <li key={index}>{failure}</li>)}</ul>
+        </div>
+      )}
 
       <DialogFooter className="gap-2">
         <Button variant="outline" onClick={close} disabled={working}>Cancel</Button>

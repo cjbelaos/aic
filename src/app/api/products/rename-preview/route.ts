@@ -4,6 +4,8 @@ import { rowsFromRequest } from "@/lib/productRename/classify";
 import { previewRename } from "@/lib/productRename/service";
 import { RenameInputError } from "@/lib/productRename/types";
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   const session = await requireAdminSession(); if (session instanceof Response) return session;
   try {

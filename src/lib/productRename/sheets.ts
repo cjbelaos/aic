@@ -59,7 +59,7 @@ export interface LoadedRenameSnapshot {
 /** Reads the products and every stored copy of a product name. */
 export async function readRenameSnapshot(): Promise<LoadedRenameSnapshot> {
   const [raw, so, proformas, balances] = await Promise.all([
-    readRawTabs(), readSalesOrderListSnapshot(), readProformas().catch(() => []), loadBalances().then((r) => r.balances),
+    readRawTabs(), readSalesOrderListSnapshot(), readProformas().catch((error) => { if (isMissingSheetError(error)) return []; throw error; }), loadBalances().then((r) => r.balances),
   ]);
 
   const onHand = new Map<string, number>();
@@ -140,18 +140,29 @@ export async function readRenameSnapshot(): Promise<LoadedRenameSnapshot> {
   return { snapshot: { products, copies, salesOrderVersions }, salesOrders: so.orders, salesOrderItems: so.items };
 }
 
-/** Writes each edit as plain text (names are never coerced to numbers). */
-export async function applyCellEdits(edits: readonly CellEdit[]): Promise<void> {
-  if (!edits.length) return;
+/**
+ * Writes each edit as plain text, but only where the cell still holds the old name: another user may have
+ * saved a document (removing lines shifts rows) between the snapshot read and now. Returns the edits it skipped.
+ */
+export async function applyCellEdits(edits: readonly CellEdit[]): Promise<CellEdit[]> {
+  if (!edits.length) return [];
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
-  await sheets.spreadsheets.values.batchUpdate({
-    spreadsheetId,
-    requestBody: {
-      valueInputOption: "RAW",
-      data: edits.map((e) => ({ range: `${e.sheet}!${e.column}${e.rowNumber}`, values: [[e.newValue]] })),
-    },
+  const ranges = edits.map((e) => `${e.sheet}!${e.column}${e.rowNumber}`);
+  const current = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges });
+  const safe: CellEdit[] = [];
+  const skipped: CellEdit[] = [];
+  edits.forEach((edit, i) => {
+    const value = text(current.data.valueRanges?.[i]?.values?.[0]?.[0]);
+    (value.replace(/\s+/g, " ").toUpperCase() === edit.oldValue.trim().replace(/\s+/g, " ").toUpperCase() ? safe : skipped).push(edit);
   });
+  if (safe.length) {
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      requestBody: { valueInputOption: "RAW", data: safe.map((e) => ({ range: `${e.sheet}!${e.column}${e.rowNumber}`, values: [[e.newValue]] })) },
+    });
+  }
+  return skipped;
 }
 
 /** Renames the listed lines of one Sales Order through its versioned command writer (no status guard, so closed orders are renamed too). */
