@@ -22,6 +22,7 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ProductDetailDrawer } from "@/components/product-detail-drawer";
 import { ProductReplacementDialog } from "@/components/product-replacement-dialog";
+import { ProductRenameDialog } from "@/components/product-rename-dialog";
 import { isStoredUserAdmin } from "@/lib/services/product-replacement.service";
 
 // Services
@@ -255,6 +256,7 @@ export default function ProductsPage() {
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [detailTarget, setDetailTarget] = useState<Product | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
   const isAdmin = useSyncExternalStore(subscribeNoop, isStoredUserAdmin, () => false);
   const [suppliers, setSuppliers] = useState<Company[]>([]);
   const [productUnits, setProductUnits] = useState<ProductUnit[]>([]);
@@ -653,6 +655,7 @@ export default function ProductsPage() {
         data={data}
         loading={loading}
         onCreateNew={openCreate}
+        toolbarFilters={isAdmin ? <Button variant="outline" onClick={() => setRenameOpen(true)}>Bulk rename</Button> : undefined}
         onEdit={openEdit}
         onDelete={(row) => setDeleteTarget(row)}
         onExport={() => exportToExcel(data)}
@@ -832,6 +835,7 @@ export default function ProductsPage() {
         </DialogContent>
       </Dialog>
 
+      <ProductRenameDialog open={isAdmin && renameOpen} onClose={() => setRenameOpen(false)} onDone={() => { void loadProducts(); }} />
       <ProductReplacementDialog
         open={isAdmin && !!deleteTarget}
         source={deleteTarget ? { productId: deleteTarget.productId ?? deleteTarget.id, code: deleteTarget.code, name: deleteTarget.name } : null}

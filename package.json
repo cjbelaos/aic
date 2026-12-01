@@ -45,7 +45,8 @@
     "apply:service-report-types": "node --env-file=.env.local scripts/backfill-service-report-types.mjs --apply",
     "inspect:sales-orders-destination": "node scripts/inspect-sales-order-destination.mjs",
     "test:company-contacts": "node scripts/test-company-contact-ids.cjs",
-    "test:product-replacement": "npx tsc -p scripts/product-replacement-tests/tsconfig.json && node tmp/product-replacement-tests/out/scripts/product-replacement-tests/run.js"
+    "test:product-replacement": "npx tsc -p scripts/product-replacement-tests/tsconfig.json && node tmp/product-replacement-tests/out/scripts/product-replacement-tests/run.js",
+    "test:product-rename": "npx tsc -p scripts/product-rename-tests/tsconfig.json && node tmp/product-rename-tests/out/scripts/product-rename-tests/run.js"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.11",

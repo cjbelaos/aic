@@ -5,6 +5,7 @@ import type { ProformaInput, ProformaInvoice, ProformaItem, ProformaLegacyRefere
 import type { SalesOrder } from "@/types/salesOrder";
 import type { SessionUser } from "@/types/user";
 import { assertWithinOrderTotal, defaultProformaItems, isLegacyProforma, priceProformaItems, ProformaError, proformaNumber, sequenceOf, sourceNumber } from "./domain";
+import { applyProformaLineRenames } from "@/lib/productRename/classify";
 import { readProformas, withProformaLock, writeProforma } from "./repository";
 import { prepareProformaTrackerWrite } from "./tracker";
 
@@ -113,6 +114,27 @@ export async function saveProforma(raw: ProformaInput, actor: SessionUser, isAdm
     }
     await writeProforma(invoice);
     return invoice;
+  });
+}
+/**
+ * Product rename: changes only the lines whose name still equals `oldName` (case-insensitive)
+ * and keeps the version. Issued invoices go through the mirrored save so the source tracker's
+ * joined-name cell is updated with the same guards as a normal save; if that tracker was edited
+ * by hand the save throws and nothing is overwritten.
+ */
+export async function renameProformaItems(edit: { proformaId: string; lines: { salesOrderItemId: string; oldName: string; newName: string }[] }): Promise<{ salesOrderItemId: string; oldName: string; newName: string }[]> {
+  return withProformaLock(async () => {
+    const invoice = (await readProformas()).find(row => row.id === edit.proformaId);
+    if (!invoice) throw new ProformaError("Proforma Invoice not found.", 404);
+    const previous = structuredClone(invoice);
+    const { applied, missing } = applyProformaLineRenames(invoice.items, edit.lines);
+    if (applied.length) {
+      if (invoice.status === "DRAFT") await writeProforma(invoice);
+      else await saveMirrored(invoice, previous);
+    }
+    // Lines that no longer carry the old name are reported, never dropped silently; the product then keeps its old name.
+    if (missing.length) throw new ProformaError(`${missing.length} line(s) no longer match the old name and were not renamed.`);
+    return applied;
   });
 }
 export async function changeProforma(id: string, action: string, expectedVersion: number, actor: SessionUser, notes?: unknown, isAdmin = false): Promise<ProformaInvoice> {
