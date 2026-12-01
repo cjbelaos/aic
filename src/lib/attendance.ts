@@ -1,5 +1,7 @@
 import crypto from "crypto";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { currentActor, inTransaction, isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 
 export type AttendanceType = "CLOCK_IN" | "CLOCK_OUT";
 
@@ -40,6 +42,14 @@ export async function recordAttendance(
   type: AttendanceType,
   location?: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? userId, async () => {
+      await upsertSheetRows(ATTENDANCE_SHEET, ["attendanceId", "userId", "timestamp", "type", "location"], [[
+        crypto.randomUUID(), userId, formatTimestamp(), type, location ? String(location).trim() : "",
+      ]]);
+    });
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
 

@@ -1,4 +1,5 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { getAllFTIRequests } from "@/lib/ftiSheets";
 import { getLiquidationByIdFresh, invalidateLiquidationCache } from "@/lib/liquidationSheets";
 import { assertCanRecordReturn, validateReturnDate } from "@/lib/liquidation-returns";
@@ -27,6 +28,39 @@ export async function saveLiquidationReturn(
   liquidationId: string, userId: string, returnDate: string, evidence?: ReturnEvidence,
 ): Promise<Liquidation> {
   validateReturnDate(returnDate);
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? userId, async () => {
+      const locked = await txQuery<{ liquidation_id: string }>(
+        "select liquidation_id from aic.liquidations where liquidation_id = $1 for update",
+        [liquidationId],
+      );
+      if (!locked.length) throw new Error("Liquidation not found.");
+      const row = await getLiquidationByIdFresh(liquidationId);
+      if (!row) throw new Error("Liquidation not found.");
+      const [liquidation] = await enrichLiquidationAdvances([{
+        liquidationId, controlNo: row.controlNo, userId: row.userId,
+        totalAmount: row.totalAmount, status: row.status,
+        totalAmountRequested: row.totalAmountRequested,
+        returnDate: row.returnDate, returnEvidenceFileId: row.returnEvidenceFileId,
+        returnEvidenceName: row.returnEvidenceName,
+      }]);
+      assertCanRecordReturn(liquidation, userId);
+      const fileId = evidence?.fileId || liquidation.returnEvidenceFileId;
+      const name = evidence?.name || liquidation.returnEvidenceName;
+      if (!fileId) throw new Error("A screenshot or photo is required as return evidence.");
+      const updatedAt = new Date().toISOString();
+      await txQuery(
+        `update aic.liquidations set total_amount_requested = $2, updated_by = $3,
+         updated_at = $4, return_date = $5, return_evidence_file_id = $6,
+         return_evidence_name = $7, return_updated_by = $3, return_updated_at = $4
+         where liquidation_id = $1`,
+        [liquidationId, liquidation.totalAmountRequested, userId, updatedAt, returnDate, fileId, name],
+      );
+      invalidateLiquidationCache();
+      return { ...liquidation, returnDate, returnEvidenceFileId: fileId, returnEvidenceName: name,
+        returnUpdatedBy: userId, returnUpdatedAt: updatedAt, updatedBy: userId, updatedAt };
+    });
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: "Liquidations" });

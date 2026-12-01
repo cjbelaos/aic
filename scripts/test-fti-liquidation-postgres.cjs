@@ -9,6 +9,19 @@ const fti = harness.load('src/lib/ftiSheets.ts');
 const fuelPrice = harness.load('src/lib/ftiFuelPrice.ts');
 const toll = harness.load('src/lib/tollMatrix.ts');
 const liquidations = harness.load('src/lib/liquidationSheets.ts');
+const fieldWork = harness.load('src/lib/fieldWorkLogs.ts');
+const attendance = harness.load('src/lib/attendance.ts');
+const liquidationReturns = harness.load('src/lib/liquidationReturnSheets.ts');
+const { randomUUID } = require('node:crypto');
+const actor = 'test:fti-liquidation';
+const rollback = new Error('rollback');
+let rolledBackWorkLogId;
+async function inRolledBack(work) {
+  await assert.rejects(db.inTransaction(actor, async () => {
+    await work();
+    throw rollback;
+  }), error => error === rollback || (() => { throw error; })());
+}
 
 run('fti-liquidation-postgres', [
   ['FTI request read matches database row count', async () => {
@@ -61,6 +74,44 @@ run('fti-liquidation-postgres', [
     assert.equal((await liquidations.getAllLiquidations()).length, liquidationCount);
     assert.equal((await liquidations.getAllReceiptItems()).length, receiptCount);
   }],
+  ['field work log read matches a user count', async () => {
+    const [sample] = await db.dbQuery('select user_id from aic.field_work_logs order by source_row limit 1');
+    assert.ok(sample);
+    const [{ count }] = await db.dbQuery('select count(*)::int count from aic.field_work_logs where user_id = $1', [sample.user_id]);
+    assert.equal((await fieldWork.getFieldWorkLogsByUser(sample.user_id, 1000)).length, count);
+  }],
+  ['attendance and field work writes audit and roll back', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    assert.ok(user);
+    const before = await db.txQuery('select count(*)::int count from aic.attendance where user_id = $1', [user.user_id]);
+    assert.equal(await attendance.recordAttendance(user.user_id, 'CLOCK_IN', 'TEST'), undefined);
+    const after = await db.txQuery('select count(*)::int count from aic.attendance where user_id = $1', [user.user_id]);
+    assert.equal(after[0].count, before[0].count + 1);
+    const [attendanceAudit] = await db.txQuery('select created_by from aic.attendance where user_id = $1 and created_by = $2', [user.user_id, actor]);
+    assert.equal(attendanceAudit.created_by, actor);
+    const log = await fieldWork.createFieldWorkLog(user.user_id, { date: '2026-11-28', customer: 'TEST', workDescription: 'TEST', timeStart: '08:00', timeEnd: '09:00', customerRep: 'TEST', customerSignature: 'TEST' });
+    rolledBackWorkLogId = log.workLogId;
+    const [saved] = await db.txQuery('select created_by from aic.field_work_logs where work_log_id = $1', [log.workLogId]);
+    assert.equal(saved.created_by, actor);
+    assert.equal((await fieldWork.getFieldWorkLogsByUser(user.user_id)).some(item => item.workLogId === log.workLogId), true);
+  })],
+  ['attendance and field work rollback persisted nothing', async () => {
+    const [attendanceRows] = await db.dbQuery('select count(*)::int count from aic.attendance where created_by = $1', [actor]);
+    const [workRows] = await db.dbQuery('select count(*)::int count from aic.field_work_logs where work_log_id = $1', [rolledBackWorkLogId]);
+    assert.equal(attendanceRows.count, 0);
+    assert.equal(workRows.count, 0);
+  }],
+  ['liquidation return updates the keyed row and audit', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const id = randomUUID();
+    await db.txQuery("insert into aic.liquidations (liquidation_id, user_id, total_amount, total_amount_requested, status) values ($1, $2, 100, 200, 'APPROVED')", [id, user.user_id]);
+    const saved = await liquidationReturns.saveLiquidationReturn(id, user.user_id, '2026-11-28', { fileId: 'test-evidence', name: 'test.png' });
+    assert.equal(saved.returnDate, '2026-11-28');
+    const [row] = await db.txQuery('select return_date::text return_date, return_evidence_file_id, updated_by from aic.liquidations where liquidation_id = $1', [id]);
+    assert.equal(row.return_date, '2026-11-28');
+    assert.equal(row.return_evidence_file_id, 'test-evidence');
+    assert.equal(row.updated_by, actor);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

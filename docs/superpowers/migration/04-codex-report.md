@@ -51,3 +51,8 @@ The read-group commit gate passed all 33 `test:*` scripts sequentially with snap
 
 - FTI and liquidation reads, §8. Bypassed their short-lived Sheets caches on PostgreSQL so snapshot parity and fresh database reads cannot reuse Sheets results when backend mode changes in the test harness.
 - Liquidation timestamps, §2B. One `updatedAt` comparison differed because the Sheets display was a wall-clock string while PostgreSQL held the instant represented by the snapshot's raw numeric serial. The parity harness now accepts timestamp display differences only when that row's raw serial resolves to the exact PostgreSQL instant; it applies to timestamp fields in every liquidation and receipt row. All other fields remain exact.
+- Field-work logs, §8. Added ordered PostgreSQL reads and actor-stamped, keyed creation. The rollback suite verifies the new log is visible inside the transaction and absent afterward.
+- Attendance, §8. Added actor-stamped PostgreSQL clock records with the existing Manila timestamp format. The rollback suite verifies the audit actor and that no record persists.
+- Liquidation returns, §8. Added a row-locked PostgreSQL return save by liquidation primary key, retaining the requestor, approved-state, positive-return and evidence checks. The rollback suite verifies the stored return date, evidence link and audit actor. The return reader also passes snapshot parity.
+
+The attendance, field-work and return group passed all 33 `test:*` scripts sequentially, including the zero leftover-delivery-receipts assertion, plus TypeScript and changed-file ESLint.

@@ -174,6 +174,10 @@ async function main() {
     await compare('FTI toll matrix', async () => [await load('src/lib/ftiSheets.ts').getTollMatrix()]);
     await compare('liquidations', () => load('src/lib/liquidationSheets.ts').getAllLiquidations(), { key: 'liquidationId', timestampTab: 'Liquidations', timestampFields: { approvedDate: 'ApprovedDate', createdAt: 'CreatedAt', updatedAt: 'UpdatedAt', returnUpdatedAt: 'ReturnUpdatedAt' } });
     await compare('receipt items', () => load('src/lib/liquidationSheets.ts').getAllReceiptItems(), { key: 'receiptItemId', timestampTab: 'ReceiptItems', timestampFields: { createdAt: 'CreatedAt', updatedAt: 'UpdatedAt' } });
+    const sampleFieldWorkLog = snapshot.FieldWorkLogs.formatted.slice(1).find(row => row[0] && row[1]);
+    await compare('field work logs', () => load('src/lib/fieldWorkLogs.ts').getFieldWorkLogsByUser(sampleFieldWorkLog[1], 1000), { key: 'workLogId' });
+    const sampleReturnLiquidation = snapshot.Liquidations.formatted.slice(1).find(row => row[0] && row[1]);
+    await compare('return liquidation', async () => [await load('src/lib/liquidationReturnSheets.ts').getReturnLiquidation(sampleReturnLiquidation[0])], { key: 'liquidationId', timestampTab: 'Liquidations', timestampFields: { approvedDate: 'ApprovedDate', createdAt: 'CreatedAt', updatedAt: 'UpdatedAt', returnUpdatedAt: 'ReturnUpdatedAt' } });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });

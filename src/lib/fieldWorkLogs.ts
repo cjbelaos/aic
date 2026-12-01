@@ -1,5 +1,8 @@
 import crypto from "crypto";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { currentActor, inTransaction, isPostgresBackend } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 
 /**
  * Payload for a field work log submission (from the mobile app).
@@ -86,9 +89,6 @@ export async function createFieldWorkLog(
   userId: string,
   input: FieldWorkLogInput,
 ): Promise<FieldWorkLog> {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-
   const log: FieldWorkLog = {
     workLogId: crypto.randomUUID(), // A
     userId, // B
@@ -102,6 +102,23 @@ export async function createFieldWorkLog(
     location: input.location ? String(input.location).trim() : "", // J
     createdAt: formatTimestamp(), // K (YYYY-MM-DD HH:mm:ss)
   };
+
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? userId, async () => {
+      await upsertSheetRows(FIELD_WORK_LOGS_SHEET, [
+        "workLogId", "userId", "date", "customer", "workDescription", "timeStart", "timeEnd",
+        "customerRep", "customerSignature", "location", "createdAt",
+      ], [[
+        log.workLogId, log.userId, log.date, log.customer, log.workDescription,
+        log.timeStart, log.timeEnd, log.customerRep, log.customerSignature,
+        log.location, log.createdAt,
+      ]]);
+    });
+    return log;
+  }
+
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const sheets = await getSheetsClient();
 
   await sheets.spreadsheets.values.append({
     spreadsheetId,
@@ -134,16 +151,15 @@ export async function getFieldWorkLogsByUser(
   userId: string,
   limit = 50,
 ): Promise<FieldWorkLog[]> {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: FIELD_WORK_LOGS_RANGE,
-  });
+  const rows = isPostgresBackend()
+    ? await sheetRowsForRange(FIELD_WORK_LOGS_RANGE)
+    : (await (await getSheetsClient()).spreadsheets.values.get({
+        spreadsheetId: await getDatabaseSpreadsheetId(),
+        range: FIELD_WORK_LOGS_RANGE,
+      })).data.values || [];
 
   const logs: FieldWorkLog[] = [];
-  for (const row of res.data.values || []) {
+  for (const row of rows) {
     if (String(row[1] ?? "").trim() !== userId) continue;
     logs.push(rowToFieldWorkLog(row));
   }
