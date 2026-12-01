@@ -18,8 +18,9 @@ import { withInventoryLock } from "@/lib/inventory/lock";
 import { buildLinkRows, derivePoPrNumbers, validatePoLinks } from "@/lib/purchaseRequests/domain";
 import { readPoStatusMap, readPurchaseRequestSnapshot, renameLinksPurchaseOrder, replaceLinksForPurchaseOrder } from "@/lib/purchaseRequests/sheets";
 import type { PurchaseRequestLink } from "@/types/purchaseRequest";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { parseSheetNumber } from "@/lib/sheets.utils";
 
 const hasPrLinks = (items?: PurchaseOrderItem[]) => !!items?.some((item) => item.prLinks?.length);
@@ -91,6 +92,14 @@ const PO_STATUS_HISTORY_SHEET = "PurchaseOrderStatusHistory";
 const PO_STATUS_HISTORY_RANGE = `${PO_STATUS_HISTORY_SHEET}!A2:E`;
 // A:PONumber B:OldStatus C:NewStatus D:ChangedBy E:ChangedAt
 
+const PO_HEADERS = [
+  "PONumber", "Date", "SupplierId", "PRNumber", "DeliveryDate",
+  "PaymentTerms", "Comments", "PreparedBy", "ApprovedBy", "NotedBy",
+  "TotalAmount", "Status", "DriveFileLink", "ShipToType", "ShipToId",
+  "ShipToName", "ShipToAddress", "ShipToContact", "CreatedAt", "CreatedBy",
+  "UpdatedBy", "UpdatedAt",
+];
+
 const PRINT_TEMPLATE_SHEET = "PurchaseOrderForm";
 const PO_NUMBER_PATTERN = /^AIC-PO-(\d{4})-(\d{4})$/;
 export class PurchaseOrderNumberConflictError extends Error {}
@@ -107,6 +116,37 @@ function normalizeManualPONumber(value: string, date: string): string {
   if (!match || Number(match[2]) < 1) throw new Error("PO number must use the format AIC-PO-YYYY-NNNN (0001 through 9999).");
   if (match[1] !== businessDateYear(date)) throw new Error("The PO number year must match the PO business-date year.");
   return normalized;
+}
+
+async function generateNextPONumberPostgres(date: string): Promise<string> {
+  await txQuery("select pg_advisory_xact_lock(hashtext('aic:purchase-order-number'))");
+  const year = businessDateYear(date);
+  const [{ max }] = await txQuery<{ max: number | null }>(
+    "select max((substring(po_number from 'AIC-PO-[0-9]{4}-([0-9]{4})$'))::int) as max from aic.purchase_orders where po_number like $1",
+    [`AIC-PO-${year}-%`],
+  );
+  const next = Number(max ?? 0) + 1;
+  if (next > 9999) throw new Error(`PO number sequence for ${year} is exhausted.`);
+  return `AIC-PO-${year}-${String(next).padStart(4, "0")}`;
+}
+
+async function assertPONumberAvailablePostgres(poNumber: string): Promise<void> {
+  const [existing] = await txQuery<{ po_number: string }>("select po_number from aic.purchase_orders where po_number = $1", [poNumber]);
+  if (existing) throw new PurchaseOrderNumberConflictError(`PO #${poNumber} already exists.`);
+}
+
+async function replacePurchaseOrderItemsPostgres(poNumber: string, items: PurchaseOrderItem[]): Promise<void> {
+  await txQuery("delete from aic.purchase_order_items where po_number = $1", [poNumber]);
+  const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.purchase_order_items");
+  for (const [index, item] of items.entries()) {
+    await txQuery(
+      `insert into aic.purchase_order_items
+       (line_no, po_number, item_no, supplier_product_id, product_id, description_snapshot, quantity, unit_snapshot, cost_per_unit_snapshot, total_amount)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [next + index, poNumber, index + 1, item.supplierProductId || null, item.productId || null, item.description || null,
+        item.quantity, item.unit || null, item.pricePerUnit, item.totalAmount],
+    );
+  }
 }
 
 function formatDateMMMMDDYYYY(dateStr: string): string {
@@ -303,6 +343,61 @@ async function processPurchaseOrderUnlocked(
   userId: string,
   options: { allowManualNumber?: boolean },
 ): Promise<PurchaseOrderResponse> {
+  if (isPostgresBackend()) {
+    return inTransaction((currentActor() ?? userId) || "system:purchase-orders", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:purchase-orders'))");
+
+      const isDraft = payload.status === "draft";
+      let poNumber: string;
+      if (isDraft) {
+        poNumber = `DRAFT-${Math.floor(Date.now() / 1000)}`;
+      } else if (payload.poNumberMode === "manual") {
+        if (!options.allowManualNumber) throw new Error("Forbidden. Admin access is required to enter a PO number manually.");
+        if (!payload.poNumber?.trim()) throw new Error("A manual PO number is required.");
+        poNumber = normalizeManualPONumber(payload.poNumber, payload.date);
+      } else {
+        poNumber = await generateNextPONumberPostgres(payload.date);
+      }
+      await assertPONumberAvailablePostgres(poNumber);
+
+      const suppliers = await getCompanies();
+      const supplier = suppliers.find((entry) => entry.companyId === payload.supplierId);
+      if (!supplier) throw new Error(`Supplier "${payload.supplierId}" not found.`);
+      await validateCatalogItemsForSupplier(payload.items, payload.supplierId);
+      const prLinks = await preparePrLinks(poNumber, poNumber, payload.items, userId);
+      const prNumber = prLinks.rows.length ? prLinks.prNumbers : payload.prNumber || "";
+      const totalAmount = payload.items.reduce((sum, item) => sum + item.quantity * (item.pricePerUnit || 0), 0);
+      const createdAt = new Date().toISOString();
+      const headerRow = [
+        poNumber, payload.date, payload.supplierId, prNumber, payload.deliveryDate || "",
+        payload.paymentTerms || "", payload.comments || "", payload.preparedBy || "",
+        payload.approvedBy || "", payload.notedBy || "", String(totalAmount),
+        payload.status || "created", "", payload.shipToType || "", payload.shipToId || "",
+        payload.shipToName || "", payload.shipToAddress || "", payload.shipToContact || "",
+        createdAt, userId, userId, createdAt,
+      ];
+      await upsertSheetRows(PURCHASE_ORDERS_SHEET, PO_HEADERS, [headerRow]);
+      await replacePurchaseOrderItemsPostgres(poNumber, payload.items);
+      if (prLinks.rows.length) await replaceLinksForPurchaseOrder(poNumber, prLinks.rows);
+
+      return {
+        success: true,
+        poNumber,
+        supplierName: supplier.companyName,
+        address: supplier.address || "",
+        tin: supplier.tin || "",
+        date: payload.date,
+        prNumber: prNumber || undefined,
+        preparedBy: payload.preparedBy,
+        approvedBy: payload.approvedBy,
+        notedBy: payload.notedBy,
+        comments: payload.comments,
+        items: payload.items,
+        status: payload.status || "created",
+        totalAmount,
+      };
+    });
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -409,6 +504,130 @@ async function updatePurchaseOrderUnlocked(
   userId: string,
   options: { allowManualNumber?: boolean },
 ): Promise<PurchaseOrderSummary> {
+  if (isPostgresBackend()) {
+    return inTransaction((currentActor() ?? userId) || "system:purchase-orders", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:purchase-orders'))");
+      const [current] = await txQuery<{
+        po_number: string; po_date: string; supplier_id: string; pr_number: string;
+        delivery_date: string; payment_terms: string; comments: string; prepared_by: string;
+        approved_by: string; noted_by: string; total_amount: string; status: string;
+        drive_file_link: string; ship_to_type: string; ship_to_id: string; ship_to_name: string;
+        ship_to_address: string; ship_to_contact: string; created_at: string; created_by: string;
+        updated_by: string; updated_at: string;
+      }>(`select po_number, po_date::text, supplier_id, pr_number, delivery_date::text,
+                 payment_terms, comments, prepared_by, approved_by, noted_by, total_amount::text,
+                 status, drive_file_link, ship_to_type, ship_to_id, ship_to_name, ship_to_address,
+                 ship_to_contact, created_at::text, created_by, updated_by, updated_at::text
+          from aic.purchase_orders where po_number = $1`, [poNumber]);
+      if (!current) throw new Error(`PO #${poNumber} not found.`);
+
+      const oldStatus = String(current.status || "created").trim();
+      const newStatus = payload.status ?? oldStatus;
+      if (!poNumber.startsWith("DRAFT-") && (payload.poNumberMode === "manual" || payload.poNumber)) {
+        throw new Error("Finalized purchase orders cannot be renumbered.");
+      }
+
+      let effectivePONumber = poNumber;
+      const isFinalizingDraft = poNumber.startsWith("DRAFT-") && newStatus !== "draft";
+      if (isFinalizingDraft) {
+        const effectiveDate = payload.date ?? String(current.po_date || "").trim();
+        if (payload.poNumberMode === "manual") {
+          if (!options.allowManualNumber) throw new Error("Forbidden. Admin access is required to enter a PO number manually.");
+          if (!payload.poNumber?.trim()) throw new Error("A manual PO number is required.");
+          effectivePONumber = normalizeManualPONumber(payload.poNumber, effectiveDate);
+        } else {
+          effectivePONumber = await generateNextPONumberPostgres(effectiveDate);
+        }
+        await assertPONumberAvailablePostgres(effectivePONumber);
+      }
+
+      const prLinks = payload.items ? await preparePrLinks(poNumber, effectivePONumber, payload.items, userId) : null;
+      const totalAmount = payload.items
+        ? payload.items.reduce((sum, item) => sum + item.quantity * (item.pricePerUnit || 0), 0)
+        : parseFloat(String(current.total_amount || "0")) || 0;
+      const updatedAt = new Date().toISOString();
+      const updatedRow = [
+        effectivePONumber,
+        payload.date ?? String(current.po_date || "").trim(),
+        payload.supplierId ?? String(current.supplier_id || "").trim(),
+        prLinks?.rows.length
+          ? prLinks.prNumbers
+          : payload.prNumber !== undefined
+            ? payload.prNumber
+            : String(current.pr_number || "").trim(),
+        payload.deliveryDate !== undefined ? payload.deliveryDate : String(current.delivery_date || "").trim(),
+        payload.paymentTerms !== undefined ? payload.paymentTerms : String(current.payment_terms || "").trim(),
+        payload.comments !== undefined ? payload.comments : String(current.comments || "").trim(),
+        payload.preparedBy ?? String(current.prepared_by || "").trim(),
+        payload.approvedBy !== undefined ? payload.approvedBy : String(current.approved_by || "").trim(),
+        payload.notedBy !== undefined ? payload.notedBy : String(current.noted_by || "").trim(),
+        String(totalAmount),
+        newStatus,
+        String(current.drive_file_link || "").trim(),
+        payload.shipToType ?? String(current.ship_to_type || "").trim(),
+        payload.shipToId ?? String(current.ship_to_id || "").trim(),
+        payload.shipToName ?? String(current.ship_to_name || "").trim(),
+        payload.shipToAddress ?? String(current.ship_to_address || "").trim(),
+        payload.shipToContact ?? String(current.ship_to_contact || "").trim(),
+        String(current.created_at || "").trim(),
+        String(current.created_by || "").trim(),
+        userId || String(current.updated_by || "").trim(),
+        updatedAt,
+      ];
+
+      if (effectivePONumber !== poNumber) {
+        await upsertSheetRows(PURCHASE_ORDERS_SHEET, PO_HEADERS, [updatedRow]);
+        await txQuery("update aic.purchase_order_status_history set po_number = $2 where po_number = $1", [poNumber, effectivePONumber]);
+        await txQuery("update aic.purchase_order_items set po_number = $2 where po_number = $1", [poNumber, effectivePONumber]);
+        await renameLinksPurchaseOrder(poNumber, effectivePONumber);
+        await txQuery("delete from aic.purchase_orders where po_number = $1", [poNumber]);
+      }
+
+      await upsertSheetRows(PURCHASE_ORDERS_SHEET, PO_HEADERS, [updatedRow]);
+      if (newStatus !== oldStatus) {
+        const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.purchase_order_status_history");
+        await txQuery(
+          `insert into aic.purchase_order_status_history
+           (line_no, po_number, old_status, new_status, changed_by, changed_at)
+           values ($1,$2,$3,$4,$5,$6)`,
+          [next, effectivePONumber, oldStatus, newStatus, userId || "System", updatedAt],
+        );
+      }
+      if (payload.items) {
+        await replacePurchaseOrderItemsPostgres(effectivePONumber, payload.items);
+        await replaceLinksForPurchaseOrder(effectivePONumber, prLinks?.rows ?? []);
+      }
+
+      const suppliers = await getCompanies();
+      const supplier = suppliers.find((entry) => entry.companyId === updatedRow[2] || entry.id === updatedRow[2]);
+      return {
+        poNumber: effectivePONumber,
+        date: String(updatedRow[1]),
+        supplierId: String(updatedRow[2]),
+        supplierName: supplier?.companyName || String(updatedRow[2]),
+        prNumber: String(updatedRow[3]) || undefined,
+        deliveryDate: String(updatedRow[4]) || undefined,
+        paymentTerms: String(updatedRow[5]) || undefined,
+        comments: String(updatedRow[6]) || undefined,
+        preparedBy: String(updatedRow[7]),
+        approvedBy: String(updatedRow[8]) || undefined,
+        notedBy: String(updatedRow[9]) || undefined,
+        totalAmount,
+        status: newStatus,
+        driveFileLink: String(updatedRow[12]) || undefined,
+        shipToType: String(updatedRow[13]) as "company" | "warehouse" || undefined,
+        shipToId: String(updatedRow[14]) || undefined,
+        shipToName: String(updatedRow[15]) || undefined,
+        shipToAddress: String(updatedRow[16]) || undefined,
+        shipToContact: String(updatedRow[17]) || undefined,
+        createdAt: String(updatedRow[18]),
+        createdBy: String(updatedRow[19]) || undefined,
+        updatedBy: String(updatedRow[20]) || undefined,
+        updatedDate: String(updatedRow[21]) || undefined,
+        items: payload.items || [],
+      };
+    });
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -574,6 +793,26 @@ async function updatePurchaseOrderUnlocked(
 }
 
 export async function deletePurchaseOrder(poNumber: string): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:purchase-orders", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:purchase-orders'))");
+      const [current] = await txQuery<{ po_number: string }>(
+        "select po_number from aic.purchase_orders where po_number = $1",
+        [poNumber],
+      );
+      if (!current) throw new Error(`PO #${poNumber} not found.`);
+      try {
+        await txQuery(
+          "update aic.purchase_orders set status = 'deleted', updated_at = now() where po_number = $1",
+          [poNumber],
+        );
+      } catch (error) {
+        if (pgErrorCode(error) === "23503") throw new Error(`PO #${poNumber} is in use and can't be deleted.`);
+        throw error;
+      }
+    });
+    return;
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
