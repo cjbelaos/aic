@@ -1,6 +1,11 @@
 // Plain types for bulk product rename.
 // Self-contained (no "@/" aliases) so native-TypeScript tests can import it.
 
+/** Bad input from the caller (empty list, too many rows); routes answer 400. */
+export class RenameInputError extends Error {}
+
+export const MAX_RENAME_ROWS = 500;
+
 export interface CellEdit { sheet: string; rowNumber: number; column: string; oldValue: string; newValue: string }
 
 export interface RenameRequestRow { line: number; code: string; newName: string; confirmStock: boolean }

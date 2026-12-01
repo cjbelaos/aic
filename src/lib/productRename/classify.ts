@@ -1,6 +1,7 @@
 // Pure rules for bulk product rename: parse the pasted list, then decide per row
 // what is renamed, kept, skipped or blocked. No I/O.
 
+import { MAX_RENAME_ROWS, RenameInputError } from "./types.ts";
 import type {
   CellEdit, NameCopy, ProformaRenameEdit, RenamePlan, RenameProduct, RenameRequestRow, RenameRowResult,
   RenameSnapshot, SalesOrderRenameEdit,
@@ -22,6 +23,16 @@ export function parseRenameInput(text: string): RenameRequestRow[] {
     rows.push({ line: index + 1, code, newName, confirmStock: false });
   });
   return rows;
+}
+
+/** Request body to rows: parses the text and marks the codes the admin confirmed for stock. */
+export function rowsFromRequest(body: { text?: unknown; confirmStock?: unknown }): RenameRequestRow[] {
+  if (typeof body.text !== "string") throw new RenameInputError("Paste the list of product codes and new names.");
+  const rows = parseRenameInput(body.text);
+  if (!rows.length) throw new RenameInputError("The list is empty. Use one line per product: code, new name.");
+  if (rows.length > MAX_RENAME_ROWS) throw new RenameInputError(`Too many rows (${rows.length}). Rename at most ${MAX_RENAME_ROWS} products at a time.`);
+  const confirmed = new Set((Array.isArray(body.confirmStock) ? body.confirmStock : []).map((code) => codeKey(String(code))));
+  return rows.map((row) => ({ ...row, confirmStock: confirmed.has(codeKey(row.code)) }));
 }
 
 function belongsTo(copy: NameCopy, product: RenameProduct, oldNameIsUnique: boolean): boolean {

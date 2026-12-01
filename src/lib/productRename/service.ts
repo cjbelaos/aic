@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { renameProformaItems } from "@/lib/proforma/service";
+import { invalidateUsageCache } from "@/lib/productReplacement/service";
+import { planRename } from "./classify";
+import {
+  appendRenameAuditRows, appendRenameAuditStart, applyCellEdits, applySalesOrderRename, ensureRenameAuditTabs,
+  finishRenameAudit, readRenameSnapshot, resyncSalesOrderTracker,
+} from "./sheets";
+import type { CellEdit, RenamePlan, RenameRequestRow, RenameResult } from "./types";
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Reads current data and returns what would change. Writes nothing. */
+export async function previewRename(rows: RenameRequestRow[]): Promise<RenamePlan> {
+  const { snapshot } = await readRenameSnapshot();
+  return planRename(snapshot, rows);
+}
+
+/**
+ * Renames every `ok` row. The plan is rebuilt from fresh data (a client preview is never trusted).
+ * Sheets has no transactions, so every write is audited first and a failure part-way is reported as
+ * `partial`; re-running the same list finishes the job because renamed copies no longer match the old name.
+ */
+export async function applyRename(rows: RenameRequestRow[], actor: string): Promise<RenameResult> {
+  const loaded = await readRenameSnapshot();
+  const plan = planRename(loaded.snapshot, rows);
+  const okRows = plan.rows.filter((r) => r.status === "ok");
+  const nowIso = new Date().toISOString();
+  const renameId = `REN-${nowIso.slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 8)}`;
+  const failures: string[] = [];
+  let renamed = 0;
+  if (!okRows.length) return { renameId, status: "completed", renamed, rows: plan.rows, failures };
+
+  await ensureRenameAuditTabs();
+  await appendRenameAuditStart(renameId, actor, nowIso, okRows.length);
+  const audit = (edits: readonly CellEdit[]) => appendRenameAuditRows(renameId, edits, new Date().toISOString());
+  const failedDocuments = new Set<string>();
+  const productRowOf = new Map(loaded.snapshot.products.map((p) => [p.productId, p.rowNumber]));
+  try {
+    // Documents first, the Products row last: a product whose documents failed keeps its old name,
+    // so running the same list again finds the leftover copies and finishes the job.
+    const documentEdits = plan.cellEdits.filter((e) => e.sheet !== "Products");
+    await applyCellEdits(documentEdits);
+    await audit(documentEdits);
+
+    for (const edit of plan.salesOrderEdits) {
+      const orderNo = loaded.salesOrders.find((o) => o.salesOrderId === edit.salesOrderId)?.salesOrderNo || edit.salesOrderId;
+      try {
+        await audit(await applySalesOrderRename(edit, loaded, actor, new Date().toISOString(), renameId));
+      } catch (error) {
+        failedDocuments.add(edit.salesOrderId);
+        failures.push(`Sales Order ${orderNo} not renamed: ${message(error)}`);
+        continue;
+      }
+      try {
+        await resyncSalesOrderTracker(edit.salesOrderId);
+      } catch (error) {
+        failures.push(`Sales Order ${orderNo} was renamed but the Sales Order Tracker was not updated: ${message(error)}. Save the order once to refresh it.`);
+      }
+    }
+
+    for (const edit of plan.proformaEdits) {
+      try {
+        const applied = await renameProformaItems(edit);
+        await audit(applied.map((line) => ({ sheet: "ProformaInvoices", rowNumber: 0, column: `items:${line.salesOrderItemId}`, oldValue: line.oldName, newValue: line.newName })));
+      } catch (error) {
+        failedDocuments.add(edit.proformaId);
+        failures.push(`Proforma ${edit.proformaId} not renamed: ${message(error)}`);
+      }
+    }
+
+    const ready = okRows.filter((r) => !r.changes.some((c) => failedDocuments.has(c.documentId)));
+    const productRows = new Set(ready.map((r) => productRowOf.get(r.productId)));
+    const productEdits = plan.cellEdits.filter((e) => e.sheet === "Products" && productRows.has(e.rowNumber));
+    await applyCellEdits(productEdits);
+    await audit(productEdits);
+    renamed = ready.length;
+    for (const held of okRows.filter((r) => !ready.includes(r))) {
+      failures.push(`${held.row.code.trim()} keeps its old name until its failed documents are fixed; run the same list again.`);
+    }
+  } catch (error) {
+    failures.push(message(error));
+  } finally {
+    invalidateUsageCache();
+  }
+
+  const status = failures.length ? "partial" : "completed";
+  await finishRenameAudit(renameId, status, new Date().toISOString(), failures.join("; ")).catch(() => undefined);
+  return { renameId, status, renamed, rows: plan.rows, failures };
+}

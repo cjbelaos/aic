@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { parseRenameInput, planRename } from "../../src/lib/productRename/classify.ts";
+import { parseRenameInput, planRename, rowsFromRequest } from "../../src/lib/productRename/classify.ts";
+import { RenameInputError } from "../../src/lib/productRename/types.ts";
 import type { NameCopy, RenameProduct, RenameRequestRow, RenameSnapshot } from "../../src/lib/productRename/types.ts";
 
 const OLD = "SEMI AUTOMATED VALVE";
@@ -128,6 +129,16 @@ assert.equal(parseRenameInput("JUSTACODE")[0].newName, "", "a line with no separ
   dup.copies.push(copy({ kind: "proformaItem", sheet: "ProformaInvoices", column: "productName", documentId: "PF-3", documentNo: "PFI-3", itemId: "", productId: "", productCode: "" }));
   const dupPlan = planRename(dup, [row("VALVE-A", "NEW NAME")]);
   assert.ok(!dupPlan.proformaEdits.some((e) => e.proformaId === "PF-3"), "unlinked proforma line is left alone when two products share the old name");
+}
+
+// ── rowsFromRequest ─────────────────────────────────────────
+{
+  const rows = rowsFromRequest({ text: "VALVE-A,X\nSTOCK-C,Y", confirmStock: ["stock-c"] });
+  assert.deepEqual(rows.map((r) => [r.code, r.confirmStock]), [["VALVE-A", false], ["STOCK-C", true]], "confirmStock codes match case-insensitively");
+  assert.throws(() => rowsFromRequest({ text: "   \n" }), RenameInputError, "an empty list is rejected");
+  assert.throws(() => rowsFromRequest({ text: 42 }), RenameInputError, "non-text input is rejected");
+  const many = Array.from({ length: 501 }, (_, i) => `C${i},N${i}`).join("\n");
+  assert.throws(() => rowsFromRequest({ text: many }), RenameInputError, "more than 500 rows is rejected");
 }
 
 console.log("classify-test ok");
