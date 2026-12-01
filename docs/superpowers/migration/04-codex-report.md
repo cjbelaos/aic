@@ -65,3 +65,7 @@ The FTI lock and recalculation group passed all 33 `test:*` scripts sequentially
 - FTI request metadata, §8. Added keyed PostgreSQL writes for the file link, status, approval decision, approver identity, approval date/comment and PDF pending fields. Rolled-back fixtures verify each stored field and audit actor. The direct legacy FTIList export now returns on PostgreSQL; an outbox follow-up is needed to restore that Google side effect after cutover.
 
 The FTI request-metadata group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI withdrawal and delete, §§3 and 5. Added a keyed PostgreSQL withdrawal that clears approval fields. Draft deletion addresses the request primary key directly; a foreign key block gives a clear in-use error and preserves its children, while an unreferenced draft deletes. This deliberately follows the standing rule against pre-deleting children, even though the Sheets path physically removes them.
+
+The FTI withdrawal and deletion group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

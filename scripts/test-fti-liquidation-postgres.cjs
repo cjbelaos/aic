@@ -190,6 +190,37 @@ run('fti-liquidation-postgres', [
     await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, kilometer, fuel_price, fuel_sub_total, toll_fee) values ($1, $2, '2026-11-28', 10, 100, 100, 0)", [randomUUID(), controlNo]);
     assert.equal(await fti.exportFTIListOnApproval(controlNo), undefined);
   })],
+  ['FTI withdrawal clears approval fields by control number', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status, approved_by_name, approval_comment) values ($1, $2, 'SENT', 'Old Name', 'Old Comment')", [controlNo, user.user_id]);
+    assert.equal(await fti.withdrawFTIRequest(controlNo, user.user_id), undefined);
+    const [saved] = await db.txQuery('select status, approved_by_user_id, approved_by_name, approved_by_signature_url, approved_date, approval_comment from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(saved.status, 'DRAFT');
+    assert.equal(saved.approved_by_user_id, null);
+    assert.equal(saved.approved_by_name, null);
+    assert.equal(saved.approved_by_signature_url, null);
+    assert.equal(saved.approved_date, null);
+    assert.equal(saved.approval_comment, null);
+  })],
+  ['FTI delete refuses a referenced draft and removes an empty one', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const sibling = `test-${randomUUID()}`;
+    const detailId = randomUUID();
+    const legId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $3, 'DRAFT'), ($2, $3, 'DRAFT')", [controlNo, sibling, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date) values ($1, $2, '2026-11-28')", [detailId, controlNo]);
+    await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id) values ($1, $2)', [randomUUID(), detailId]);
+    await db.txQuery('insert into aic.fti_legs (leg_id, detail_id, control_no) values ($1, $2, $3)', [legId, detailId, controlNo]);
+    await db.txQuery('insert into aic.fti_segments (segment_id, leg_id, detail_id, control_no) values ($1, $2, $3, $4)', [randomUUID(), legId, detailId, controlNo]);
+    await assert.rejects(fti.deleteFTIRequest(controlNo), /in use/);
+    const [kept] = await db.txQuery('select count(*)::int count from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(kept.count, 1);
+    assert.equal(await fti.deleteFTIRequest(sibling), undefined);
+    const [deleted] = await db.txQuery('select count(*)::int count from aic.fti_requests where control_no = $1', [sibling]);
+    assert.equal(deleted.count, 0);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

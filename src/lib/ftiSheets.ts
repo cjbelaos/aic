@@ -22,7 +22,7 @@ import type {
   FTIRequestFull,
 } from "@/types/fti";
 import { getGlobalFuelPrice } from "@/lib/ftiFuelPrice";
-import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import {
   computeDetailTotal,
@@ -1142,6 +1142,20 @@ async function deleteFTIDetailRowUnlocked(detailId: string): Promise<void> {
 async function deleteDetailsAndExpensesForRequest(
   controlNo: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await txQuery(
+      `delete from aic.fti_segments where control_no = $1 or leg_id in
+       (select leg_id from aic.fti_legs where control_no = $1)`, [controlNo],
+    );
+    await txQuery(
+      `delete from aic.fti_expenses where detail_id in
+       (select detail_id from aic.fti_details where control_no = $1)`, [controlNo],
+    );
+    await txQuery("delete from aic.fti_legs where control_no = $1", [controlNo]);
+    await txQuery("delete from aic.fti_details where control_no = $1", [controlNo]);
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
 
@@ -1233,6 +1247,25 @@ async function withdrawFTIRequestUnlocked(
   userId: string,
   force: boolean = false,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    const req = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
+    if (!req) throw new Error(`FTI request ${controlNo} not found`);
+    if (req.status.toUpperCase() !== "SENT") {
+      throw new Error(`Cannot withdraw request ${controlNo}: status is "${req.status}". Only SENT requests can be withdrawn.`);
+    }
+    if (!force && req.approvedByUserId) {
+      throw new Error(`Cannot withdraw request ${controlNo}: an approver has already been assigned. Contact an administrator.`);
+    }
+    if (!force && req.userId !== userId) throw new Error("You can only withdraw your own requests.");
+    await txQuery(
+      `update aic.fti_requests set status = 'DRAFT', approved_by_user_id = null,
+       approved_by_name = null, approved_by_signature_url = null,
+       approved_date = null, approval_comment = null where control_no = $1`,
+      [controlNo],
+    );
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllFTIRequests();
   const idx = all.findIndex((r) => r.controlNo === controlNo);
@@ -1263,6 +1296,19 @@ async function withdrawFTIRequestUnlocked(
 
 async function deleteFTIRequestUnlocked(controlNo: string): Promise<void> {
   await guardEditableStatus(controlNo);
+  if (isPostgresBackend()) {
+    try {
+      const deleted = await txQuery<{ control_no: string }>(
+        "delete from aic.fti_requests where control_no = $1 returning control_no", [controlNo],
+      );
+      if (!deleted.length) throw new Error(`FTI request ${controlNo} not found`);
+    } catch (error) {
+      if (pgErrorCode(error) === "23503") throw new Error("FTI request is in use and can't be deleted.");
+      throw error;
+    }
+    invalidateFTICache();
+    return;
+  }
   await deleteDetailsAndExpensesForRequest(controlNo);
   const rowNumber = await findRequestRowNumber(controlNo);
   await deleteSheetRows(FTI_REQUEST_SHEET, [rowNumber]);
