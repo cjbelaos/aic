@@ -97,3 +97,7 @@ The liquidation draft, advance and receipt-append group passed all 33 `test:*` s
 - Liquidation receipt replacement, status, approval, linkage, withdrawal and delete, §§5 and 8. Receipt replacement validates before changing child rows and stores the exact gross-amount total. Status and approval decisions persist by liquidation primary key with exact approval fields. FTI linkage reads the referenced request total and stores SQL null when cleared; the linkage check runs under the liquidation advisory lock. Withdrawal clears approval fields. Deletion refuses a draft with referenced receipts with a clear in-use message and deletes only an unreferenced draft. The Sheets path is unchanged.
 
 The final liquidation group passed all 33 `test:*` scripts sequentially, including the 36-case rolled-back `test:fti-liquidation-postgres` suite, snapshot parity and the zero leftover-delivery-receipts assertion. TypeScript and changed-file ESLint passed.
+
+## Batch 3 progress
+
+The Batch 3 fetch and rebase found the shared branch unchanged, and the baseline passed all 33 existing `test:*` scripts sequentially. Purchase-request headers, items, links and PO status now read PostgreSQL through the existing row parsers. The new `test:purchasing-postgres` suite checks database counts; expanded snapshot parity matches all 13 requests, 54 items, zero links and 53 PO statuses field for field. Purchasing writes remain in progress.

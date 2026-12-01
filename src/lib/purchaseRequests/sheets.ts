@@ -1,4 +1,6 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { isMissingSheetError, nextStableId } from "@/lib/sheets.utils";
 import { itemToRow, prToRow, rowToItem, rowToLink, rowToPr } from "@/lib/purchaseRequests/rows";
 import { replaceChildRowsInPlace } from "@/lib/sheetChildRows";
@@ -29,6 +31,7 @@ async function client() {
 }
 
 async function readRows(range: string): Promise<unknown[][]> {
+  if (isPostgresBackend()) return sheetRowsForRange(range);
   const { sheets, spreadsheetId } = await client();
   try {
     return (await sheets.spreadsheets.values.get({ spreadsheetId, range })).data.values ?? [];
@@ -48,6 +51,14 @@ async function guardWrite<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export async function readPurchaseRequestSnapshot(): Promise<{ prs: PurchaseRequest[]; items: PurchaseRequestItem[]; links: PurchaseRequestLink[] }> {
+  if (isPostgresBackend()) {
+    const values = await Promise.all([PR_RANGE, ITEMS_RANGE, LINKS_RANGE].map((range) => sheetRowsForRange(range)));
+    return {
+      prs: values[0].map(rowToPr).filter((p) => p.prId),
+      items: values[1].map(rowToItem).filter((i) => i.prItemId),
+      links: values[2].map(rowToLink).filter((l) => l.linkId),
+    };
+  }
   const { sheets, spreadsheetId } = await client();
   let values: unknown[][][];
   try {

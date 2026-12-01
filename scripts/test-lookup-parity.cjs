@@ -178,6 +178,10 @@ async function main() {
     await compare('field work logs', () => load('src/lib/fieldWorkLogs.ts').getFieldWorkLogsByUser(sampleFieldWorkLog[1], 1000), { key: 'workLogId' });
     const sampleReturnLiquidation = snapshot.Liquidations.formatted.slice(1).find(row => row[0] && row[1]);
     await compare('return liquidation', async () => [await load('src/lib/liquidationReturnSheets.ts').getReturnLiquidation(sampleReturnLiquidation[0])], { key: 'liquidationId', timestampTab: 'Liquidations', timestampFields: { approvedDate: 'ApprovedDate', createdAt: 'CreatedAt', updatedAt: 'UpdatedAt', returnUpdatedAt: 'ReturnUpdatedAt' } });
+    await compare('purchase requests', async () => (await load('src/lib/purchaseRequests/sheets.ts').readPurchaseRequestSnapshot()).prs, { key: 'prId' });
+    await compare('purchase request items', async () => (await load('src/lib/purchaseRequests/sheets.ts').readPurchaseRequestSnapshot()).items, { key: 'prItemId' });
+    await compare('purchase request links', async () => (await load('src/lib/purchaseRequests/sheets.ts').readPurchaseRequestSnapshot()).links, { key: 'linkId' });
+    await compare('purchase request PO status map', async () => [...(await load('src/lib/purchaseRequests/sheets.ts').readPoStatusMap())].map(([poNumber, status]) => ({ poNumber, status })), { key: 'poNumber' });
     await compare('companies', () => load('src/lib/companySheets.ts').getCompanies(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('customers', () => load('src/lib/companySheets.ts').getCustomers(), { key: 'companyId', ignore: ['id', 'row'], coordinateTab: 'Companies' });
     await compare('products', () => load('src/lib/productSheets.ts').getProducts(), { key: 'productId' });
