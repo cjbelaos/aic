@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 
 const owner = new AsyncLocalStorage<{ uncertain: boolean }>();
 export const FTI_LOCK_SHEET = "_FTI_WRITE_LOCK";
@@ -28,6 +29,14 @@ export async function withFTIWriteLock<T>(work: () => Promise<T>): Promise<T> {
   if (current) {
     try { return await work(); }
     catch (error) { current.uncertain ||= isUncertainFTIWrite(error); throw error; }
+  }
+  if (isPostgresBackend()) {
+    const actor = currentActor() ?? (await (await import("@/lib/auth/session")).getSession())?.userId;
+    if (!actor) throw new Error("Sign in again to make this change.");
+    return inTransaction(actor, async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:fti'))");
+      return owner.run({ uncertain: false }, work);
+    });
   }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();

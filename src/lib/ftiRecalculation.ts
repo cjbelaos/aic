@@ -1,5 +1,6 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { withFTIWriteLock } from "@/lib/ftiWriteLock";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
 
 type Cell = string | number | boolean;
 export type FTIRow = Cell[];
@@ -68,6 +69,7 @@ export function planFTIRecalculation(snapshot: Snapshot, price: number, today: s
 
 /** Run under the FTI lock; refuse to overwrite unrelated custom columns. */
 export async function ensureFTIWorkflowSchema(): Promise<void> {
+  if (isPostgresBackend()) return;
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties" });
@@ -92,6 +94,44 @@ export async function ensureFTIWorkflowSchema(): Promise<void> {
 export async function recalculateFTIFuel(price: number, now = new Date()) {
   if (!Number.isFinite(price) || price <= 0) throw new Error("Fuel price must be greater than zero.");
   return withFTIWriteLock(async () => {
+    if (isPostgresBackend()) {
+      const { sheetRowsForRange } = await import("@/lib/db/sheetRows");
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      const ranges = ["FTISettings!A2:B", "FTIRequests!A2:N", "FTIDetails!A2:I", "FTIExpenses!A2:D", "UserFuelPerKm!A2:B"];
+      const snapshots: string[][][] = [];
+      for (const range of ranges) snapshots.push(await sheetRowsForRange(range));
+      const [settings, requests, details, expenses, rates] = snapshots;
+      const plan = planFTIRecalculation({ settings, requests, details, expenses, rates }, price, philippineToday(now));
+      for (const update of plan.data) {
+        if (/^FTISettings!A\d+:B\d+$/.test(update.range)) {
+          await upsertSheetRows("FTISettings", ["key", "value"], update.values);
+          continue;
+        }
+        const detail = /^FTIDetails!G(\d+):H\d+$/.exec(update.range);
+        if (detail) {
+          const detailId = details[Number(detail[1]) - 2]?.[0];
+          if (!detailId) throw new Error("FTI detail changed during fuel recalculation.");
+          await txQuery("update aic.fti_details set fuel_price = $2, fuel_sub_total = $3 where detail_id = $1", [detailId, ...update.values[0]]);
+          continue;
+        }
+        const total = /^FTIRequests!F(\d+)$/.exec(update.range);
+        if (total) {
+          const controlNo = requests[Number(total[1]) - 2]?.[0];
+          if (!controlNo) throw new Error("FTI request changed during fuel recalculation.");
+          await txQuery("update aic.fti_requests set total_amount = $2 where control_no = $1", [controlNo, update.values[0][0]]);
+          continue;
+        }
+        const pdf = /^FTIRequests!L(\d+):N\d+$/.exec(update.range);
+        if (pdf) {
+          const controlNo = requests[Number(pdf[1]) - 2]?.[0];
+          if (!controlNo) throw new Error("FTI request changed during fuel recalculation.");
+          await txQuery("update aic.fti_requests set pdf_status = $2, pdf_retry_at = null, pdf_attempts = $3 where control_no = $1", [controlNo, update.values[0][0], update.values[0][2]]);
+          continue;
+        }
+        throw new Error("Unsupported FTI fuel recalculation update.");
+      }
+      return { fuelPrice: price, affectedRequests: plan.affectedRequests, affectedTrips: plan.affectedTrips, pendingPdfs: plan.pendingPdfs };
+    }
     await ensureFTIWorkflowSchema();
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();

@@ -12,6 +12,8 @@ const liquidations = harness.load('src/lib/liquidationSheets.ts');
 const fieldWork = harness.load('src/lib/fieldWorkLogs.ts');
 const attendance = harness.load('src/lib/attendance.ts');
 const liquidationReturns = harness.load('src/lib/liquidationReturnSheets.ts');
+const ftiLock = harness.load('src/lib/ftiWriteLock.ts');
+const ftiRecalculation = harness.load('src/lib/ftiRecalculation.ts');
 const { randomUUID } = require('node:crypto');
 const actor = 'test:fti-liquidation';
 const rollback = new Error('rollback');
@@ -111,6 +113,40 @@ run('fti-liquidation-postgres', [
     assert.equal(row.return_date, '2026-11-28');
     assert.equal(row.return_evidence_file_id, 'test-evidence');
     assert.equal(row.updated_by, actor);
+  })],
+  ['FTI write lock uses a transaction advisory lock', () => inRolledBack(async () => {
+    const [before] = await db.txQuery("select count(*)::int count from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'");
+    await ftiLock.withFTIWriteLock(async () => {
+      assert.equal(ftiLock.isFTIWriteLocked(), true);
+      const [during] = await db.txQuery("select count(*)::int count from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'");
+      assert.ok(during.count > before.count);
+    });
+  })],
+  ['FTI workflow schema check uses the existing PostgreSQL schema', () => inRolledBack(async () => {
+    assert.equal(await ftiRecalculation.ensureFTIWorkflowSchema(), undefined);
+  })],
+  ['FTI fuel recalculation updates keyed request and detail exactly', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const detailId = randomUUID();
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status, fti_file_link, total_amount) values ($1, $2, 'DRAFT', 'test-link', 17)", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, kilometer, fuel_price, fuel_sub_total, toll_fee) values ($1, $2, '2099-01-01', 120, 1, 10, 5)", [detailId, controlNo]);
+    await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id, amount) values ($1, $2, 2)', [randomUUID(), detailId]);
+    const price = 100;
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((120 / rate * price).toFixed(2));
+    const result = await ftiRecalculation.recalculateFTIFuel(price, new Date('2026-11-28T00:00:00Z'));
+    assert.ok(result.affectedRequests >= 1);
+    const [detail] = await db.txQuery('select fuel_price, fuel_sub_total from aic.fti_details where detail_id = $1', [detailId]);
+    const [request] = await db.txQuery('select total_amount, pdf_status, pdf_retry_at, pdf_attempts from aic.fti_requests where control_no = $1', [controlNo]);
+    const [setting] = await db.txQuery("select value from aic.fti_settings where key = 'globalFuelPrice'");
+    assert.equal(Number(detail.fuel_price), price);
+    assert.equal(Number(detail.fuel_sub_total), expectedFuel);
+    assert.equal(Number(request.total_amount), expectedFuel + 7);
+    assert.equal(request.pdf_status, 'PENDING');
+    assert.equal(request.pdf_retry_at, null);
+    assert.equal(request.pdf_attempts, 0);
+    assert.equal(Number(setting.value), price);
   })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');

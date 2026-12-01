@@ -56,3 +56,8 @@ The read-group commit gate passed all 33 `test:*` scripts sequentially with snap
 - Liquidation returns, §8. Added a row-locked PostgreSQL return save by liquidation primary key, retaining the requestor, approved-state, positive-return and evidence checks. The rollback suite verifies the stored return date, evidence link and audit actor. The return reader also passes snapshot parity.
 
 The attendance, field-work and return group passed all 33 `test:*` scripts sequentially, including the zero leftover-delivery-receipts assertion, plus TypeScript and changed-file ESLint.
+
+- FTI lock, §8. Replaced the Sheets lock on PostgreSQL with a transaction advisory lock. The rollback test observes the advisory lock in the current database session while the FTI callback runs. The acting user comes from the enclosing transaction or signed-in session.
+- FTI recalculation, §3. Reused the existing calculation planner and applied its output to PostgreSQL by request and detail primary keys under the FTI advisory lock. A rollback fixture asserts exact fuel price, subtotal, request total, PDF pending fields and global setting. The PostgreSQL schema check is a no-op because the imported schema is already present; no DDL is run.
+
+The FTI lock and recalculation group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
