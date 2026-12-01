@@ -61,3 +61,7 @@ The attendance, field-work and return group passed all 33 `test:*` scripts seque
 - FTI recalculation, §3. Reused the existing calculation planner and applied its output to PostgreSQL by request and detail primary keys under the FTI advisory lock. A rollback fixture asserts exact fuel price, subtotal, request total, PDF pending fields and global setting. The PostgreSQL schema check is a no-op because the imported schema is already present; no DDL is run.
 
 The FTI lock and recalculation group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI request metadata, §8. Added keyed PostgreSQL writes for the file link, status, approval decision, approver identity, approval date/comment and PDF pending fields. Rolled-back fixtures verify each stored field and audit actor. The direct legacy FTIList export now returns on PostgreSQL; an outbox follow-up is needed to restore that Google side effect after cutover.
+
+The FTI request-metadata group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

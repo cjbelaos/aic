@@ -148,6 +148,48 @@ run('fti-liquidation-postgres', [
     assert.equal(request.pdf_attempts, 0);
     assert.equal(Number(setting.value), price);
   })],
+  ['FTI request file link updates by control number', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
+    assert.equal(await fti.updateFTIFileLink(controlNo, 'test-link'), undefined);
+    const [saved] = await db.txQuery('select fti_file_link, updated_by from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(saved.fti_file_link, 'test-link');
+    assert.equal(saved.updated_by, actor);
+  })],
+  ['FTI status write marks linked PDF pending by control number', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status, fti_file_link, pdf_status) values ($1, $2, 'DRAFT', 'test-link', 'READY')", [controlNo, user.user_id]);
+    assert.equal(await fti.updateFTIRequestStatus(controlNo, 'SAVED'), undefined);
+    const [saved] = await db.txQuery('select status, pdf_status, pdf_retry_at, pdf_attempts from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(saved.status, 'SAVED');
+    assert.equal(saved.pdf_status, 'PENDING');
+    assert.equal(saved.pdf_retry_at, null);
+    assert.equal(saved.pdf_attempts, 0);
+  })],
+  ['FTI approval saves exact status and approval fields', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status, fti_file_link) values ($1, $2, 'SENT', 'test-link')", [controlNo, user.user_id]);
+    assert.equal(await fti.updateFTIApproval(controlNo, 'approve', user.user_id, 'Test Approver', 'test-signature', 'approved'), undefined);
+    const [saved] = await db.txQuery('select status, approved_by_user_id, approved_by_name, approved_by_signature_url, approved_date, approval_comment, pdf_status, pdf_attempts from aic.fti_requests where control_no = $1', [controlNo]);
+    assert.equal(saved.status, 'APPROVED');
+    assert.equal(saved.approved_by_user_id, user.user_id);
+    assert.equal(saved.approved_by_name, 'Test Approver');
+    assert.equal(saved.approved_by_signature_url, 'test-signature');
+    assert.ok(saved.approved_date);
+    assert.equal(saved.approval_comment, 'approved');
+    assert.equal(saved.pdf_status, 'PENDING');
+    assert.equal(saved.pdf_attempts, 0);
+  })],
+  ['legacy FTI list export is skipped on PostgreSQL', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'APPROVED')", [controlNo, user.user_id]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, kilometer, fuel_price, fuel_sub_total, toll_fee) values ($1, $2, '2026-11-28', 10, 100, 100, 0)", [randomUUID(), controlNo]);
+    assert.equal(await fti.exportFTIListOnApproval(controlNo), undefined);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

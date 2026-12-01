@@ -22,7 +22,7 @@ import type {
   FTIRequestFull,
 } from "@/types/fti";
 import { getGlobalFuelPrice } from "@/lib/ftiFuelPrice";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import {
   computeDetailTotal,
@@ -430,6 +430,31 @@ async function updateFTIApprovalUnlocked(
   approvedBySignatureUrl?: string,
   comment?: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    const req = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
+    if (!req) throw new Error(`FTI request ${controlNo} not found`);
+    if (!["SENT", "SUBMITTED"].includes(req.status.toUpperCase())) {
+      throw new Error("Only a submitted FTI can receive an approval decision.");
+    }
+    const status = action === "approve" ? "APPROVED" : action === "request_change" ? "REQUESTED_FOR_CHANGE" : "REJECTED";
+    const isApprove = action === "approve";
+    const pendingPdf = isApprove || Boolean(req.ftiFileLink);
+    await txQuery(
+      `update aic.fti_requests set status = $2, approved_by_user_id = $3,
+       approved_by_name = $4, approved_by_signature_url = $5,
+       approved_date = ($6::timestamp at time zone 'Asia/Manila'), approval_comment = $7,
+       pdf_status = case when $8 then 'PENDING' else pdf_status end,
+       pdf_retry_at = case when $8 then null else pdf_retry_at end,
+       pdf_attempts = case when $8 then 0 else pdf_attempts end
+       where control_no = $1`,
+      [controlNo, status, approvedByUserId, isApprove ? approvedByName || null : null,
+        isApprove ? approvedBySignatureUrl || null : null,
+        isApprove ? formatPhilippineTimestamp() : null, comment || null, pendingPdf],
+    );
+    // PostgreSQL: legacy FTIList export moves to the outbox (follow-on).
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllFTIRequests();
   const idx = all.findIndex((r) => r.controlNo === controlNo);
@@ -474,6 +499,36 @@ async function updateFTIRequestStatusUnlocked(
   controlNo: string,
   status: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    const req = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
+    if (!req) throw new Error(`FTI request ${controlNo} not found`);
+    if (status.toUpperCase() === "SENT" && !req.approvedByUserId) {
+      const users = await getUsers().catch(() => []);
+      const requester = users.find((user) => user.userId === req.userId);
+      if (requester?.requiresApproval === false) {
+        await txQuery(
+          "update aic.fti_requests set status = 'APPROVED', approved_by_user_id = $2, approved_by_name = $3, approved_date = ($4::timestamp at time zone 'Asia/Manila') where control_no = $1",
+          [controlNo, req.userId, requester.fullName, formatPhilippineTimestamp()],
+        );
+        // PostgreSQL: legacy FTIList export moves to the outbox (follow-on).
+        invalidateFTICache();
+        return;
+      }
+      const approver = await resolveApproverForRequester(req.userId);
+      if (!approver) throw new FTIApproverRequiredError(
+        "No approver is configured for this user. Contact your administrator before submitting.",
+      );
+      await txQuery(
+        "update aic.fti_requests set status = $2, approved_by_user_id = $3 where control_no = $1",
+        [controlNo, status, approver.approverUserId],
+      );
+      invalidateFTICache();
+      return;
+    }
+    await txQuery("update aic.fti_requests set status = $2 where control_no = $1", [controlNo, status]);
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllFTIRequests();
   const idx = all.findIndex((r) => r.controlNo === controlNo);
@@ -565,6 +620,15 @@ async function updateFTIFileLinkUnlocked(
   ftiFileLink: string,
 ): Promise<void> {
   if (!ftiFileLink) return;
+  if (isPostgresBackend()) {
+    const updated = await txQuery<{ control_no: string }>(
+      "update aic.fti_requests set fti_file_link = $2 where control_no = $1 returning control_no",
+      [controlNo, ftiFileLink],
+    );
+    if (!updated.length) throw new Error(`FTI request ${controlNo} not found`);
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const all = await getAllFTIRequests();
   const idx = all.findIndex((r) => r.controlNo === controlNo);
@@ -590,6 +654,10 @@ async function updateFTIFileLinkUnlocked(
 export async function exportFTIListOnApproval(
   controlNo: string,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    // PostgreSQL: legacy FTIList export moves to the outbox (follow-on).
+    return;
+  }
   const full = await getFTIRequestFull(controlNo);
   if (!full) return;
 
@@ -1611,6 +1679,13 @@ async function markLinkedPdfPending(controlNo: string): Promise<void> {
   const all = await getAllFTIRequests();
   const index = all.findIndex(r => r.controlNo === controlNo);
   if (index < 0 || !all[index].ftiFileLink) return;
+  if (isPostgresBackend()) {
+    await txQuery(
+      "update aic.fti_requests set pdf_status = 'PENDING', pdf_retry_at = null, pdf_attempts = 0 where control_no = $1",
+      [controlNo],
+    );
+    return;
+  }
   await ensureFTIWorkflowSchema();
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.update({
