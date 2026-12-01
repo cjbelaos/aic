@@ -35,7 +35,7 @@ const fmt = (u) => { const neg = u < 0n; const a = (neg ? -u : u).toString().pad
 
 // ── snapshot access by header ───────────────────────────────
 function sheetRows(tab) {
-  const { formatted, raw } = snap.tabs[tab];
+  const { formatted, raw } = snap.tabs[tab] ?? { formatted: [], raw: [] }; // optionalTab tabs may not exist in the workbook yet
   const header = (formatted[0] || []).map((h) => String(h ?? "").trim());
   return formatted.slice(1).map((f, i) => ({ f, r: raw[i + 1] || [], row: i + 2 }))
     .filter(({ f }) => f.some((v) => String(v ?? "").trim() !== ""))

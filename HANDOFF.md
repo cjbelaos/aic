@@ -1,5 +1,11 @@
 # Claude handoff for the AIC Supabase migration
 
+## Update 2026-12-01
+
+- `main` merged into `migration/supabase` (`4fb4319`); product replacement ported to PostgreSQL (`6982de8`, migration `20261201090000`, applied to staging).
+- Staging re-imported from `tmp/migration/snapshot-20261201` (78 tables, 14,994 rows; verify-import, reconcile and lookup-parity pass; next live DR 4121). Run parity with the snapshot path: `node --env-file=.env.local scripts/test-lookup-parity.cjs tmp/migration/snapshot-20261201`.
+- Still to do: review/merge Codex's `migration/codex-modules` (it was mid-batch on service reports), Chris checks DR saving on staging, then the invoices and quotations plans.
+
 ## Resume here (paused 2026-11-28)
 
 **Where things stand.** Branch `migration/supabase`; everything is pushed. Production (`main`, Vercel project `aic`) is unchanged and still on Google Sheets. Staging (Vercel `aic-staging`, Supabase project `aic`/`yxevopwnqrbxoekclbda`, schema `aic`) runs with `DATA_BACKEND=postgres`.
