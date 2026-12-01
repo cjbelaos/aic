@@ -87,7 +87,8 @@ export function buildImport(snapshot) {
   const tables = new Map();
 
   for (const t of TABLES) {
-    const data = snapshot.tabs[t.tab];
+    // A tab the app creates on first use (optionalTab) may not exist in the workbook yet: it imports empty.
+    const data = snapshot.tabs[t.tab] ?? (t.optionalTab ? { formatted: [parseCols(t).map((c) => c.header ?? "")], raw: [parseCols(t).map((c) => c.header ?? "")] } : undefined);
     if (!data) throw new Error(`snapshot is missing tab ${t.tab}`);
     const { formatted, raw } = data;
     const rows = [];

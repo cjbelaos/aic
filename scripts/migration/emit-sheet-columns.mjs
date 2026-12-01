@@ -11,6 +11,7 @@ const quote = (id) => (/^[a-z_][a-z0-9_]*$/.test(id) && !["group", "user", "orde
 const sqlString = (s) => `'${s.replace(/'/g, "''")}'`;
 
 function timestampFormat(tab, header, type) {
+  if (!snap[tab]) return "iso"; // a tab main creates on first use (not in the live workbook yet): ISO text, as the app writes it
   const { formatted } = snap[tab];
   const k = (formatted[0] || []).map((h) => String(h ?? "").trim()).indexOf(header);
   let isoCount = 0, wallCount = 0;
@@ -28,7 +29,7 @@ for (const t of TABLES) {
   if (t.special) continue;
   const columns = {};
   const targets = {};
-  const headers = (snap[t.tab].formatted[0] || []).map((h) => String(h ?? "").trim());
+  const headers = (snap[t.tab]?.formatted[0] ?? parseCols(t).map((c) => c.header ?? "")).map((h) => String(h ?? "").trim());
   for (const c of parseCols(t)) {
     // Write target per header: column name, SQL type and, for timestamps, how the sheet wrote them.
     targets[c.header ?? `#${c.index}`] = {

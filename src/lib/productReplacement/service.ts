@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { manilaToday } from "@/lib/contractStatus";
+import { inTransaction, isPostgresBackend } from "@/lib/db/postgres";
 import { deactivateProduct } from "@/lib/productSheets";
 import { findUsages, planReplacement } from "./classify";
+import { deactivateProductPg, recordFailedReplacementPg } from "./postgres";
 import {
   appendAuditRows, appendAuditStart, applyCellEdits, applySalesOrderEdit, ensureAuditTabs, finishAudit, readReplacementSnapshot,
 } from "./sheets";
@@ -50,35 +52,53 @@ export async function applyReplacement(fromProductId: string, toProductId: strin
   const errors: string[] = [];
   let applied = 0;
 
-  await ensureAuditTabs();
-  await appendAuditStart(replacementId, fromProductId, toProductId, actor, nowIso);
-  try {
-    const cellChanges = plan.changes.filter((u) => u.documentType !== "salesOrder").length + plan.conflicts.length;
-    await applyCellEdits(plan.cellEdits);
-    applied += cellChanges;
-    await appendAuditRows(replacementId, plan.cellEdits, new Date().toISOString());
+  const run = async () => {
+    await ensureAuditTabs();
+    await appendAuditStart(replacementId, fromProductId, toProductId, actor, nowIso);
+    try {
+      const cellChanges = plan.changes.filter((u) => u.documentType !== "salesOrder").length + plan.conflicts.length;
+      await applyCellEdits(plan.cellEdits);
+      applied += cellChanges;
+      await appendAuditRows(replacementId, plan.cellEdits, new Date().toISOString());
 
-    for (const edit of plan.salesOrderEdits) {
-      const orderUsages = plan.changes.filter((u) => u.documentType === "salesOrder" && u.documentId === edit.salesOrderId);
+      for (const edit of plan.salesOrderEdits) {
+        const orderUsages = plan.changes.filter((u) => u.documentType === "salesOrder" && u.documentId === edit.salesOrderId);
+        try {
+          const rows = await applySalesOrderEdit(edit, loaded, plan.to, actor, new Date().toISOString(), replacementId);
+          await appendAuditRows(replacementId, rows, new Date().toISOString());
+          applied += orderUsages.length;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          errors.push(`${orderUsages[0]?.documentNo ?? edit.salesOrderId}: ${message}`);
+          skipped.push(...orderUsages.map((u) => ({ ...u, disposition: "needs_manual" as const, reason: `not updated: ${message}` })));
+        }
+      }
+
+      if (plan.from.status === "active") await (isPostgresBackend() ? deactivateProductPg(plan.from.productId) : deactivateProduct(plan.from.productId, actor));
+    } catch (error) {
+      // On PostgreSQL the whole replacement is one transaction: a failure here undoes all of it.
+      if (isPostgresBackend()) throw error;
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+    const status = errors.length ? "partial" : "completed";
+    await finishAudit(replacementId, status, new Date().toISOString(), errors.join("; ")).catch(() => undefined);
+  };
+  try {
+    if (isPostgresBackend()) {
       try {
-        const rows = await applySalesOrderEdit(edit, loaded, plan.to, actor, new Date().toISOString(), replacementId);
-        await appendAuditRows(replacementId, rows, new Date().toISOString());
-        applied += orderUsages.length;
+        await inTransaction(actor, run);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        errors.push(`${orderUsages[0]?.documentNo ?? edit.salesOrderId}: ${message}`);
-        skipped.push(...orderUsages.map((u) => ({ ...u, disposition: "needs_manual" as const, reason: `not updated: ${message}` })));
+        await inTransaction(actor, () => recordFailedReplacementPg(replacementId, fromProductId, toProductId, actor, nowIso, message)).catch(() => undefined);
+        throw new Error(`Nothing was changed: ${message}`);
       }
+    } else {
+      await run();
     }
-
-    if (plan.from.status === "active") await deactivateProduct(plan.from.productId, actor);
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : String(error));
   } finally {
     invalidateUsageCache();
   }
 
-  const status = errors.length ? "partial" : "completed";
-  await finishAudit(replacementId, status, new Date().toISOString(), errors.join("; ")).catch(() => undefined);
+  const status = errors.length ? "partial" as const : "completed" as const;
   return { replacementId, status, applied, skipped, conflicts: plan.conflicts, ...(errors.length ? { error: errors.join("; ") } : {}) };
 }

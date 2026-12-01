@@ -3367,6 +3367,119 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       }
     }
   },
+  "ProductReplacements": {
+    "table": "aic.product_replacements",
+    "pk": "replacement_id",
+    "headers": [
+      "ReplacementId",
+      "FromProductId",
+      "ToProductId",
+      "Actor",
+      "StartedAt",
+      "FinishedAt",
+      "Status",
+      "Error"
+    ],
+    "columns": {
+      "ReplacementId": "coalesce(replacement_id::text, '')",
+      "FromProductId": "coalesce(from_product_id::text, '')",
+      "ToProductId": "coalesce(to_product_id::text, '')",
+      "Actor": "coalesce(actor::text, '')",
+      "StartedAt": "coalesce(to_char(started_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "FinishedAt": "coalesce(to_char(finished_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "Status": "coalesce(status::text, '')",
+      "Error": "coalesce(error::text, '')"
+    },
+    "targets": {
+      "ReplacementId": {
+        "column": "replacement_id",
+        "type": "text"
+      },
+      "FromProductId": {
+        "column": "from_product_id",
+        "type": "text"
+      },
+      "ToProductId": {
+        "column": "to_product_id",
+        "type": "text"
+      },
+      "Actor": {
+        "column": "actor",
+        "type": "text"
+      },
+      "StartedAt": {
+        "column": "started_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "FinishedAt": {
+        "column": "finished_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "Status": {
+        "column": "status",
+        "type": "text"
+      },
+      "Error": {
+        "column": "error",
+        "type": "text"
+      }
+    }
+  },
+  "ProductReplacementRows": {
+    "table": "aic.product_replacement_rows",
+    "pk": null,
+    "headers": [
+      "ReplacementId",
+      "Sheet",
+      "RowNumber",
+      "Column",
+      "OldValue",
+      "NewValue",
+      "AppliedAt"
+    ],
+    "columns": {
+      "ReplacementId": "coalesce(replacement_id::text, '')",
+      "Sheet": "coalesce(sheet_name::text, '')",
+      "RowNumber": "coalesce(row_number::text, '')",
+      "Column": "coalesce(column_name::text, '')",
+      "OldValue": "coalesce(old_value::text, '')",
+      "NewValue": "coalesce(new_value::text, '')",
+      "AppliedAt": "coalesce(to_char(applied_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
+    },
+    "targets": {
+      "ReplacementId": {
+        "column": "replacement_id",
+        "type": "text"
+      },
+      "Sheet": {
+        "column": "sheet_name",
+        "type": "text"
+      },
+      "RowNumber": {
+        "column": "row_number",
+        "type": "integer"
+      },
+      "Column": {
+        "column": "column_name",
+        "type": "text"
+      },
+      "OldValue": {
+        "column": "old_value",
+        "type": "text"
+      },
+      "NewValue": {
+        "column": "new_value",
+        "type": "text"
+      },
+      "AppliedAt": {
+        "column": "applied_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      }
+    }
+  },
   "SalesOrderDocuments": {
     "table": "aic.sales_order_documents",
     "pk": "document_id",

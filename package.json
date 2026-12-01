@@ -57,6 +57,7 @@
     "test:dr-writes-postgres": "node --env-file=.env.local scripts/test-dr-writes-postgres.cjs",
     "test:sales-order-commands-postgres": "node --env-file=.env.local scripts/test-sales-order-commands-postgres.cjs",
     "test:dr-routes-postgres": "node --env-file=.env.local scripts/test-dr-routes-postgres.cjs",
+    "test:product-replacement-postgres": "node --env-file=.env.local scripts/test-product-replacement-postgres.cjs",
     "test:product-replacement": "npx tsc -p scripts/product-replacement-tests/tsconfig.json && node tmp/product-replacement-tests/out/scripts/product-replacement-tests/run.js"
   },
   "dependencies": {

@@ -108,6 +108,12 @@ export const TABLES = [
     cols: "SalesOrderItemId:t SalesOrderId:t LineNo=line_no:i OrderCategory:t LineType:t ProductId:t ProductCodeSnapshot:t ProductNameSnapshot:t CustomerProductNameSnapshot:t Description:t UnitId:t UnitSnapshot:t Quantity:n UnitPrice:n PriceSource:t CustomerProductPriceId:t QuotationLineReference:t DiscountAmount:n TaxMode:t TaxRate:n SubtotalExTax:n TaxAmount:n LineTotal:n FulfilledQty:n CancelledQty:n LineStatus:t PriceOverrideReason:t CreatedAt:ca CreatedBy:cb UpdatedAt:ua UpdatedBy:ub" },
   { tab: "SalesOrderHistory", table: "sales_order_history", pk: "event_id",
     cols: "EventId:t SalesOrderId:t SalesOrderItemId:t EventType:t FromStatus:t ToStatus:t ChangedFieldsJson=changed_fields_json:j Reason:t CommandId:t ActorUserId:t CreatedAt:ca" },
+
+  // ── product replacement audit (added on main 2026-11-28) ───
+  { tab: "ProductReplacements", table: "product_replacements", pk: "replacement_id", optionalTab: true,
+    cols: "ReplacementId:t FromProductId:t ToProductId:t Actor:t StartedAt:ts FinishedAt:ts Status:t Error:t" },
+  { tab: "ProductReplacementRows", table: "product_replacement_rows", pk: null, optionalTab: true,
+    cols: "ReplacementId:t Sheet=sheet_name:t RowNumber:i Column=column_name:t OldValue:t NewValue:t AppliedAt:ts" },
   { tab: "SalesOrderDocuments", table: "sales_order_documents", pk: "document_id",
     cols: "DocumentId:t SalesOrderId:t DocumentType:t ExternalDocumentNo:t DriveFileId:t ExternalUrl:t FileName:t MimeType:t OrderVersion:i GenerationStatus:t ErrorCode:t CreatedAt:ca CreatedBy:cb" },
   { tab: "SalesOrderFulfillments", table: "sales_order_fulfillments", pk: "fulfillment_id",

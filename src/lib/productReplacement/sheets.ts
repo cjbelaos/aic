@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { getCompanies } from "@/lib/companySheets";
 import { getContracts } from "@/lib/contractSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { getProductsOnly } from "@/lib/productSheets";
 import { rowToItem, rowToLink, rowToPr } from "@/lib/purchaseRequests/rows";
@@ -12,6 +13,7 @@ import { payloadHash } from "@/lib/salesOrders/crypto-hash";
 import { readSalesOrderListSnapshot, writeSalesOrderCommand } from "@/lib/salesOrders/repository";
 import { isMissingSheetError, parseSheetNumber } from "@/lib/sheets.utils";
 import type { SalesOrder, SalesOrderHistory, SalesOrderItem } from "@/types/salesOrder";
+import { appendAuditRowsPg, appendAuditStartPg, applyCellEditsPg, finishAuditPg, readTabRowsPg } from "./postgres";
 import type { CellEdit, ReplacementSnapshot, SalesOrderEdit, SnapshotProduct } from "./types";
 
 const text = (value: unknown) => String(value ?? "").trim();
@@ -29,8 +31,18 @@ const RAW_RANGES = {
   supplierProducts: "SupplierProducts!A2:M",
 } as const;
 type RawKey = keyof typeof RAW_RANGES;
+const RAW_TABS: Record<RawKey, string> = {
+  contractItems: "ContractItems", prs: "PurchaseRequests", prItems: "PurchaseRequestItems", prLinks: "PurchaseRequestLinks",
+  quotations: "Quotations", quotationDetails: "QuotationDetails", purchaseOrders: "PurchaseOrders", poItems: "PurchaseOrderItems",
+  customerPrices: "CustomerPrices", supplierProducts: "SupplierProducts",
+};
 
 async function readRawTabs(): Promise<Record<RawKey, unknown[][]>> {
+  if (isPostgresBackend()) {
+    const keys = Object.keys(RAW_RANGES) as RawKey[];
+    const rows = await Promise.all(keys.map((key) => readTabRowsPg(RAW_TABS[key])));
+    return Object.fromEntries(keys.map((key, i) => [key, rows[i]])) as Record<RawKey, unknown[][]>;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const keys = Object.keys(RAW_RANGES) as RawKey[];
@@ -66,7 +78,7 @@ export async function readReplacementSnapshot(): Promise<LoadedSnapshot> {
     readRawTabs(), getProductsOnly(), getContracts(), getCompanies().catch(() => []), readSalesOrderListSnapshot(),
   ]);
   const companyName = new Map(companies.map((c) => [c.companyId, c.companyName]));
-  const withRow = <T>(rows: unknown[][], map: (row: unknown[], rowNumber: number) => T | null) =>
+  const withRow = <T,>(rows: unknown[][], map: (row: unknown[], rowNumber: number) => T | null) =>
     rows.map((row, i) => map(row, i + 2)).filter((value): value is T => value !== null);
 
   const snapshot: ReplacementSnapshot = {
@@ -124,6 +136,7 @@ function cellValue(value: string): string | number {
 
 export async function applyCellEdits(edits: readonly CellEdit[]): Promise<void> {
   if (!edits.length) return;
+  if (isPostgresBackend()) return applyCellEditsPg(edits);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.batchUpdate({
@@ -173,6 +186,7 @@ const AUDIT_HEADERS = ["ReplacementId", "FromProductId", "ToProductId", "Actor",
 const AUDIT_ROWS_HEADERS = ["ReplacementId", "Sheet", "RowNumber", "Column", "OldValue", "NewValue", "AppliedAt"];
 
 export async function ensureAuditTabs(): Promise<void> {
+  if (isPostgresBackend()) return; // the audit tables come from a migration
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
@@ -187,6 +201,7 @@ export async function ensureAuditTabs(): Promise<void> {
 }
 
 export async function appendAuditStart(replacementId: string, fromProductId: string, toProductId: string, actor: string, startedAt: string): Promise<void> {
+  if (isPostgresBackend()) return appendAuditStartPg(replacementId, fromProductId, toProductId, actor, startedAt);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -197,6 +212,7 @@ export async function appendAuditStart(replacementId: string, fromProductId: str
 
 export async function appendAuditRows(replacementId: string, edits: readonly CellEdit[], appliedAt: string): Promise<void> {
   if (!edits.length) return;
+  if (isPostgresBackend()) return appendAuditRowsPg(replacementId, edits, appliedAt);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -206,6 +222,7 @@ export async function appendAuditRows(replacementId: string, edits: readonly Cel
 }
 
 export async function finishAudit(replacementId: string, status: "completed" | "partial", finishedAt: string, error = ""): Promise<void> {
+  if (isPostgresBackend()) return finishAuditPg(replacementId, status, finishedAt, error);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${AUDIT_TAB}!A2:A` })).data.values ?? [];
