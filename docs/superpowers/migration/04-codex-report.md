@@ -73,3 +73,7 @@ The FTI withdrawal and deletion group passed all 33 `test:*` scripts sequentiall
 - FTI details and expenses, §8. Added PostgreSQL replacement of a draft's detail rows and keyed expense appends under the existing FTI lock. The rollback suite verifies the old detail is removed, fuel subtotal and toll fee are exact, the expense code and amount persist, and the request total equals the exact component sum. The replacement path intentionally replaces its own detail set, as the Sheets path does; request deletion still refuses referenced children.
 
 The FTI detail and expense group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.
+
+- FTI immediate save, §8. Added PostgreSQL request creation and one-detail append with leg, segment and expense rows under the advisory lock. The rolled-back test checks uppercase itinerary, exact fuel and toll amounts, expense amount and the summed request total. Writes use the request control number and generated child IDs.
+
+The FTI immediate-save group passed all 33 `test:*` scripts sequentially, TypeScript, changed-file ESLint and the zero leftover-delivery-receipts assertion.

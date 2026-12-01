@@ -255,6 +255,32 @@ run('fti-liquidation-postgres', [
     assert.equal(expense.miscellaneous_code, 'TEST');
     assert.equal(Number(request.total_amount), 18.25);
   })],
+  ['FTI immediate detail save creates request, leg, segment and expense', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const controlNo = `test-${randomUUID()}`;
+    const price = await fuelPrice.getGlobalFuelPrice();
+    const rate = await fti.getKmPerLiter(user.user_id);
+    const expectedFuel = Number((120 / rate * price).toFixed(2));
+    const saved = await fti.appendFTIDetail(controlNo, {
+      date: '2026-11-29', itinerary: 'test trip', description: 'test work', km: 120,
+      fuelPrice: price, tollFee: 5, expenses: [{ miscCode: 'TEST', amount: 3.25 }],
+      legs: [{ originName: 'origin', originAddress: 'address', destName: 'dest', destAddress: 'address', tollFee: 4, distanceKm: 120,
+        segments: [{ group: 'NLEX', entry: 'A', exit: 'B', tollFee: 4 }] }],
+    }, user.user_id);
+    assert.equal(saved.controlNo, controlNo);
+    const [request] = await db.txQuery('select status, total_amount from aic.fti_requests where control_no = $1', [controlNo]);
+    const [detail] = await db.txQuery('select itinerary, fuel_sub_total from aic.fti_details where detail_id = $1', [saved.detailId]);
+    const [leg] = await db.txQuery('select toll_fee from aic.fti_legs where detail_id = $1', [saved.detailId]);
+    const [segment] = await db.txQuery('select toll_fee from aic.fti_segments where detail_id = $1', [saved.detailId]);
+    const [expense] = await db.txQuery('select amount from aic.fti_expenses where detail_id = $1', [saved.detailId]);
+    assert.equal(request.status, 'DRAFT');
+    assert.equal(Number(request.total_amount), expectedFuel + 5 + 3.25);
+    assert.equal(detail.itinerary, 'TEST TRIP');
+    assert.equal(Number(detail.fuel_sub_total), expectedFuel);
+    assert.equal(Number(leg.toll_fee), 4);
+    assert.equal(Number(segment.toll_fee), 4);
+    assert.equal(Number(expense.amount), 3.25);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

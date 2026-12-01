@@ -852,6 +852,29 @@ async function saveFTILegs(
   legs: FTILegsInput[],
 ): Promise<void> {
   if (!legs || legs.length === 0) return;
+  if (isPostgresBackend()) {
+    const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+    for (const leg of legs) {
+      const legId = leg.legId || generateUUID();
+      const segmentTotal = (leg.segments || []).reduce((sum, segment) => sum + (segment.tollFee || 0), 0);
+      const tollFee = segmentTotal > 0 ? segmentTotal : leg.tollFee || 0;
+      await upsertSheetRows(FTI_LEGS_SHEET,
+        ["LegId", "DetailId", "ControlNo", "OriginName", "OriginAddress", "DestName", "DestAddress", "TollFee", "DistanceKm"],
+        [[legId, detailId, controlNo, (leg.originName || "").toString().trim().toUpperCase(),
+          (leg.originAddress || "").toString().trim().toUpperCase(),
+          (leg.destName || "").toString().trim().toUpperCase(),
+          (leg.destAddress || "").toString().trim().toUpperCase(), tollFee, leg.distanceKm || 0]],
+      );
+      const segments = (leg.segments || []).filter((segment) => segment.group);
+      if (segments.length) await upsertSheetRows(FTI_SEGMENTS_SHEET,
+        ["SegmentId", "LegId", "DetailId", "ControlNo", "Group", "EntryGate", "ExitGate", "TollFee"],
+        segments.map((segment) => [generateUUID(), legId, detailId, controlNo,
+          segment.group, segment.entry, segment.exit, segment.tollFee || 0]),
+      );
+    }
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
 
@@ -1040,6 +1063,18 @@ async function saveDetailExpenses(
   expenses: { miscCode: string; amount: number }[],
 ): Promise<void> {
   if (!expenses || expenses.length === 0) return;
+  if (isPostgresBackend()) {
+    const rows = expenses.filter((expense) => expense.miscCode).map((expense) => [
+      generateUUID(), detailId, expense.miscCode, expense.amount || 0,
+    ]);
+    if (rows.length) {
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      await upsertSheetRows(FTI_EXPENSES_SHEET,
+        ["ExpenseId", "DetailId", "MiscellaneousCode", "Amount"], rows);
+    }
+    invalidateFTICache();
+    return;
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.append({
@@ -1106,6 +1141,33 @@ async function appendFTIDetailUnlocked(
   detail: FTIDetailInput,
   userId?: string,
 ): Promise<{ controlNo: string; detailId: string }> {
+  if (isPostgresBackend()) {
+    const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+    let existing = (await getAllFTIRequests()).find((request) => request.controlNo === controlNo);
+    if (!existing) {
+      const effectiveUserId = userId || "";
+      await upsertSheetRows(FTI_REQUEST_SHEET,
+        ["ControlNo", "UserId", "Status", "DateCreated"],
+        [[controlNo, effectiveUserId, "DRAFT", formatPhilippineTimestamp()]]);
+      invalidateFTICache();
+      existing = (await getAllFTIRequests()).find((request) => request.controlNo === controlNo);
+    }
+    await guardEditableStatus(controlNo);
+    const kmPerLiter = await getKmPerLiter(existing?.userId || userId || "");
+    const fuelPrice = await getRequiredGlobalFuelPrice();
+    const detailId = detail.detailId || generateUUID();
+    const fuelSubTotal = computeFuelSubTotal(detail.km, fuelPrice, kmPerLiter);
+    await upsertSheetRows(FTI_DETAILS_SHEET,
+      ["DetailId", "ControlNo", "Date", "Itinerary", "Description", "Kilometer", "FuelPrice", "FuelSubTotal", "TollFee"],
+      [[detailId, controlNo, detail.date, (detail.itinerary || "").toUpperCase(),
+        (detail.description || "").toUpperCase(), detail.km || 0, fuelPrice, fuelSubTotal, detail.tollFee || 0]],
+    );
+    if (detail.legs?.length) await saveFTILegs(controlNo, detailId, detail.legs);
+    await saveDetailExpenses(detailId, detail.expenses || []);
+    await recomputeRequestTotal(controlNo);
+    invalidateFTICache();
+    return { controlNo, detailId };
+  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
   const all = await getAllFTIRequests();
