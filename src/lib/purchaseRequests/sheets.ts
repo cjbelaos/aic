@@ -1,6 +1,7 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { isMissingSheetError, nextStableId } from "@/lib/sheets.utils";
 import { itemToRow, prToRow, rowToItem, rowToLink, rowToPr } from "@/lib/purchaseRequests/rows";
 import { replaceChildRowsInPlace } from "@/lib/sheetChildRows";
@@ -52,7 +53,8 @@ async function guardWrite<T>(work: () => Promise<T>): Promise<T> {
 
 export async function readPurchaseRequestSnapshot(): Promise<{ prs: PurchaseRequest[]; items: PurchaseRequestItem[]; links: PurchaseRequestLink[] }> {
   if (isPostgresBackend()) {
-    const values = await Promise.all([PR_RANGE, ITEMS_RANGE, LINKS_RANGE].map((range) => sheetRowsForRange(range)));
+    const values = [];
+    for (const range of [PR_RANGE, ITEMS_RANGE, LINKS_RANGE]) values.push(await sheetRowsForRange(range));
     return {
       prs: values[0].map(rowToPr).filter((p) => p.prId),
       items: values[1].map(rowToItem).filter((i) => i.prItemId),
@@ -91,7 +93,12 @@ export function allocateIds(prefix: "PR" | "PRI" | "PRL", existing: string[], co
   const ids = [...existing];
   const out: string[] = [];
   for (let n = 0; n < count; n += 1) {
-    const id = nextStableId(prefix, ids);
+    const id = isPostgresBackend()
+      ? `${prefix}-${String(ids.reduce((max, value) => {
+          const match = new RegExp(`^${prefix}-(\\d+)(?:~r\\d+)?$`, "i").exec(value.trim());
+          return match ? Math.max(max, Number(match[1])) : max;
+        }, 0) + 1).padStart(6, "0")}`
+      : nextStableId(prefix, ids);
     ids.push(id);
     out.push(id);
   }
@@ -100,6 +107,12 @@ export function allocateIds(prefix: "PR" | "PRI" | "PRL", existing: string[], co
 
 /** Inserts or updates a PR header by PrId. */
 export async function savePurchaseRequestRow(pr: PurchaseRequest): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? pr.updatedBy, async () => {
+      await upsertSheetRows(PR_SHEET, PURCHASE_REQUEST_SHEET_HEADERS[PR_SHEET], [prToRow(pr)]);
+    });
+    return;
+  }
   const { sheets, spreadsheetId } = await client();
   const rows = await readRows(`${PR_SHEET}!A2:A`);
   const index = rows.findIndex((r) => text(r[0]) === pr.prId);
@@ -110,6 +123,19 @@ export async function savePurchaseRequestRow(pr: PurchaseRequest): Promise<void>
 
 /** Replaces all item rows of one PR. */
 export async function replacePurchaseRequestItems(prId: string, items: PurchaseRequestItem[]): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? items[0]?.updatedBy ?? "system:purchase-requests", async () => {
+      const ids = items.map((item) => item.prItemId);
+      try {
+        await txQuery("delete from aic.purchase_request_items where pr_id = $1 and not (pr_item_id = any($2::text[]))", [prId, ids]);
+      } catch (error) {
+        if (pgErrorCode(error) === "23503") throw new Error("Purchase request item is in use and can't be replaced.");
+        throw error;
+      }
+      if (items.length) await upsertSheetRows(PR_ITEMS_SHEET, PURCHASE_REQUEST_SHEET_HEADERS[PR_ITEMS_SHEET], items.map(itemToRow));
+    });
+    return;
+  }
   const { sheets, spreadsheetId } = await client();
   const rows = await readRows(`${PR_ITEMS_SHEET}!A2:B`);
   const existingRows = rows.map((r, i) => ({ row: r, rowNumber: i + 2 })).filter(({ row }) => text(row[1]) === prId);
@@ -118,6 +144,14 @@ export async function replacePurchaseRequestItems(prId: string, items: PurchaseR
 
 /** Updates a single item row in place by PrItemId. */
 export async function updatePurchaseRequestItemRow(item: PurchaseRequestItem): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? item.updatedBy, async () => {
+      const [existing] = await txQuery("select pr_item_id from aic.purchase_request_items where pr_item_id = $1", [item.prItemId]);
+      if (!existing) throw Object.assign(new Error(`Purchase request line "${item.prItemId}" was not found.`), { status: 404 });
+      await upsertSheetRows(PR_ITEMS_SHEET, PURCHASE_REQUEST_SHEET_HEADERS[PR_ITEMS_SHEET], [itemToRow(item)]);
+    });
+    return;
+  }
   const { sheets, spreadsheetId } = await client();
   const rows = await readRows(`${PR_ITEMS_SHEET}!A2:A`);
   const index = rows.findIndex((r) => text(r[0]) === item.prItemId);
@@ -127,6 +161,22 @@ export async function updatePurchaseRequestItemRow(item: PurchaseRequestItem): P
 
 /** Replaces every link row of one PO. */
 export async function replaceLinksForPurchaseOrder(poNumber: string, links: Omit<PurchaseRequestLink, "linkId">[]): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? links[0]?.createdBy ?? "system:purchase-requests", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:purchase-request-links'))");
+      const existing = await txQuery<{ link_id: string }>(
+        "select link_id from aic.purchase_request_links where po_number = $1 order by source_row nulls last, link_id", [poNumber],
+      );
+      if (!existing.length && !links.length) return;
+      const keptIds = existing.slice(0, links.length).map((row) => row.link_id);
+      const allIds = await txQuery<{ link_id: string }>("select link_id from aic.purchase_request_links");
+      const ids = [...keptIds, ...allocateIds("PRL", allIds.map((row) => row.link_id), links.length - keptIds.length)];
+      await txQuery("delete from aic.purchase_request_links where po_number = $1 and not (link_id = any($2::text[]))", [poNumber, ids]);
+      if (links.length) await upsertSheetRows(PR_LINKS_SHEET, PURCHASE_REQUEST_SHEET_HEADERS[PR_LINKS_SHEET],
+        links.map((link, index) => [ids[index], link.poNumber, link.poItemNo, link.prId, link.prItemId, link.quantity, link.createdAt, link.createdBy]));
+    });
+    return;
+  }
   const { sheets, spreadsheetId } = await client();
   const rows = await readRows(`${PR_LINKS_SHEET}!A2:B`);
   const existingRows = rows.map((r, i) => ({ row: r, rowNumber: i + 2 })).filter(({ row }) => text(row[1]) === poNumber);
@@ -142,6 +192,12 @@ export async function replaceLinksForPurchaseOrder(poNumber: string, links: Omit
 /** Repoints a draft PO's links to its final number. */
 export async function renameLinksPurchaseOrder(fromPoNumber: string, toPoNumber: string): Promise<void> {
   if (fromPoNumber === toPoNumber) return;
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? "system:purchase-requests", async () => {
+      await txQuery("update aic.purchase_request_links set po_number = $2 where po_number = $1", [fromPoNumber, toPoNumber]);
+    });
+    return;
+  }
   const { sheets, spreadsheetId } = await client();
   const rows = await readRows(`${PR_LINKS_SHEET}!A2:B`);
   const targets = rows.map((r, i) => ({ value: text(r[1]), rowNumber: i + 2 })).filter((r) => r.value === fromPoNumber);

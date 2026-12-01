@@ -101,3 +101,5 @@ The final liquidation group passed all 33 `test:*` scripts sequentially, includi
 ## Batch 3 progress
 
 The Batch 3 fetch and rebase found the shared branch unchanged, and the baseline passed all 33 existing `test:*` scripts sequentially. Purchase-request headers, items, links and PO status now read PostgreSQL through the existing row parsers. The new `test:purchasing-postgres` suite checks database counts; expanded snapshot parity matches all 13 requests, 54 items, zero links and 53 PO statuses field for field. Purchasing writes remain in progress.
+
+- Purchase-request writes, §§4 and 8. Header and item saves now use primary keys and actor-stamped PostgreSQL transactions. Item replacement removes only omitted rows and refuses a foreign-key block; PO links retain existing IDs, allocate new IDs under an advisory lock, and rename by PO number. The PostgreSQL ID allocator includes imported `~rN` rekeys when finding the highest number. Rolled-back staging cases check the exact header version, item text, link quantity, audit actor, replacement and rename. PO generation and the other Batch 3 modules remain in progress.

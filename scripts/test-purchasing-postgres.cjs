@@ -6,6 +6,14 @@ if (!usePostgresStaging()) throw new Error('Staging database configuration requi
 const harness = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined }) } });
 const db = harness.load('src/lib/db/postgres.ts');
 const purchaseRequests = harness.load('src/lib/purchaseRequests/sheets.ts');
+const actor = 'test:purchasing';
+const rollback = new Error('rollback');
+async function inRolledBack(work) {
+  await assert.rejects(db.inTransaction(actor, async () => {
+    await work();
+    throw rollback;
+  }), error => error === rollback || (() => { throw error; })());
+}
 
 run('purchasing-postgres', [
   ['purchase request snapshot reads all three tables', async () => {
@@ -25,6 +33,54 @@ run('purchasing-postgres', [
     const statuses = await purchaseRequests.readPoStatusMap();
     assert.equal(statuses.get(sample.po_number), sample.status.toLowerCase());
   }],
+  ['purchase request allocator advances past a rekeyed ID', async () => {
+    assert.deepEqual(purchaseRequests.allocateIds('PR', ['PR-000099', 'PR-000100~r12'], 2), ['PR-000101', 'PR-000102']);
+  }],
+  ['purchase request header and item update by primary key', () => inRolledBack(async () => {
+    const snapshot = await purchaseRequests.readPurchaseRequestSnapshot();
+    const pr = snapshot.prs.find(entry => snapshot.items.some(item => item.prId === entry.prId));
+    assert.ok(pr);
+    const item = snapshot.items.find(entry => entry.prId === pr.prId);
+    await purchaseRequests.savePurchaseRequestRow({ ...pr, purpose: 'test purpose', version: pr.version + 1, updatedBy: actor });
+    await purchaseRequests.updatePurchaseRequestItemRow({ ...item, remarks: 'test remarks', updatedBy: actor });
+    const [header] = await db.txQuery('select purpose, version, updated_by from aic.purchase_requests where pr_id = $1', [pr.prId]);
+    const [line] = await db.txQuery('select remarks, updated_by from aic.purchase_request_items where pr_item_id = $1', [item.prItemId]);
+    assert.equal(header.purpose, 'test purpose');
+    assert.equal(Number(header.version), pr.version + 1);
+    assert.equal(header.updated_by, actor);
+    assert.equal(line.remarks, 'test remarks');
+    assert.equal(line.updated_by, actor);
+  })],
+  ['purchase request item replacement preserves keyed values', () => inRolledBack(async () => {
+    const snapshot = await purchaseRequests.readPurchaseRequestSnapshot();
+    const pr = snapshot.prs.find(entry => snapshot.items.some(item => item.prId === entry.prId));
+    assert.ok(pr);
+    const item = snapshot.items.find(entry => entry.prId === pr.prId);
+    await purchaseRequests.replacePurchaseRequestItems(pr.prId, [{ ...item, remarks: 'replaced', updatedBy: actor }]);
+    const [saved] = await db.txQuery('select count(*)::int count, max(remarks) remarks from aic.purchase_request_items where pr_id = $1', [pr.prId]);
+    assert.equal(saved.count, 1);
+    assert.equal(saved.remarks, 'replaced');
+  })],
+  ['purchase order links replace and rename by key', () => inRolledBack(async () => {
+    const [first, second] = await db.txQuery('select po_number from aic.purchase_orders order by source_row limit 2');
+    const snapshot = await purchaseRequests.readPurchaseRequestSnapshot();
+    const item = snapshot.items[0];
+    assert.ok(first && second && item);
+    await purchaseRequests.replaceLinksForPurchaseOrder(first.po_number, [{
+      poNumber: first.po_number, poItemNo: 1, prId: item.prId, prItemId: item.prItemId,
+      quantity: 1.25, createdAt: new Date().toISOString(), createdBy: actor,
+    }]);
+    const [linked] = await db.txQuery('select link_id, quantity, created_by from aic.purchase_request_links where po_number = $1', [first.po_number]);
+    assert.ok(linked.link_id);
+    assert.equal(Number(linked.quantity), 1.25);
+    assert.equal(linked.created_by, actor);
+    await purchaseRequests.renameLinksPurchaseOrder(first.po_number, second.po_number);
+    const [renamed] = await db.txQuery('select po_number from aic.purchase_request_links where link_id = $1', [linked.link_id]);
+    assert.equal(renamed.po_number, second.po_number);
+    await purchaseRequests.replaceLinksForPurchaseOrder(second.po_number, []);
+    const [removed] = await db.txQuery('select count(*)::int count from aic.purchase_request_links where link_id = $1', [linked.link_id]);
+    assert.equal(removed.count, 0);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);
