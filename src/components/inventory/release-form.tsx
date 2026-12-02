@@ -12,7 +12,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { SkippedStockNotice, StockLineHint, WarehouseSelect, useStockCheck } from "@/components/inventory/dr-stock";
 import { RELEASE_PURPOSES, manilaToday, type ReleaseDr, type StockCheck } from "@/lib/inventory/domain";
-import type { ReleaseView } from "@/lib/inventory/releaseReport";
+import { releaseCompanyOptions, saveFailureMessage, type ReleaseView } from "@/lib/inventory/releaseReport";
 import type { Warehouse } from "@/types/warehouse";
 
 export interface ReleaseOptions {
@@ -60,8 +60,8 @@ export function ReleaseForm({ options, warehouses, onClose, onSaved }: {
     [options.technicians],
   );
   const companyOptions = useMemo(
-    () => [{ value: NONE, label: "No customer" }, ...options.companies.filter((c) => c.customer).sort((a, b) => a.companyName.localeCompare(b.companyName)).map((c) => ({ value: c.companyId, label: c.companyName }))],
-    [options.companies],
+    () => [{ value: NONE, label: "No customer" }, ...releaseCompanyOptions(options.companies, companyId).map((c) => ({ value: c.companyId, label: c.companyName }))],
+    [options.companies, companyId],
   );
   const matchesCustomer = (dr: ReleaseDr, id: string) => !id || dr.companyId === id || dr.forCompanyId === id;
   const drOptions = [
@@ -109,8 +109,7 @@ export function ReleaseForm({ options, warehouses, onClose, onSaved }: {
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; check?: StockCheck; release?: ReleaseView };
       if (!res.ok || !body.release) {
-        const hint = res.status === 409 && body.check ? " Enter or correct the count in Stock on Hand." : "";
-        toast.error(`${body.error || "Failed to save the release."}${hint}`);
+        toast.error(saveFailureMessage(res.status, body));
         return;
       }
       toast.success(`${body.release.releaseNo} saved. Stock deducted.`);
@@ -129,7 +128,7 @@ export function ReleaseForm({ options, warehouses, onClose, onSaved }: {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" onInteractOutside={(e) => e.preventDefault()}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl" onInteractOutside={(e) => e.preventDefault()} onEscapeKeyDown={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>New stock release</DialogTitle>
           <DialogDescription>Parts handed to a technician. Saving deducts them from stock. No prices, and nothing appears on a client document.</DialogDescription>

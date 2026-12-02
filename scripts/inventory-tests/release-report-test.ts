@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { releaseMovements, type StockMovement, type StockRelease } from "../../src/lib/inventory/domain.ts";
-import { filterReleases, releaseExportRows, releaseTotals, toReleaseViews, type ReleaseFilters } from "../../src/lib/inventory/releaseReport.ts";
+import { filterReleases, releaseCompanyOptions, releaseExportRows, releaseTotals, saveFailureMessage, toReleaseViews, type ReleaseFilters } from "../../src/lib/inventory/releaseReport.ts";
 import { releaseSlipHtml } from "../../src/lib/inventory/releaseSlip.ts";
 
 const release = (id: string, patch: Partial<StockRelease> = {}): StockRelease => ({
@@ -71,3 +71,19 @@ for (const text of ["INTERNAL STOCK RELEASE", "REL-2026-0001", "Tech One", "Rele
   assert.ok(html.includes(text), `slip is missing ${text}`);
 }
 assert.doesNotMatch(html, /price|amount|₱/i);
+
+// A server error can leave a release saved, so the user must look before re-entering it.
+assert.match(saveFailureMessage(500, { error: "Boom" }), /Boom.*Check the release list before trying again/);
+assert.match(saveFailureMessage(502, {}), /Check the release list/);
+assert.match(saveFailureMessage(409, { error: "Not enough stock.", check: {} }), /Stock on Hand/);
+assert.equal(saveFailureMessage(409, { error: "Another write is in progress." }), "Another write is in progress.");
+assert.equal(saveFailureMessage(422, { error: "Choose a technician." }), "Choose a technician.");
+
+// A company filled in from a DR must stay visible even when it is not in the customer list.
+const companies = [
+  { companyId: "C2", companyName: "Beta", customer: true },
+  { companyId: "C1", companyName: "Alpha", customer: true },
+  { companyId: "C3", companyName: "Gamma", customer: false },
+];
+assert.deepEqual(releaseCompanyOptions(companies, "").map((c) => c.companyId), ["C1", "C2"]);
+assert.deepEqual(releaseCompanyOptions(companies, "C3").map((c) => c.companyId), ["C1", "C2", "C3"]);

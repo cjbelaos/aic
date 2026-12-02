@@ -107,3 +107,19 @@ export function releaseExportRows(rows: FilteredRelease[], names: ReleaseNames):
   }
   return { releases, totals };
 }
+
+/** What to tell the user when a save does not come back with a release. */
+export function saveFailureMessage(status: number, body: { error?: string; check?: unknown }): string {
+  const message = body.error || "Failed to save the release.";
+  if (status === 409 && body.check) return `${message} Enter or correct the count in Stock on Hand.`;
+  // After a server error the release may have been saved: re-entering blindly could deduct twice.
+  if (status >= 500) return `${message} Check the release list before trying again.`;
+  return message;
+}
+
+/** Customers to offer, plus whichever company is selected (a DR can fill in one that is not a customer). */
+export function releaseCompanyOptions<T extends { companyId: string; companyName: string; customer: boolean }>(companies: T[], selectedId: string): T[] {
+  return companies
+    .filter((c) => c.customer || c.companyId === selectedId)
+    .sort((a, b) => a.companyName.localeCompare(b.companyName));
+}
