@@ -6,7 +6,7 @@ import { formatSerialCell, parseSerialCell } from "@/lib/deliverySerials";
 import { getDeliveryItems } from "@/lib/transactionItemSheets";
 import { getProductsOnly } from "@/lib/productSheets";
 import { getProductCategories } from "@/lib/productReferenceSheets";
-import type { DrStockLine, MovementType, SafetyStockRow, StockMovement } from "@/lib/inventory/domain";
+import { parseSourceType, type DrStockLine, type MovementType, type SafetyStockRow, type StockMovement } from "@/lib/inventory/domain";
 
 // Sheets layer for the inventory tabs (database spreadsheet). Header row 1, data from row 2.
 // StockMovements    A:O MovementId | Date | WarehouseId | ProductId | Qty | Type | SourceType | SourceId | ReferenceNo | Note | Status | CreatedBy | CreatedAt | UpdatedBy | UpdatedAt
@@ -83,7 +83,7 @@ function rowToMovement(row: unknown[]): StockMovement {
     productId: text(row[3]),
     qty: parseSheetNumber(row[4]),
     type: text(row[5]).toUpperCase() as MovementType,
-    sourceType: text(row[6]).toUpperCase() === "TRANSFER" ? "TRANSFER" : "ENTRY",
+    sourceType: parseSourceType(text(row[6])),
     sourceId: text(row[7]),
     referenceNo: text(row[8]),
     note: text(row[9]),

@@ -65,6 +65,7 @@ const TYPE_LABEL: Record<string, string> = {
   ADJUSTMENT: "Adjustment",
   TRANSFER_OUT: "Transfer out",
   TRANSFER_IN: "Transfer in",
+  RELEASE: "Release",
   DR: "Delivery",
 };
 
