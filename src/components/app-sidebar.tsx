@@ -33,6 +33,7 @@ import {
   CalendarDays,
   Warehouse,
   ArrowLeftRight,
+  PackageMinus,
   BadgeCheck,
 } from "lucide-react";
 import {
@@ -246,6 +247,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
     { label: "Inventory", items: [
         { href: "/dashboard/inventory", label: "Stock on Hand", icon: Warehouse },
         { href: "/dashboard/stock-transfers", label: "Stock Transfers", icon: ArrowLeftRight },
+        { href: "/dashboard/stock-releases", label: "Stock Releases", icon: PackageMinus },
         { href: "/dashboard/stock-approvals", label: "Stock Approvals", icon: BadgeCheck },
         { href: "/dashboard/products", label: "Products", icon: Package },
         { href: "/dashboard/product-categories", label: "Product Categories", icon: Ruler },
