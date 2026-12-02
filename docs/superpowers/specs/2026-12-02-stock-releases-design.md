@@ -1,7 +1,7 @@
 # Stock Releases (internal consumables to technicians) — Design
 
 Date: 2026-12-02 · Size: project
-Status: Approved by Chris (2026-12-02), including the proposals and calls below
+Status: Built on feat/stock-releases (2026-12-02); browser walk-through and merge pending
 
 ## Intent
 
