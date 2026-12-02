@@ -25,7 +25,7 @@
     "test:service-reports": "npx tsc -p scripts/service-reports-tests/tsconfig.json && node tmp/service-reports-tests/out/scripts/service-reports-tests/run.js",
     "test:warehouses": "npx tsc -p scripts/warehouse-tests/tsconfig.json && node tmp/warehouse-tests/out/scripts/warehouse-tests/rules-test.js",
     "setup:inventory": "node --env-file=.env.local scripts/setup-inventory-sheets.mjs",
-    "test:inventory": "npx tsc -p scripts/inventory-tests/tsconfig.json && node tmp/inventory-tests/out/scripts/inventory-tests/run.js && node scripts/test-inventory-lock.cjs",
+    "test:inventory": "npx tsc -p scripts/inventory-tests/tsconfig.json && node tmp/inventory-tests/out/scripts/inventory-tests/run.js && node scripts/test-inventory-lock.cjs && node scripts/test-stock-releases.cjs",
     "test:purchase-requests": "npx tsc -p scripts/purchase-request-tests/tsconfig.json && node tmp/purchase-request-tests/out/scripts/purchase-request-tests/run.js",
     "test:contract-releases": "npx tsc -p scripts/contract-release-tests/tsconfig.json && node tmp/contract-release-tests/out/scripts/contract-release-tests/run.js",
     "setup:purchase-requests": "node --env-file=.env.local scripts/setup-purchase-request-sheets.mjs",

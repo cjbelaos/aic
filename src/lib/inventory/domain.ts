@@ -11,7 +11,8 @@ import { parseDeliveryDate } from "../deliverySerials.ts";
 import { lineSources, type WarehouseSource } from "../deliverySources.ts";
 import { isExecutivePositionTitle } from "../positionUtils.ts";
 
-export type MovementType = "OPENING" | "RECEIVED" | "RETURN" | "ADJUSTMENT" | "TRANSFER_OUT" | "TRANSFER_IN";
+export type MovementType = "OPENING" | "RECEIVED" | "RETURN" | "ADJUSTMENT" | "TRANSFER_OUT" | "TRANSFER_IN" | "RELEASE";
+export type MovementSourceType = "ENTRY" | "TRANSFER" | "RELEASE";
 export type AccessLevel = "view" | "operate" | "manage";
 export type LineResult = "ok" | "needs_approval" | "blocked";
 
@@ -23,7 +24,7 @@ export interface StockMovement {
   /** Signed quantity: positive adds stock, negative removes it. */
   qty: number;
   type: MovementType;
-  sourceType: "ENTRY" | "TRANSFER";
+  sourceType: MovementSourceType;
   sourceId: string;
   referenceNo: string;
   note: string;
@@ -92,7 +93,9 @@ export type InventoryAction =
   | "safety:set"
   | "transfer:create"
   | "transfer:cancel"
-  | "approval:decide";
+  | "approval:decide"
+  | "release:create"
+  | "release:cancel";
 
 export const COUNTED_DR_STATUSES: readonly string[] = ["created", "printed", "completed"];
 
@@ -267,6 +270,8 @@ const OPERATE_ACTIONS: ReadonlySet<InventoryAction> = new Set<InventoryAction>([
   "entry:ADJUSTMENT",
   "transfer:create",
   "transfer:cancel",
+  "release:create",
+  "release:cancel",
 ]);
 
 export function canPerform(level: AccessLevel, action: InventoryAction): boolean {
@@ -391,6 +396,7 @@ export function validateVoid(
 ): string | null {
   if (movement.status === "void") return "This entry is already void.";
   if (movement.sourceType === "TRANSFER") return "This line belongs to a stock transfer. Cancel the transfer instead.";
+  if (movement.sourceType === "RELEASE") return "This line belongs to a stock release. Cancel the release instead.";
   if (movement.type === "OPENING" || movement.qty <= 0) return null;
   const onHand = balances.get(stockKey(movement.warehouseId, movement.productId))?.onHand ?? 0;
   if (onHand - movement.qty < 0) {
@@ -443,7 +449,7 @@ export interface HistoryRow {
   referenceNo: string;
   note: string;
   by: string;
-  source: { kind: "ENTRY" | "TRANSFER" | "DR"; id: string; label: string };
+  source: { kind: MovementSourceType | "DR"; id: string; label: string };
 }
 
 /**
@@ -473,7 +479,9 @@ export function buildHistoryRows(input: {
         referenceNo: m.referenceNo,
         note: m.note,
         by: m.createdBy,
-        source: m.sourceType === "TRANSFER"
+        source: m.sourceType === "RELEASE"
+          ? { kind: "RELEASE", id: m.sourceId, label: m.referenceNo || m.sourceId }
+          : m.sourceType === "TRANSFER"
           ? { kind: "TRANSFER", id: m.sourceId, label: input.transferNos.get(m.sourceId) ?? m.sourceId }
           : { kind: "ENTRY", id: m.movementId, label: m.referenceNo || m.movementId },
       })),
@@ -499,4 +507,133 @@ export function buildHistoryRows(input: {
   ];
   // Stable sort: same-day rows keep movements before deliveries.
   return rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+/* ── Stock releases ────────────────────────────────────────────── */
+
+/** Unknown values fall back to a manual entry. */
+export function parseSourceType(raw: string): MovementSourceType {
+  const value = String(raw ?? "").trim().toUpperCase();
+  return value === "TRANSFER" || value === "RELEASE" ? value : "ENTRY";
+}
+
+export const RELEASE_PURPOSES: readonly string[] = ["PMS", "Repair", "Installation/Project", "Technician restock", "In-house maintenance", "Other"];
+
+export interface ReleaseItem {
+  productId: string;
+  qty: number;
+}
+
+export interface ReleaseInput {
+  date: string;
+  warehouseId: string;
+  technicianUserId: string;
+  purpose: string;
+  companyId: string;
+  drNumber: number | null;
+  note: string;
+  items: ReleaseItem[];
+}
+
+export interface StockRelease {
+  releaseId: string;
+  releaseNo: string;
+  date: string;
+  warehouseId: string;
+  technicianUserId: string;
+  technicianName: string;
+  purpose: string;
+  companyId: string;
+  drNumber: number | null;
+  note: string;
+  status: "released" | "cancelled";
+  createdBy: string;
+  createdAt: string;
+}
+
+/** The DR fields a release may link to. */
+export interface ReleaseDr {
+  drNumber: number;
+  date: string;
+  companyId: string;
+  forCompanyId: string;
+  status: string;
+}
+
+export function manilaToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** Shape checks for a release; stock is checked separately with checkDrParts. */
+export function validateReleaseInput(
+  input: ReleaseInput,
+  trackedProductIds: ReadonlySet<string>,
+  today: string,
+  label: (productId: string) => string = (id) => id,
+): string | null {
+  const date = toIsoDate(input.date);
+  if (!date) return "Enter a valid date.";
+  if (date > today) return "The release date cannot be in the future.";
+  if (!input.warehouseId) return "Choose a warehouse.";
+  if (!input.technicianUserId) return "Choose a technician.";
+  if (!RELEASE_PURPOSES.includes(input.purpose)) return "Choose a purpose.";
+  if (input.purpose === "Other" && !input.note.trim()) return "Add a note explaining the purpose.";
+  if (!input.items.length) return "Add at least one product.";
+  for (const item of input.items) {
+    const name = label(item.productId);
+    if (!trackedProductIds.has(item.productId)) return `${name} is not in a category that tracks inventory.`;
+    if (!(Number.isFinite(item.qty) && item.qty > 0)) return `The quantity for ${name} must be greater than 0.`;
+  }
+  return null;
+}
+
+/** One line per product, in first-seen order. */
+export function mergeReleaseItems(items: ReleaseItem[]): ReleaseItem[] {
+  const byProduct = new Map<string, number>();
+  for (const item of items) byProduct.set(item.productId, Math.round(((byProduct.get(item.productId) ?? 0) + item.qty) * 10000) / 10000);
+  return [...byProduct].map(([productId, qty]) => ({ productId, qty }));
+}
+
+/** `REL-{yyyy}-{0001}`, sequential per year of the release date. */
+export function nextReleaseNo(existing: string[], date: string): string {
+  const year = /^\d{4}/.exec(date)?.[0] ?? manilaToday().slice(0, 4);
+  const prefix = `REL-${year}-`;
+  const max = existing.reduce((n, no) => (no.startsWith(prefix) ? Math.max(n, Number.parseInt(no.slice(prefix.length), 10) || 0) : n), 0);
+  return `${prefix}${String(max + 1).padStart(4, "0")}`;
+}
+
+export function isOfferableDr(status: string): boolean {
+  return !["cancelled", "deleted", "void"].includes(String(status ?? "").trim().toLowerCase());
+}
+
+/** Checks the optional DR link and fills a blank customer from the DR. */
+export function resolveReleaseDr(drNumber: number | null, companyId: string, drs: readonly ReleaseDr[]): { companyId: string } | { error: string } {
+  if (drNumber === null) return { companyId };
+  const dr = drs.find((d) => d.drNumber === drNumber);
+  if (!dr || !isOfferableDr(dr.status)) return { error: `DR #${drNumber} cannot be linked.` };
+  if (!companyId) return { companyId: dr.forCompanyId || dr.companyId };
+  if (companyId !== dr.companyId && companyId !== dr.forCompanyId) return { error: `DR #${drNumber} belongs to a different customer.` };
+  return { companyId };
+}
+
+/** The stock-out rows for a release: one negative movement per item. */
+export function releaseMovements(
+  release: Pick<StockRelease, "releaseId" | "releaseNo" | "date" | "warehouseId" | "note"> & { items: ReleaseItem[] },
+  actor: string,
+  now: string,
+): Omit<StockMovement, "movementId">[] {
+  return release.items.map((item) => ({
+    date: release.date,
+    warehouseId: release.warehouseId,
+    productId: item.productId,
+    qty: -item.qty,
+    type: "RELEASE",
+    sourceType: "RELEASE",
+    sourceId: release.releaseId,
+    referenceNo: release.releaseNo,
+    note: release.note,
+    status: "active",
+    createdBy: actor,
+    createdAt: now,
+  }));
 }
