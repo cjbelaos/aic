@@ -64,3 +64,13 @@ export function warehouseSortValue(product: ProductRow, warehouseId: string): nu
   const cell = product.cells[warehouseId];
   return cell?.openingDate ? cell.onHand : undefined;
 }
+
+export function hasStockOnHand(product: ProductRow, warehouseId?: string): boolean {
+  const warehouseIds = warehouseId === undefined ? Object.keys(product.cells) : [warehouseId];
+  return warehouseIds.some((id) => (warehouseSortValue(product, id) ?? 0) > 0);
+}
+
+export function matchesStockSearch(product: Pick<ProductRow, "productName" | "productCode">, search: string): boolean {
+  const query = search.trim().toLowerCase();
+  return product.productName.toLowerCase().includes(query) || product.productCode.toLowerCase().includes(query);
+}

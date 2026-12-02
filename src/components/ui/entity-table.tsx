@@ -14,6 +14,8 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpDown,
   Pencil,
   Eye,
@@ -51,12 +53,15 @@ interface EntityTableProps<TData> {
   /** Controlled search is filtered by the parent so reports share the same rows. */
   searchValue?: string;
   onSearchChange?: (value: string) => void;
+  searchPlaceholder?: string;
+  sortableHeaders?: boolean;
   belowToolbar?: React.ReactNode;
   hideTransferButtons?: boolean;
   hideImportButton?: boolean;
   columns: ColumnDef<TData>[];
   data: TData[];
   loading?: boolean;
+  emptyState?: React.ReactNode;
   onCreateNew?: () => void;
   /** Optional custom element rendered in place of the "Create New" button. */
   headerActions?: React.ReactNode;
@@ -73,6 +78,7 @@ interface EntityTableProps<TData> {
   mobileLayout?: {
     primary: string[];
     labels: Record<string, string>;
+    detailsLabel?: string;
     /** Replaces the default first-field heading in mobile records only. */
     renderTitle?: (row: TData) => React.ReactNode;
   };
@@ -85,12 +91,15 @@ export function EntityTable<TData>({
   hideHeader = false,
   searchValue,
   onSearchChange,
+  searchPlaceholder,
+  sortableHeaders = false,
   belowToolbar,
   hideTransferButtons = false,
   hideImportButton = false,
   columns,
   data,
   loading = false,
+  emptyState = <span role="status">No results found.</span>,
   onCreateNew,
   headerActions,
   toolbarFilters,
@@ -104,7 +113,12 @@ export function EntityTable<TData>({
   getRowId,
   mobileLayout,
 }: EntityTableProps<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [requestedSorting, setSorting] = React.useState<SortingState>([]);
+  const sorting = React.useMemo(() => sortableHeaders
+    ? requestedSorting.filter(({ id }) => columns.some((column) =>
+      (column.id ?? ("accessorKey" in column ? column.accessorKey : undefined)) === id,
+    ))
+    : requestedSorting, [columns, requestedSorting, sortableHeaders]);
   const [globalFilter, setGlobalFilter] = React.useState("");
   const [pagination, setPagination] = React.useState<PaginationState>({
     pageIndex: 0,
@@ -345,8 +359,8 @@ export function EntityTable<TData>({
 
           {/* Right: search */}
           {!hideSearch && <Input
-            aria-label={`Search ${title}`}
-            placeholder="Search..."
+            aria-label={searchPlaceholder ?? `Search ${title}`}
+            placeholder={searchPlaceholder ?? "Search..."}
             value={searchValue ?? globalFilter}
             onChange={(e) => {
               if (onSearchChange) onSearchChange(e.target.value);
@@ -355,7 +369,7 @@ export function EntityTable<TData>({
                 setPagination((p) => ({ ...p, pageIndex: 0 }));
               }
             }}
-            className="h-8 w-full sm:w-[220px]"
+            className={cn("h-8 w-full", searchPlaceholder ? "sm:w-[270px]" : "sm:w-[220px]")}
           />}
         </div>
 
@@ -369,7 +383,7 @@ export function EntityTable<TData>({
             </SelectContent></Select>
             {sorting.length > 0 && <Button variant="outline" onClick={() => setSorting([{ ...sorting[0], desc: !sorting[0].desc }])}>{sorting[0].desc ? "Descending" : "Ascending"}</Button>}
           </label>
-          {loading ? <div className="flex justify-center py-10"><LogoLoader label="Loading records…" size={48} /></div> : !table.getRowModel().rows.length ? <p role="status" className="py-8 text-center">No results found.</p> : table.getRowModel().rows.map(row => {
+          {loading ? <div className="flex justify-center py-10"><LogoLoader label="Loading records…" size={48} /></div> : !table.getRowModel().rows.length ? <div className="py-8 text-center text-muted-foreground">{emptyState}</div> : table.getRowModel().rows.map(row => {
             const cells = row.getVisibleCells();
             const field = (cell: typeof cells[number]) => <div key={cell.id} className="min-w-0 space-y-1"><dt className="text-xs text-muted-foreground">{mobileLayout.labels[cell.column.id] ?? cell.column.id}</dt><dd className="break-words text-sm [overflow-wrap:anywhere]">{flexRender(cell.column.columnDef.cell, cell.getContext())}</dd></div>;
             const statusCell = cells.find(cell => cell.column.id === "status");
@@ -377,7 +391,7 @@ export function EntityTable<TData>({
             return <article key={row.id} className={cn("rounded-lg border bg-background p-4 space-y-3", getRowClassName?.(row.original))}>
               {statusCell && <div className="flex items-start justify-between gap-3"><span className="min-w-0 text-base font-semibold">{mobileLayout.renderTitle ? mobileLayout.renderTitle(row.original) : mobileLayout.labels[mobileLayout.primary[0]] ? String(row.getValue(mobileLayout.primary[0]) ?? "") : "Record"}</span><span className="shrink-0">{flexRender(statusCell.column.columnDef.cell, statusCell.getContext())}</span></div>}
               <dl className="grid grid-cols-1 gap-3">{mobileLayout.primary.filter(id => id !== "status" && !(statusCell && id === mobileLayout.primary[0])).map(id => cells.find(cell => cell.column.id === id)).filter(cell => !!cell).map(field)}</dl>
-              {extra.length > 0 && <details><summary className="cursor-pointer py-3 text-sm font-medium">More details</summary><dl className="grid gap-3">{extra.map(field)}</dl></details>}
+              {extra.length > 0 && <details><summary className="cursor-pointer py-3 text-sm font-medium">{mobileLayout.detailsLabel ?? "More details"}</summary><dl className="grid gap-3">{extra.map(field)}</dl></details>}
               <div className="flex flex-wrap gap-2 border-t pt-3">{onRowClick && <Button variant="outline" onClick={() => onRowClick(row.original)}>View details</Button>}{cells.filter(cell => cell.column.id === "actions").map(cell => <div key={cell.id} className="mobile-record-actions">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>)}</div>
             </article>;
           })}
@@ -388,16 +402,21 @@ export function EntityTable<TData>({
             <TableHeader>
               {table.getHeaderGroups().map((hg) => (
                 <TableRow key={hg.id} className="border-b border-border">
-                  {hg.headers.map((header) => (
-                    <TableHead key={header.id} className="font-semibold">
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
-                    </TableHead>
-                  ))}
+                  {hg.headers.map((header) => {
+                    const label = header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext());
+                    const canSort = sortableHeaders && !header.isPlaceholder && header.column.getCanSort();
+                    const direction = canSort ? header.column.getIsSorted() : false;
+                    return (
+                      <TableHead key={header.id} className="font-semibold" aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : undefined}>
+                        {canSort ? (
+                          <Button type="button" variant="ghost" size="sm" className="h-auto gap-1.5 whitespace-normal px-0 py-2 text-left font-semibold" onClick={() => header.column.toggleSorting()}>
+                            {label}
+                            {direction === "asc" ? <ArrowUp aria-hidden="true" /> : direction === "desc" ? <ArrowDown aria-hidden="true" /> : <ArrowUpDown aria-hidden="true" />}
+                          </Button>
+                        ) : label}
+                      </TableHead>
+                    );
+                  })}
                 </TableRow>
               ))}
             </TableHeader>
@@ -434,7 +453,7 @@ export function EntityTable<TData>({
                     colSpan={allColumns.length}
                     className="h-24 text-center text-muted-foreground"
                   >
-                    No results found.
+                    {emptyState}
                   </TableCell>
                 </TableRow>
               )}

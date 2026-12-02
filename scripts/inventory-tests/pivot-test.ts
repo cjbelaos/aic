@@ -4,7 +4,7 @@
 // counted warehouses only; rows for warehouses outside the shown list are ignored.
 
 import assert from "node:assert/strict";
-import { pivotStock, warehouseSortValue, type StockRow } from "../../src/lib/inventory/pivot.ts";
+import { hasStockOnHand, matchesStockSearch, pivotStock, warehouseSortValue, type StockRow } from "../../src/lib/inventory/pivot.ts";
 
 function row(warehouseId: string, productId: string, onHand: number, available: number, counted = true): StockRow {
   return {
@@ -53,5 +53,21 @@ assert.equal(x[0].totalOnHand, 5);
 assert.equal(warehouseSortValue(u[0], "W1"), 5);
 assert.equal(warehouseSortValue(u[0], "W2"), undefined);
 assert.equal(warehouseSortValue(out[1], "W2"), undefined);
+
+const scoped = pivotStock([
+  row("W1", "P1", 5, 0),
+  row("W2", "P1", -8, -8),
+  row("W1", "P2", 0, 0),
+  row("W2", "P2", 8, 8),
+  row("W1", "P3", 9, 9, false),
+], ["W1", "W2"]);
+assert.deepEqual(scoped.filter((p) => hasStockOnHand(p)).map((p) => p.productId), ["P1", "P2"]);
+assert.deepEqual(scoped.filter((p) => hasStockOnHand(p, "W1")).map((p) => p.productId), ["P1"]);
+assert.deepEqual(scoped.filter((p) => hasStockOnHand(p, "W2")).map((p) => p.productId), ["P2"]);
+assert.equal(hasStockOnHand(scoped[0], "missing"), false);
+assert.deepEqual(scoped.filter((p) => matchesStockSearch(p, " C-p1 ")).map((p) => p.productId), ["P1"]);
+assert.deepEqual(scoped.filter((p) => matchesStockSearch(p, "product p2")).map((p) => p.productId), ["P2"]);
+assert.equal(matchesStockSearch(scoped[0], "consumables"), false);
+assert.equal(matchesStockSearch(scoped[0], " "), true);
 
 console.log("pivot tests passed.");
