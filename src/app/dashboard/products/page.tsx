@@ -115,7 +115,12 @@ async function exportToExcel(rows: Product[]) {
 }
 
 /* ── columns ────────────────────────────────────────────── */
-const columns: ColumnDef<Product>[] = [
+type ProductTableRow = Product & {
+  categoryName: string;
+  unitName: string;
+};
+
+const columns: ColumnDef<ProductTableRow>[] = [
   {
     id: "productCode",
     accessorKey: "code",
@@ -146,7 +151,7 @@ const columns: ColumnDef<Product>[] = [
   },
   {
     id: "categoryName",
-    accessorFn: (row) => row.category?.name || "",
+    accessorKey: "categoryName",
     header: ({ column }) => (
       <Button
         variant="ghost"
@@ -160,7 +165,7 @@ const columns: ColumnDef<Product>[] = [
   },
   {
     id: "unitName",
-    accessorFn: (row) => row.unit?.name || "",
+    accessorKey: "unitName",
     header: ({ column }) => (
       <Button
         variant="ghost"
@@ -290,6 +295,17 @@ export default function ProductsPage() {
       })),
     [productUnits],
   );
+
+  const tableData = useMemo(() => {
+    const categoryNames = new Map(productCategories.map(({ id, name }) => [id, name.trim()]));
+    const unitNames = new Map(productUnits.map(({ id, name }) => [id, name.trim()]));
+
+    return data.map((product) => ({
+      ...product,
+      categoryName: categoryNames.get(product.category.id) || "—",
+      unitName: unitNames.get(product.unit.id) || "—",
+    }));
+  }, [data, productCategories, productUnits]);
 
   const loadProducts = async () => {
     try {
@@ -652,7 +668,7 @@ export default function ProductsPage() {
       <EntityTable
         title="Products"
         columns={columns}
-        data={data}
+        data={tableData}
         loading={loading}
         onCreateNew={openCreate}
         toolbarFilters={isAdmin ? <Button variant="outline" onClick={() => setRenameOpen(true)}>Bulk rename</Button> : undefined}
