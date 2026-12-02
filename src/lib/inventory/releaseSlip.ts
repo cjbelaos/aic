@@ -21,7 +21,7 @@ export function releaseSlipHtml(
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(release.releaseNo)}</title><style>
     @page{size:A4;margin:14mm}body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:0}h1{font-size:18px;margin:0 0 4px}
     .meta{display:flex;justify-content:space-between;margin-bottom:14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin-bottom:14px}
-    .k{font-size:10px;text-transform:uppercase;color:#555}.v{font-weight:bold}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}
+    .k{font-size:11px;text-transform:uppercase;color:#555}.v{font-weight:bold}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}
     tr{page-break-inside:avoid}.r{text-align:right}.sign{display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:48px;page-break-inside:avoid}.line{border-top:1px solid #111;padding-top:4px}
   </style></head><body>
     <div class="meta"><div><h1>INTERNAL STOCK RELEASE</h1><div>${escapeHtml(release.releaseNo)}</div></div><div><div class="k">Date</div><div class="v">${escapeHtml(release.date)}</div></div></div>
