@@ -60,7 +60,7 @@ export class InventoryValidationError extends Error {
 type Actor = { userId: string; level: AccessLevel };
 type Exclude = { drNumber?: number; transferId?: string };
 
-function requireAction(actor: Actor, action: InventoryAction): void {
+export function requireAction(actor: Actor, action: InventoryAction): void {
   if (!canPerform(actor.level, action)) throw new InventoryForbiddenError("You do not have permission for this inventory action.");
 }
 
@@ -69,7 +69,7 @@ export async function loadBalances(exclude?: Exclude): Promise<{ balances: Map<s
   return { balances: computeBalances({ movements, drLines, safety, trackedProductIds: tracked, exclude }), tracked };
 }
 
-async function labels() {
+export async function labels() {
   const [products, warehouses] = await Promise.all([getProductsOnly(), getWarehouses()]);
   const productById = new Map(products.map((p) => [p.productId, p]));
   const warehouseById = new Map(warehouses.map((w) => [w.warehouseId, w]));
