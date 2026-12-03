@@ -27,8 +27,10 @@ The app is moving from Google Sheets to Supabase PostgreSQL. After this work, st
 
 | Approach | Trade-off |
 |---|---|
-| **Port inside the existing modules** (chosen) | One copy of the rules; `invoiceRepository.ts` (about 1,700 lines) gains backend branches. |
+| **Port inside the existing modules** (my call) | One copy of the rules; `invoiceRepository.ts` (about 1,700 lines) gains backend branches. |
 | Separate PostgreSQL rewrite of invoices | Cleaner file, but two copies of billing rules while production still gets fixes. |
+
+Items marked **(my call)** are decisions Chris has not made; please check them.
 
 Delivery order: Chris chose **one plan in four stages**, each pushed to staging after its tests pass (over a single release, or two plans). Tracker writes: Chris chose to **leave them for a later plan** (over a test copy of the tracker, or recording them as pending).
 
@@ -38,14 +40,14 @@ Delivery order: Chris chose **one plan in four stages**, each pushed to staging 
 - Routes that change data run through `runSave` (one transaction, signed-in actor, `requestId` replay); the browser sends a `requestId`.
 - Reads use `sheetRowsForRange` / `sheetRowsByHeaders` / `findRecordRow`; writes use `txQuery` / `upsertSheetRows`. `upsertSheetRows` silently ignores unmapped headers, so check mappings.
 - Concurrency: `pg_advisory_xact_lock(hashtext('aic:<module>'))`.
-- Anything awaited on Sheets as fire-and-forget (`void ...catch`) must be awaited on PostgreSQL, so it stays inside the transaction.
+- Fire-and-forget calls (`void ...catch`) are awaited on PostgreSQL. **(my call)** A Sales Order update and its invoice discount re-allocation share one transaction. The Customer PO reference sync and the service report link sync have callers that do not use `runSave`; each runs in its own transaction after the main write, and a failure is logged without undoing that write, as today.
 
 ## The four stages
 
 ### 1. Document handovers
 
 - Create (batch), receive, return, verify, unassign, and `ensureAutomaticDocumentHandover`.
-- `ensureAutomaticDocumentHandover` keeps its own rules. They differ from `commitDocumentWithHandover`: it still changes the holder of an entry already received by After Sales. Do not merge the two.
+- **(my call)** `ensureAutomaticDocumentHandover` keeps its own rules. They differ from `commitDocumentWithHandover`: it still changes the holder of an entry already received by After Sales. Do not merge the two.
 - `aic.document_handovers` is unique on (document_type, document_number).
 - `GET /api/document-handovers` reads `ServiceInvoices!A2:I` straight from Sheets; port it.
 
@@ -53,7 +55,8 @@ Delivery order: Chris chose **one plan in four stages**, each pushed to staging 
 
 - Create (draft and final), edit and draft promotion, category change, payment label, delete, cancel with corrected copy, manual completion and its reversal, scan upload.
 - Invoice number uniqueness and the Sales Order billing limit are checked under one lock, `aic:invoices`, shared by both invoice kinds.
-- A save whose DR holds an outdated PO or TR number corrects the DR in the same transaction, as Sheets does. Previews stay read-only.
+- **(my call)** A save whose DR holds an outdated PO or TR number corrects the DR in the same transaction, as Sheets does. Previews stay read-only.
+- Draft promotion changes the invoice's primary key (`DRAFT-…` to the paper number). The item tables have a foreign key without cascade, so in the same transaction: remove the draft's item rows, rename the header, insert the items under the new number, and update the original invoice's `replacementInvoiceNo` when it is a corrected copy. **(my call)** `service_reports.service_invoice_no` and Sales Order fulfillments are left as the Sheets version leaves them.
 - A failed automatic handover on a sales invoice stays a warning: it rolls back only itself (nested transaction).
 - Other modules that write invoices must work too:
   - Sales Order edit: invoice discount re-allocation (`syncSalesOrderInvoiceDiscounts`). It is unguarded today, so a Sales Order edit on staging reaches for Google Sheets.
@@ -82,10 +85,11 @@ Delivery order: Chris chose **one plan in four stages**, each pushed to staging 
 | `syncServiceInvoiceToTracker` after invoice create, edit, delete, corrected copy | Not called. Tracker sync status stays empty. |
 | `POST /api/service-invoices/tracker-sync` | Refuses with a clear message. |
 | `prepareProformaTrackerWrite` | Not called. |
-| Sales Order Tracker: Sales Order save and rename resync | Not called. **My addition:** it is a different tracker from the one you chose to defer, but the same reasoning applies. |
+| Sales Order Tracker: Sales Order save and rename resync | Not called. **(my call)** It is a different tracker from the one Chris chose to defer. |
+| `POST /api/service-invoices/test-duplicate-items` (fills the Google invoice template) | Refuses. |
 | Invoice scan upload (folder IDs fixed in code) | Uses `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID` / `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`; refuses if unset. |
 | Proforma file upload | Requires `PROFORMA_DRIVE_FOLDER_ID`; never searches for or creates a folder. |
-| Replacing any scan or file (invoice, proforma, DR) | Always creates a new file; never renames or overwrites the previous one, which may be a live file on an imported record. |
+| Replacing any scan or file (invoice, proforma, and the already-working DR upload) | **(my call)** Always creates a new file; never renames or overwrites the previous one, which may be a live file on an imported record. |
 
 ## What Chris provides
 
@@ -96,7 +100,7 @@ Delivery order: Chris chose **one plan in four stages**, each pushed to staging 
 
 - A PostgreSQL test per stage, through `scripts/lib/ts-harness.cjs` (refuses Google), in rolled-back transactions: each save, its failure rollback, a replayed `requestId`, and the staging gates.
 - The zero-Sheets test ends with no remaining routes.
-- Staging is re-imported before the first full run (DRs 4132 to 4134 made on staging fail the leftover-row check) and after stage 4's migration.
+- Staging is re-imported before each stage's full test run, because records made while trying the app on staging fail the leftover-row checks. Stage 4 also re-imports after its migration.
 - After each stage's push, Chris tries that stage on `aic-staging`.
 
 ## Left to the builder
