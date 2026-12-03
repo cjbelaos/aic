@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/lib/auth/session";
 import { createDocumentHandovers } from "@/lib/documentHandoverSheets";
+import { runSave } from "@/lib/db/routeTransaction";
 import { CreateDocumentHandoverInput } from "@/types/documentHandover";
 
 /**
@@ -22,13 +23,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const created = await createDocumentHandovers(
-      handovers,
-      session.userId,
-      session.fullName,
-    );
-
-    return NextResponse.json(created, { status: 201 });
+    return await runSave(session.userId, "handover.create", body, async () => {
+      const created = await createDocumentHandovers(
+        handovers,
+        session.userId,
+        session.fullName,
+      );
+      return NextResponse.json(created, { status: 201 });
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to create handovers.";

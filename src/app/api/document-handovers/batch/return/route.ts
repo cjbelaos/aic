@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { runSave } from "@/lib/db/routeTransaction";
 import { requireAdminSession } from "@/lib/auth/session";
 import {
   verifyDocumentHandovers,
@@ -24,17 +25,18 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    await verifyDocumentHandovers({
-      ids,
-      actorId: session.userId,
-      actorName: session.fullName,
-      notes,
+    return await runSave(session.userId, "handover.return", body, async () => {
+      await verifyDocumentHandovers({
+        ids,
+        actorId: session.userId,
+        actorName: session.fullName,
+        notes,
+      });
+      return NextResponse.json(
+        { message: "Documents verified by Admin successfully." },
+        { status: 200 },
+      );
     });
-
-    return NextResponse.json(
-      { message: "Documents verified by Admin successfully." },
-      { status: 200 },
-    );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to return handovers.";

@@ -76,6 +76,7 @@ const PAGES = {
 
 // Record previews (/api/<route>/[id]): [route, tab whose first column is the id, route parameter].
 const DETAILS = [
+  ['document-handovers', 'DocumentHandover', 'id'],
   ['deliveries', 'DeliveryReceipts', 'id'],
   ['purchase-orders', 'PurchaseOrders', 'id'],
   ['service-invoices', 'ServiceInvoices', 'invoiceNo'],
@@ -90,7 +91,6 @@ const DETAILS = [
 
 const EXPECTED_REMAINING = new Set([
   'proforma-invoices',
-  'document-handovers',
 ]);
 const EXPECTED_AUTH_BOUNDARY = new Set([
   'reports/technician-earnings',

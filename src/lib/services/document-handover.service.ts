@@ -23,7 +23,7 @@ const documentHandoverService = {
     try {
       const response = await axios.post<DocumentHandover[]>(
         `${API_BASE_URL}/batch`,
-        { handovers },
+        { handovers, requestId: crypto.randomUUID() },
       );
       return response.data;
     } catch (error) {
@@ -34,7 +34,7 @@ const documentHandoverService = {
 
   batchReturn: async (ids: string[], notes?: string): Promise<void> => {
     try {
-      await axios.put(`${API_BASE_URL}/batch/return`, { ids, notes });
+      await axios.put(`${API_BASE_URL}/batch/return`, { ids, notes, requestId: crypto.randomUUID() });
     } catch (error) {
       console.error("Failed to batch return handovers:", error);
       throw error;
@@ -42,15 +42,15 @@ const documentHandoverService = {
   },
 
   batchReceive: async (ids: string[], notes?: string): Promise<void> => {
-    await axios.put(`${API_BASE_URL}/batch/receive`, { ids, notes });
+    await axios.put(`${API_BASE_URL}/batch/receive`, { ids, notes, requestId: crypto.randomUUID() });
   },
 
   batchVerify: async (ids: string[], notes?: string): Promise<void> => {
-    await axios.put(`${API_BASE_URL}/batch/verify`, { ids, notes });
+    await axios.put(`${API_BASE_URL}/batch/verify`, { ids, notes, requestId: crypto.randomUUID() });
   },
 
   batchUnassign: async (ids: string[], notes?: string): Promise<void> => {
-    await axios.put(`${API_BASE_URL}/batch/unassign`, { ids, notes });
+    await axios.put(`${API_BASE_URL}/batch/unassign`, { ids, notes, requestId: crypto.randomUUID() });
   },
 
   getStats: async (): Promise<{

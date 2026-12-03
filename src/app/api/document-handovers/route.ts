@@ -6,6 +6,8 @@ import {
 import { getDocumentHandovers } from "@/lib/documentHandoverSheets";
 import { isAfterSalesDocumentReceiver } from "@/lib/documentHandoverWorkflow";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { annotateInvoiceStatuses } from "@/lib/documentTrackerNotes";
 
 /**
@@ -41,10 +43,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (filter !== "stats" && handovers.some(h => h.documentType === "service_invoice")) {
-      const sheets = await getSheetsClient();
-      const spreadsheetId = await getDatabaseSpreadsheetId();
-      const invoices = await sheets.spreadsheets.values.get({ spreadsheetId, range: "ServiceInvoices!A2:I" });
-      handovers = annotateInvoiceStatuses(handovers, invoices.data.values ?? []);
+      const range = "ServiceInvoices!A2:I";
+      const rows = isPostgresBackend()
+        ? await sheetRowsForRange(range)
+        : (await (await getSheetsClient()).spreadsheets.values.get({ spreadsheetId: await getDatabaseSpreadsheetId(), range })).data.values ?? [];
+      handovers = annotateInvoiceStatuses(handovers, rows);
     }
 
     let data;

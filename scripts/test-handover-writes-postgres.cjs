@@ -5,7 +5,12 @@ const assert = require('node:assert/strict');
 const { createHarness, usePostgresStaging, closePool, run } = require('./lib/ts-harness.cjs');
 
 if (!usePostgresStaging()) { console.log('SKIP handover-writes-postgres: no STAGING_APP_DATABASE_URL'); process.exit(0); }
-const h = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined }) } });
+const cookieJar = new Map();
+class NextResponse { static json(body, init = {}) { return new Response(JSON.stringify(body), { status: init.status ?? 200, headers: { 'content-type': 'application/json' } }); } }
+const h = createHarness({
+  'next/headers': { cookies: async () => ({ get: (n) => (cookieJar.has(n) ? { value: cookieJar.get(n) } : undefined), set: () => {}, delete: () => {} }) },
+  'next/server': { NextResponse },
+});
 const db = h.load('src/lib/db/postgres.ts');
 const sheet = h.load('src/lib/documentHandoverSheets.ts');
 const { DOCUMENT_RECEIVE_AND_VERIFY_USER_ID } = h.load('src/lib/documentHandoverWorkflow.ts');
@@ -122,5 +127,16 @@ run('handover-writes-postgres', [
     await sheet.unassignDocumentHandovers(workflow([a.id, b.id], users[1].user_id));
     assert.deepEqual([(await rows(A))[0].status, (await rows(A))[0].unassigned_by], ['unassigned', users[1].user_id]);
     assert.equal((await rows(B))[0].status, 'returned');
+  })],
+  ['the batch route creates the entries once when a request is repeated', inRolledBack(async () => {
+    const [admin] = await db.dbQuery("select user_id, username, full_name from aic.users where user_role_id = 1 and coalesce(full_name, '') <> '' order by source_row limit 1");
+    cookieJar.set('aic_session', h.load('src/lib/auth/session.ts').createSessionToken({ userId: admin.user_id, username: admin.username, email: '', userRoleId: 1, departmentId: 0, positionId: 0, fullName: admin.full_name }));
+    const route = h.load('src/app/api/document-handovers/batch/route.ts');
+    const body = JSON.stringify({ handovers: [input(A)], requestId: require('node:crypto').randomUUID() });
+    const send = async () => { const res = await route.POST(new Request('http://t/api/document-handovers/batch', { method: 'POST', body })); return [res.status, await res.json()]; };
+    const first = await send();
+    assert.equal(first[0], 201, JSON.stringify(first[1]));
+    assert.deepEqual(await send(), first);
+    assert.equal((await rows(A)).length, 1);
   })],
 ]).finally(closePool);
