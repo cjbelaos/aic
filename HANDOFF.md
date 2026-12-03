@@ -7,7 +7,7 @@
 - Reads started together inside a save now take turns on the transaction's connection (`dbQuery`).
 - The product-replacement migration file is renamed to `20261201054515` to match the version staging recorded.
 - Still on Sheets: `/api/proforma-invoices`, `/api/document-handovers`, bulk product rename (`/api/products/rename*`, port with the invoices plan since it renames proformas). Google side effects (PDF/Drive) need the outbox.
-- Next: re-import staging from a fresh read-only snapshot, then Chris checks DR saving. If the snapshot has `ProductRenames`/`ProductRenameRows` tabs, map or skip them in `schema-map.mjs` before `import.mjs`. `StockReleases` is mapped.
+- Pushed (`da4c26b`) and staging re-imported from `tmp/migration/snapshot-20261203` (79 tables, 15,308 rows; verify-import and reconcile pass; all 43 suites pass with that snapshot for parity; next DR 4132). Next: Chris checks DR saving on staging, then the invoices plan (include bulk product rename and document handovers) and quotations. If a later snapshot has `ProductRenames`/`ProductRenameRows` tabs, map or skip them before `import.mjs`.
 
 ## Update 2026-12-01
 
