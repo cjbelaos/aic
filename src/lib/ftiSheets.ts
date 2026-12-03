@@ -10,7 +10,6 @@ import {
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
 import { getUsers } from "@/lib/userSheets";
 import { getCompanies } from "@/lib/companySheets";
-import { EXPRESSWAY_GROUPS } from "@/lib/tollMatrix";
 import type {
   FTIRequest,
   FTIDetails,
@@ -44,7 +43,6 @@ const RANGE_LEGS = `${FTI_LEGS_SHEET}!A2:I`; // A=legId, B=detailId, C=controlNo
 const RANGE_SEGMENTS = `${FTI_SEGMENTS_SHEET}!A2:H`; // A=segmentId, B=legId, C=detailId, D=controlNo, E=group, F=entryGate, G=exitGate, H=tollFee
 const RANGE_USER_FUEL = `${USER_FUEL_PER_KM_SHEET}!A2:B`; // A=userId, B=KmPerLiter
 
-const TOLL_MATRIX_SHEET = "Toll Matrix Table";
 
 const DEFAULT_KM_PER_LITER = 12;
 
@@ -1371,66 +1369,7 @@ export async function getCompanyList(): Promise<
 
 // ── Toll Matrix ──
 
-export async function getExpresswayGroups(): Promise<
-  { name: string; gates: string[] }[]
-> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: `${TOLL_MATRIX_SHEET}!A:A`,
-  });
-  const rows = res.data.values || [];
-
-  return EXPRESSWAY_GROUPS.map(({ name, startRow, endRow }) => {
-    const gates: string[] = [];
-    for (let i = startRow - 1; i < Math.min(endRow, rows.length); i++) {
-      const gate = (rows[i]?.[0] || "").toString().trim();
-      if (gate) gates.push(gate);
-    }
-    return { name, gates };
-  }).filter((g) => g.gates.length > 0);
-}
-
-export async function getTollMatrix(): Promise<{
-  gates: string[];
-  matrix: number[][];
-}> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: TOLL_MATRIX_SHEET,
-  });
-  const rows = res.data.values || [];
-  if (rows.length < 2) {
-    return { gates: [], matrix: [] };
-  }
-
-  const gates = rows[0]
-    .slice(1)
-    .map((g) => g.toString().trim())
-    .filter(Boolean);
-  const gatesLower = gates.map((g) => g.toLowerCase());
-
-  const matrix: number[][] = [];
-  for (let i = 1; i < rows.length; i++) {
-    const row = rows[i];
-    const gateName = (row[0] || "").toString().trim();
-    const gateIndex = gatesLower.indexOf(gateName.toLowerCase());
-    if (gateIndex === -1) continue;
-
-    const rowValues: number[] = [];
-    for (let j = 0; j < gates.length; j++) {
-      const cellVal = row[j + 1];
-      const num = parseFloat(cellVal?.toString().trim() || "0");
-      rowValues.push(isNaN(num) ? 0 : num);
-    }
-    matrix[gateIndex] = rowValues;
-  }
-
-  return { gates, matrix };
-}
+export { getExpresswayGroups, getTollMatrix } from "@/lib/tollMatrix";
 
 // ── Bulk High-Performance Fetcher ──
 

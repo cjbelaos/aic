@@ -12,8 +12,12 @@ export const EXPRESSWAY_GROUPS: {
   { name: "SLEX", startRow: 44, endRow: 59 },
   { name: "STARTOLL", startRow: 59, endRow: 66 },
   { name: "CAVITEX", startRow: 67, endRow: 70 },
-  { name: "CALAX", startRow: 71, endRow: 76 },
+  { name: "CALAX", startRow: 71, endRow: 77 },
 ];
+
+/** One spelling per gate: the sheet's header row and column A do not always space a name alike. */
+const gateName = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+const gateKey = (value: unknown) => gateName(value).toLowerCase();
 
 /**
  * Fetch gates grouped by expressway from the Toll Matrix Table in the Database spreadsheet.
@@ -32,7 +36,7 @@ export async function getExpresswayGroups(): Promise<
   return EXPRESSWAY_GROUPS.map(({ name, startRow, endRow }) => {
     const gates: string[] = [];
     for (let i = startRow - 1; i < Math.min(endRow, rows.length); i++) {
-      const gate = (rows[i]?.[0] || "").toString().trim();
+      const gate = gateName(rows[i]?.[0]);
       if (gate) gates.push(gate);
     }
     return { name, gates };
@@ -59,15 +63,14 @@ export async function getTollMatrix(): Promise<{
 
   const gates = rows[0]
     .slice(1)
-    .map((g) => g.toString().trim())
+    .map(gateName)
     .filter(Boolean);
-  const gatesLower = gates.map((g) => g.toLowerCase());
+  const gateKeys = gates.map(gateKey);
 
   const matrix: number[][] = [];
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
-    const gateName = (row[0] || "").toString().trim();
-    const gateIndex = gatesLower.indexOf(gateName.toLowerCase());
+    const gateIndex = gateKeys.indexOf(gateKey(row[0]));
     if (gateIndex === -1) continue;
 
     const rowValues: number[] = [];
@@ -96,9 +99,9 @@ export function findShortestTollFee(
   exit: string,
 ): number {
   const { gates, matrix } = graph;
-  const gatesLower = gates.map((g) => g.toLowerCase());
-  const startIdx = gatesLower.indexOf(entry.toLowerCase());
-  const endIdx = gatesLower.indexOf(exit.toLowerCase());
+  const gateKeys = gates.map(gateKey);
+  const startIdx = gateKeys.indexOf(gateKey(entry));
+  const endIdx = gateKeys.indexOf(gateKey(exit));
 
   if (startIdx === -1 || endIdx === -1) return 0;
   if (startIdx === endIdx) return 0;
