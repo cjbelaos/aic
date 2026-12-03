@@ -9,7 +9,7 @@ import { formatSerialCell, parseSerialCell } from "@/lib/deliverySerials";
 import { getDeliveryItems } from "@/lib/transactionItemSheets";
 import { getProductsOnly } from "@/lib/productSheets";
 import { getProductCategories } from "@/lib/productReferenceSheets";
-import type { DrStockLine, MovementType, SafetyStockRow, StockMovement } from "@/lib/inventory/domain";
+import { parseSourceType, type DrStockLine, type MovementType, type SafetyStockRow, type StockMovement } from "@/lib/inventory/domain";
 
 // Sheets layer for the inventory tabs (database spreadsheet). Header row 1, data from row 2.
 // StockMovements    A:O MovementId | Date | WarehouseId | ProductId | Qty | Type | SourceType | SourceId | ReferenceNo | Note | Status | CreatedBy | CreatedAt | UpdatedBy | UpdatedAt
@@ -21,12 +21,14 @@ export const MOVEMENTS_SHEET = "StockMovements";
 export const TRANSFERS_SHEET = "StockTransfers";
 export const TRANSFER_ITEMS_SHEET = "StockTransferItems";
 export const SAFETY_SHEET = "SafetyStock";
+export const RELEASES_SHEET = "StockReleases";
 
 export const INVENTORY_SHEET_HEADERS: Record<string, string[]> = {
   [MOVEMENTS_SHEET]: ["MovementId", "Date", "WarehouseId", "ProductId", "Qty", "Type", "SourceType", "SourceId", "ReferenceNo", "Note", "Status", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
   [TRANSFERS_SHEET]: ["TransferId", "TransferNo", "Date", "FromWarehouseId", "ToWarehouseId", "Status", "PreparedBy", "Note", "ApprovedBy", "ApprovedAt", "ApprovalNote", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
   [TRANSFER_ITEMS_SHEET]: ["TransferId", "ProductId", "Qty", "SerialNumbers"],
   [SAFETY_SHEET]: ["WarehouseId", "ProductId", "Qty", "UpdatedBy", "UpdatedAt"],
+  [RELEASES_SHEET]: ["ReleaseId", "ReleaseNo", "Date", "WarehouseId", "TechnicianUserId", "TechnicianName", "Purpose", "CompanyId", "DrNumber", "Note", "Status", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
 };
 
 const NOT_SET_UP = "Inventory sheets are not set up. Run npm run setup:inventory -- --apply.";
@@ -52,13 +54,13 @@ export interface StockTransfer {
 
 const text = (value: unknown) => String(value ?? "").trim();
 
-async function client() {
+export async function client() {
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   return { sheets, spreadsheetId };
 }
 
-async function readRows(range: string): Promise<unknown[][]> {
+export async function readRows(range: string): Promise<unknown[][]> {
   if (isPostgresBackend()) return sheetRowsForRange(range);
   const { sheets, spreadsheetId } = await client();
   try {
@@ -70,7 +72,7 @@ async function readRows(range: string): Promise<unknown[][]> {
   }
 }
 
-async function guardWrite<T>(work: () => Promise<T>): Promise<T> {
+export async function guardWrite<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -87,7 +89,7 @@ function rowToMovement(row: unknown[]): StockMovement {
     productId: text(row[3]),
     qty: parseSheetNumber(row[4]),
     type: text(row[5]).toUpperCase() as MovementType,
-    sourceType: text(row[6]).toUpperCase() === "TRANSFER" ? "TRANSFER" : "ENTRY",
+    sourceType: parseSourceType(text(row[6])),
     sourceId: text(row[7]),
     referenceNo: text(row[8]),
     note: text(row[9]),

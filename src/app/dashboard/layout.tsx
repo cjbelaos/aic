@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { AppSidebar } from "@/components/app-sidebar";
@@ -17,17 +18,19 @@ export default function DashboardLayout({
     <SidebarProvider>
       <AuthGuard>
         <div className="flex min-h-screen w-full bg-background">
-          <AppSidebar />
+          <Suspense fallback={null}>
+            <AppSidebar />
+          </Suspense>
 
           {/* Added min-w-0 to prevent the flex item from expanding beyond its boundary container */}
           <div className="flex min-h-screen flex-1 min-w-0 flex-col overflow-hidden">
             {/* ── Top header bar ─────────────────────────────── */}
-            <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 flex-shrink-0">
-              <div className="flex h-14 items-center gap-3 px-4">
+            <header className="sticky top-0 z-20 h-14 shrink-0 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+              <div className="flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-4">
                 {/* Left: sidebar trigger + page title */}
                 <SidebarTrigger className="-ml-1" />
                 <Separator orientation="vertical" className="h-5 data-vertical:self-center" />
-                <div>
+                <div className="min-w-0">
                   <DashboardPageTitle />
                 </div>
 

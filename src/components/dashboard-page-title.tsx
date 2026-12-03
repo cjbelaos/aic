@@ -31,5 +31,5 @@ export function DashboardPageTitle() {
   // A record ID is never a useful title: fall back to its section.
   const segment = [...segments].reverse().find((part) => !ID_SEGMENT.test(part)) ?? "dashboard";
   const title = override?.path === path ? override.title : titleFor(segment);
-  return <p className={`text-sm font-semibold break-words ${override?.path === path ? "" : "capitalize"}`}>{title}</p>;
+  return <p className={`line-clamp-2 text-sm font-semibold break-words ${override?.path === path ? "" : "capitalize"}`}>{title}</p>;
 }

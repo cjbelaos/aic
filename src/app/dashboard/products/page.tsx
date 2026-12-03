@@ -22,6 +22,7 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ProductDetailDrawer } from "@/components/product-detail-drawer";
 import { ProductReplacementDialog } from "@/components/product-replacement-dialog";
+import { ProductRenameDialog } from "@/components/product-rename-dialog";
 import { isStoredUserAdmin } from "@/lib/services/product-replacement.service";
 
 // Services
@@ -114,7 +115,12 @@ async function exportToExcel(rows: Product[]) {
 }
 
 /* ── columns ────────────────────────────────────────────── */
-const columns: ColumnDef<Product>[] = [
+type ProductTableRow = Product & {
+  categoryName: string;
+  unitName: string;
+};
+
+const columns: ColumnDef<ProductTableRow>[] = [
   {
     id: "productCode",
     accessorKey: "code",
@@ -145,7 +151,7 @@ const columns: ColumnDef<Product>[] = [
   },
   {
     id: "categoryName",
-    accessorFn: (row) => row.category?.name || "",
+    accessorKey: "categoryName",
     header: ({ column }) => (
       <Button
         variant="ghost"
@@ -159,7 +165,7 @@ const columns: ColumnDef<Product>[] = [
   },
   {
     id: "unitName",
-    accessorFn: (row) => row.unit?.name || "",
+    accessorKey: "unitName",
     header: ({ column }) => (
       <Button
         variant="ghost"
@@ -255,6 +261,7 @@ export default function ProductsPage() {
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [detailTarget, setDetailTarget] = useState<Product | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
   const isAdmin = useSyncExternalStore(subscribeNoop, isStoredUserAdmin, () => false);
   const [suppliers, setSuppliers] = useState<Company[]>([]);
   const [productUnits, setProductUnits] = useState<ProductUnit[]>([]);
@@ -288,6 +295,17 @@ export default function ProductsPage() {
       })),
     [productUnits],
   );
+
+  const tableData = useMemo(() => {
+    const categoryNames = new Map(productCategories.map(({ id, name }) => [id, name.trim()]));
+    const unitNames = new Map(productUnits.map(({ id, name }) => [id, name.trim()]));
+
+    return data.map((product) => ({
+      ...product,
+      categoryName: categoryNames.get(product.category.id) || "—",
+      unitName: unitNames.get(product.unit.id) || "—",
+    }));
+  }, [data, productCategories, productUnits]);
 
   const loadProducts = async () => {
     try {
@@ -650,9 +668,10 @@ export default function ProductsPage() {
       <EntityTable
         title="Products"
         columns={columns}
-        data={data}
+        data={tableData}
         loading={loading}
         onCreateNew={openCreate}
+        toolbarFilters={isAdmin ? <Button variant="outline" onClick={() => setRenameOpen(true)}>Bulk rename</Button> : undefined}
         onEdit={openEdit}
         onDelete={(row) => setDeleteTarget(row)}
         onExport={() => exportToExcel(data)}
@@ -832,6 +851,7 @@ export default function ProductsPage() {
         </DialogContent>
       </Dialog>
 
+      <ProductRenameDialog open={isAdmin && renameOpen} onClose={() => setRenameOpen(false)} onDone={() => { void loadProducts(); }} />
       <ProductReplacementDialog
         open={isAdmin && !!deleteTarget}
         source={deleteTarget ? { productId: deleteTarget.productId ?? deleteTarget.id, code: deleteTarget.code, name: deleteTarget.name } : null}

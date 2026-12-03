@@ -92,13 +92,15 @@ export function WarehouseSelect({ value, onChange, warehouses, disabled, label =
 }
 
 /** One line's stock status: "8 on hand · 4 safety · 4 available", in red when blocked. */
-export function StockLineHint({ check, productId, warehouseId, warehouseName, productName }: {
+export function StockLineHint({ check, productId, warehouseId, warehouseName, productName, safetyMode = "approval" }: {
   check: StockCheck | null;
   productId: string;
   /** Match the check line for this warehouse; omitted = the product's first line. */
   warehouseId?: string;
   warehouseName: string;
   productName: string;
+  /** "warn" for documents that save without approval (stock releases). */
+  safetyMode?: "approval" | "warn";
 }) {
   const skipped = check?.skipped?.find((l) => l.productId === productId && (!warehouseId || l.warehouseId === warehouseId));
   if (skipped) return <p className="text-xs text-muted-foreground">Not deducted (before stock count {skipped.openingDate})</p>;
@@ -114,23 +116,24 @@ export function StockLineHint({ check, productId, warehouseId, warehouseName, pr
   return (
     <p className={line.result === "needs_approval" ? "text-xs text-amber-600 dark:text-amber-400" : "text-xs text-muted-foreground"}>
       {line.onHand} on hand · {line.safetyStock} safety · {line.available} available
-      {line.result === "needs_approval" ? ` · needs approval (uses ${line.safetyUsed} of ${line.safetyStock} safety stock)` : ""}
+      {line.result !== "needs_approval" ? "" : safetyMode === "warn" ? ` · uses ${line.safetyUsed} of ${line.safetyStock} safety stock` : ` · needs approval (uses ${line.safetyUsed} of ${line.safetyStock} safety stock)`}
     </p>
   );
 }
 
 /** Notice for DR parts that won't deduct stock because the DR date is before their stock count. */
-export function SkippedStockNotice({ check, warehouseName, productName }: {
+export function SkippedStockNotice({ check, warehouseName, productName, documentLabel = "DR" }: {
   check: StockCheck | null;
   warehouseName: (id: string) => string;
   productName: (id: string) => string;
+  documentLabel?: string;
 }) {
   const skipped = check?.skipped ?? [];
   if (!skipped.length) return null;
   return (
     <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
       <p className="font-medium">
-        {skipped.length} item{skipped.length === 1 ? "" : "s"} won&apos;t be deducted from stock — DR date is before the stock count date.
+        {skipped.length} item{skipped.length === 1 ? "" : "s"} won&apos;t be deducted from stock — {documentLabel} date is before the stock count date.
       </p>
       <ul className="mt-1 list-disc pl-4">
         {skipped.map((l) => (

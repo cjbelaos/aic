@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Download, Loader2, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,34 +17,36 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { canPerform, type AccessLevel, type EntryType, type HistoryRow } from "@/lib/inventory/domain";
 import { exportStockMovements } from "@/lib/inventory/export";
-import { pivotStock, warehouseSortValue, type ProductRow, type StockRow } from "@/lib/inventory/pivot";
+import { hasStockOnHand, matchesStockSearch, pivotStock, warehouseSortValue, type ProductRow, type StockRow } from "@/lib/inventory/pivot";
 
 const NEG_ON_HAND = "font-semibold text-destructive";
 const NEG_AVAILABLE = "text-amber-600 dark:text-amber-400";
 
 /** One warehouse cell: on hand over available, or a prompt to count. */
 function WarehouseCell({ cell, onOpen }: { cell: StockRow | undefined; onOpen: (row: StockRow) => void }) {
-  if (!cell) return <span className="text-muted-foreground">—</span>;
+  if (!cell) return <span className="text-muted-foreground">Not counted</span>;
   const counted = Boolean(cell.openingDate);
+  const balance = counted ? `${cell.onHand} on hand, ${cell.available} available` : "Not counted";
   return (
     <Button
+      type="button"
       variant="ghost"
       size="sm"
-      className="h-auto flex-col items-start gap-0 px-2 py-1"
-      title={`Open ${cell.warehouseName}`}
+      className="h-auto max-w-full gap-2 whitespace-normal px-2 py-1 text-left"
+      aria-label={`${balance}. View details for ${cell.productName} (${cell.productCode}) at ${cell.warehouseName}`}
       onClick={(event) => { event.stopPropagation(); onOpen(cell); }}
     >
-      {counted ? (
-        <>
-          <span className={`tabular-nums ${cell.onHand < 0 ? NEG_ON_HAND : ""}`}>{cell.onHand}</span>
-          <span className={`text-xs font-normal tabular-nums ${cell.available < 0 ? NEG_AVAILABLE : "text-muted-foreground"}`}>avl {cell.available}</span>
-        </>
-      ) : (
-        <>
-          <span className="text-muted-foreground">—</span>
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal">count</Badge>
-        </>
-      )}
+      <span className="flex flex-col">
+        {counted ? (
+          <>
+            <span className={`tabular-nums ${cell.onHand < 0 ? NEG_ON_HAND : ""}`}>{cell.onHand} on hand</span>
+            <span className={`text-xs font-normal tabular-nums ${cell.available < 0 ? NEG_AVAILABLE : "text-muted-foreground"}`}>{cell.available} available</span>
+          </>
+        ) : (
+          <span className="underline underline-offset-2">Not counted</span>
+        )}
+      </span>
+      <ChevronRight aria-hidden="true" className="shrink-0 text-muted-foreground" />
     </Button>
   );
 }
@@ -63,6 +65,7 @@ const TYPE_LABEL: Record<string, string> = {
   ADJUSTMENT: "Adjustment",
   TRANSFER_OUT: "Transfer out",
   TRANSFER_IN: "Transfer in",
+  RELEASE: "Release",
   DR: "Delivery",
 };
 
@@ -81,8 +84,11 @@ export default function InventoryPage() {
   const [trackedProducts, setTrackedProducts] = useState<{ productId: string; productCode: string; productName: string }[]>([]);
   const [level, setLevel] = useState<AccessLevel>("view");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [warehouseFilter, setWarehouseFilter] = useState("all");
+  const [inStockOnly, setInStockOnly] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [search, setSearch] = useState("");
 
   /* Side panel for one product at one warehouse; the row is derived so it tracks reloads. */
   const [panelKey, setPanelKey] = useState<{ warehouseId: string; productId: string } | null>(null);
@@ -120,8 +126,12 @@ export default function InventoryPage() {
         setRows(data.rows);
         setWarehouses(data.warehouses);
         setLevel(data.level);
+        setLoadError(false);
       })
-      .catch((error) => toast.error(error instanceof Error ? error.message : "Failed to load inventory."))
+      .catch((error) => {
+        setLoadError(true);
+        toast.error(error instanceof Error ? error.message : "Failed to load inventory.");
+      })
       .finally(() => setLoading(false)),
     [],
   );
@@ -289,9 +299,35 @@ export default function InventoryPage() {
     [trackedProducts],
   );
   const products = useMemo(() => pivotStock(rows, warehouses.map((w) => w.warehouseId)), [rows, warehouses]);
-  // The warehouse filter now narrows columns, not rows.
-  const shownWarehouses = warehouseFilter === "all" ? warehouses : warehouses.filter((w) => w.warehouseId === warehouseFilter);
-  const visible = products.filter((p) => categoryFilter === "all" || p.categoryName === categoryFilter);
+  const allWarehouses = warehouseFilter === "all";
+  const shownWarehouses = allWarehouses ? warehouses : warehouses.filter((w) => w.warehouseId === warehouseFilter);
+  const warehouseName = allWarehouses ? "all warehouses" : shownWarehouses[0]?.name ?? "the selected warehouse";
+  const hasSearchOrCategory = search.trim() !== "" || categoryFilter !== "all";
+  const visible = useMemo(() => products.filter((p) =>
+    (categoryFilter === "all" || p.categoryName === categoryFilter) &&
+    (!inStockOnly || hasStockOnHand(p, allWarehouses ? undefined : warehouseFilter)) &&
+    matchesStockSearch(p, search),
+  ), [products, categoryFilter, inStockOnly, allWarehouses, warehouseFilter, search]);
+
+  const totalColumn: ColumnDef<ProductRow> = {
+    id: "total",
+    header: "Total across warehouses",
+    accessorFn: (p) => Object.values(p.cells).some((cell) => cell?.openingDate) ? p.totalOnHand : undefined,
+    sortUndefined: "last",
+    cell: ({ row }) => {
+      const product = row.original;
+      const counted = warehouses.filter((w) => product.cells[w.warehouseId]?.openingDate).length;
+      if (counted === 0) return <span className="text-muted-foreground">Not counted</span>;
+      return (
+        <div className="flex flex-col px-2">
+          {counted < warehouses.length && <span className="text-xs font-medium">Partial total</span>}
+          <span className={`font-medium tabular-nums ${product.totalOnHand < 0 ? NEG_ON_HAND : ""}`}>{product.totalOnHand} on hand</span>
+          <span className={`text-xs tabular-nums ${product.totalAvailable < 0 ? NEG_AVAILABLE : "text-muted-foreground"}`}>{product.totalAvailable} available</span>
+          {counted < warehouses.length && <span className="text-xs text-muted-foreground">Counted at {counted} of {warehouses.length} warehouses</span>}
+        </div>
+      );
+    },
+  };
 
   const columns: ColumnDef<ProductRow>[] = [
     {
@@ -312,30 +348,29 @@ export default function InventoryPage() {
       sortUndefined: "last",
       cell: ({ row }) => <WarehouseCell cell={row.original.cells[w.warehouseId]} onOpen={openPanel} />,
     })),
-    {
-      id: "total",
-      header: "Total",
-      accessorFn: (p) => p.totalOnHand,
-      cell: ({ row }) => (
-        <div className="flex flex-col px-2">
-          <span className={`font-medium tabular-nums ${row.original.totalOnHand < 0 ? NEG_ON_HAND : ""}`}>{row.original.totalOnHand}</span>
-          <span className={`text-xs tabular-nums ${row.original.totalAvailable < 0 ? NEG_AVAILABLE : "text-muted-foreground"}`}>avl {row.original.totalAvailable}</span>
-        </div>
-      ),
-    },
+    ...(allWarehouses ? [totalColumn] : []),
   ];
 
   const filters = (
     <div className="flex flex-wrap gap-2">
-      <Select value={warehouseFilter} onValueChange={setWarehouseFilter}>
-        <SelectTrigger className="w-full sm:w-48"><SelectValue placeholder="All warehouses" /></SelectTrigger>
+      <Select value={warehouseFilter} onValueChange={(value) => {
+        setWarehouseFilter(value);
+        setInStockOnly(true);
+      }}>
+        <SelectTrigger aria-label="Warehouse" className="h-auto min-h-9 w-full max-w-full whitespace-normal text-left sm:w-fit [&>[data-slot=select-value]]:line-clamp-none [&>[data-slot=select-value]]:[overflow-wrap:anywhere]">
+          <SelectValue placeholder="All warehouses" />
+        </SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All warehouses</SelectItem>
           {warehouses.map((w) => <SelectItem key={w.warehouseId} value={w.warehouseId}>{w.name}</SelectItem>)}
         </SelectContent>
       </Select>
+      <div role="group" aria-label="Stock status" className="inline-flex rounded-md border border-input p-0.5">
+        <Button type="button" size="sm" variant={inStockOnly ? "secondary" : "ghost"} aria-pressed={inStockOnly} onClick={() => setInStockOnly(true)}>In stock</Button>
+        <Button type="button" size="sm" variant={inStockOnly ? "ghost" : "secondary"} aria-pressed={!inStockOnly} onClick={() => setInStockOnly(false)}>All products</Button>
+      </div>
       <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-        <SelectTrigger className="w-full sm:w-48"><SelectValue placeholder="All categories" /></SelectTrigger>
+        <SelectTrigger aria-label="Category" className="w-full sm:w-48"><SelectValue placeholder="All categories" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All categories</SelectItem>
           {categories.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
@@ -352,8 +387,36 @@ export default function InventoryPage() {
         <EntityTable
           title="Stock on Hand"
           columns={columns}
-          data={visible}
+          data={loadError ? [] : visible}
           loading={loading}
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search by name or product code"
+          sortableHeaders
+          emptyState={(
+            <div className="space-y-2 px-2 py-3">
+              {loadError ? (
+                <>
+                  <p role="status">Stock balances could not be loaded.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    setLoading(true);
+                    void load();
+                  }}>Retry</Button>
+                </>
+              ) : (
+                <>
+                  <p role="status">No matching {inStockOnly ? "in-stock products" : "products"} in {warehouseName}.</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {hasSearchOrCategory && <Button type="button" size="sm" variant="outline" onClick={() => {
+                      setSearch("");
+                      setCategoryFilter("all");
+                    }}>Clear search and category</Button>}
+                    {inStockOnly && <Button type="button" size="sm" variant="outline" onClick={() => setInStockOnly(false)}>Show all products</Button>}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           hideTransferButtons
           toolbarFilters={filters}
           headerActions={(
@@ -366,16 +429,19 @@ export default function InventoryPage() {
           )}
           getRowId={(row) => row.productId}
           mobileLayout={{
-            primary: ["productName", "total", ...shownWarehouses.map((w) => `wh:${w.warehouseId}`)],
+            primary: allWarehouses
+              ? ["productName", "categoryName", "total"]
+              : ["productName", ...shownWarehouses.map((w) => `wh:${w.warehouseId}`)],
+            detailsLabel: allWarehouses ? "Warehouse breakdown" : undefined,
             labels: {
               productName: "Product",
               categoryName: "Category",
-              total: "Total",
+              total: "Total across warehouses",
               ...Object.fromEntries(shownWarehouses.map((w) => [`wh:${w.warehouseId}`, w.name])),
             },
           }}
         />
-        {!loading && (trackedProducts.length === 0 || warehouses.length === 0) && (
+        {!loading && !loadError && (trackedProducts.length === 0 || warehouses.length === 0) && (
           <div className="mt-4 space-y-1 text-sm text-muted-foreground">
             {trackedProducts.length === 0 && (
               <p>No products are tracked yet. Turn on &quot;Track inventory&quot; for a product category to start.</p>

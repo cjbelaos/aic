@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
+  ChevronDown,
   LayoutDashboard,
+  type LucideIcon,
   Package,
   Boxes,
   Users,
@@ -31,6 +33,7 @@ import {
   CalendarDays,
   Warehouse,
   ArrowLeftRight,
+  PackageMinus,
   BadgeCheck,
 } from "lucide-react";
 import {
@@ -46,7 +49,7 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarGroupContent,
-  SidebarFooter,
+  useSidebar,
   SidebarSeparator,
 } from "@/components/ui/sidebar";
 
@@ -98,8 +101,71 @@ function getStoredSuperAdmin(): boolean {
   }
 }
 
+type NavigationItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  children?: NavigationItem[];
+};
+
+function NavigationGroup({
+  label,
+  active,
+  route,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  route: string;
+  children: ReactNode;
+}) {
+  const { isMobile, state } = useSidebar();
+  const iconRail = !isMobile && state === "collapsed";
+  const contentId = useId();
+  const preferenceKey = `aic:sidebar:${label}`;
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(preferenceKey);
+      return saved === null ? label === "Main" : saved === "true";
+    } catch {
+      return label === "Main";
+    }
+  });
+  const [dismissedRoute, setDismissedRoute] = useState<string>();
+  if (dismissedRoute && dismissedRoute !== route) setDismissedRoute(undefined);
+  const open = expanded || (active && dismissedRoute !== route);
+
+  function toggle() {
+    setExpanded(!open);
+    setDismissedRoute(open && active ? route : undefined);
+    try {
+      window.localStorage.setItem(preferenceKey, String(!open));
+    } catch {
+      // Keep the in-memory preference when browser storage is unavailable.
+    }
+  }
+
+  return (
+    <SidebarGroup className="py-1">
+      {!iconRail && (
+        <SidebarGroupLabel asChild className="h-10 justify-between text-left hover:bg-sidebar-accent md:h-8">
+          <button type="button" aria-expanded={open} aria-controls={contentId} onClick={toggle}>
+            {label}
+            <ChevronDown className={open ? "rotate-180" : undefined} />
+          </button>
+        </SidebarGroupLabel>
+      )}
+      <SidebarGroupContent id={contentId} hidden={!open && !iconRail}>
+        <SidebarMenu>{children}</SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
 export function AppSidebar() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const { isMobile, state } = useSidebar();
   const [departmentId] = useState<number | null>(getStoredDepartmentId);
   const [roleId] = useState<number | null>(getStoredRoleId);
   const [superAdmin] = useState<boolean>(getStoredSuperAdmin);
@@ -171,629 +237,131 @@ export function AppSidebar() {
     };
   }, []);
 
-  const isItemActive = (href: string): boolean => {
-    if (href.includes("?")) {
-      const [base, query] = href.split("?");
-      return (
-        pathname === base &&
-        typeof window !== "undefined" &&
-        window.location.search === `?${query}`
-      );
-    }
-    return pathname.startsWith(href);
-  };
+
+const sections: { label: string; items: NavigationItem[] }[] = [
+    { label: "Main", items: [
+        { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+        ...(canSeeTechnicianEarnings ? [{ href: "/dashboard/technician-earnings", label: "Technician Earnings", icon: BarChart3 }] : []),
+        ...(canSeeMonthlySummary ? [{ href: "/dashboard/monthly-summary", label: "Monthly Summary", icon: TrendingUp }] : []),
+    ] },
+    { label: "Inventory", items: [
+        { href: "/dashboard/inventory", label: "Stock on Hand", icon: Warehouse },
+        { href: "/dashboard/stock-transfers", label: "Stock Transfers", icon: ArrowLeftRight },
+        { href: "/dashboard/stock-releases", label: "Stock Releases", icon: PackageMinus },
+        { href: "/dashboard/stock-approvals", label: "Stock Approvals", icon: BadgeCheck },
+        { href: "/dashboard/products", label: "Products", icon: Package },
+        { href: "/dashboard/product-categories", label: "Product Categories", icon: Ruler },
+        { href: "/dashboard/product-units", label: "Product Units", icon: Ruler },
+        { href: "/dashboard/machines", label: "Machines", icon: Cpu },
+        { href: "/dashboard/vehicles", label: "Vehicles", icon: Car },
+    ] },
+    { label: "Purchasing", items: [
+        { href: "/dashboard/purchase-requests", label: "Purchase Requests", icon: ClipboardList },
+        { href: "/dashboard/purchase-orders", label: "Purchase Orders", icon: ShoppingCart },
+        ...(isAdmin ? [{ href: "/dashboard/warehouses", label: "Warehouses", icon: Building2 }] : []),
+        { href: "/dashboard/supplier-products", label: "Supplier Products", icon: Boxes },
+        ...(isAdmin ? [{ href: "/dashboard/payment-terms", label: "Payment Terms", icon: CalendarDays }] : []),
+    ] },
+    { label: "Contacts & Parties", items: [
+        { href: "/dashboard/companies", label: "Companies", icon: Building2, children: [
+          { href: "/dashboard/companies?type=customer", label: "Customers", icon: Users },
+          { href: "/dashboard/companies?type=supplier", label: "Suppliers", icon: Building2 },
+        ] },
+        { href: "/dashboard/customer-prices", label: "Customer Prices", icon: TrendingUp },
+        { href: "/dashboard/customer-contracts", label: "Customer Contracts", icon: FileSignature },
+    ] },
+    { label: "Sales & Collections", items: [
+        { href: "/dashboard/delivery-releases", label: "Delivery Release", icon: Truck },
+        { href: "/dashboard/service-invoices", label: "Service Invoices", icon: Receipt },
+        { href: "/dashboard/sales-invoices", label: "Sales Invoices", icon: Receipt },
+        { href: "/dashboard/proforma-invoices", label: "Proforma Invoices", icon: FileText },
+        { href: "/dashboard/contract-releases", label: "Contract Releases", icon: CalendarCheck },
+        { href: "/dashboard/contract-analytics", label: "Contract Analytics", icon: BarChart3 },
+        { href: "/dashboard/collections", label: "Collections", icon: CalendarCheck },
+        { href: "/dashboard/quotations", label: "Quotations", icon: FileText },
+        { href: "/dashboard/sales-orders", label: "Sales Orders", icon: TrendingUp },
+        { href: "/dashboard/document-tracker", label: "Document Tracker", icon: ClipboardCheck },
+    ] },
+    { label: "Administration", items: [
+        { href: "/dashboard/users", label: "User Management", icon: UserCog },
+        { href: "/dashboard/user-approvers", label: "User Approvers", icon: ShieldCheck },
+        { href: "/dashboard/positions", label: "Positions", icon: BriefcaseBusiness },
+    ] },
+    { label: "Expenses", items: [
+        { href: "/dashboard/expense-liquidation", label: "Expense Liquidation", icon: Receipt },
+    ] },
+    ...(canSeeTravel ? [{ label: "Technician", items: [
+        { href: "/dashboard/field-travel-itinerary", label: "Field Technician Itinerary", icon: MapPin },
+        { href: "/dashboard/fti-summary-report", label: "FTI Summary Report", icon: BarChart3 },
+        ...(canManageFuelPrice ? [{ href: "/dashboard/fti-fuel-price", label: "Fuel Price Settings", icon: Settings }] : []),
+        { href: "/dashboard/location-addresses", label: "Location Addresses", icon: MapPin },
+    ] }] : []),
+  ];
+
+  function isCurrent(item: NavigationItem): boolean {
+    const [href, query] = item.href.split("?");
+    if (query) return pathname === href && searchParams.get("type") === query.slice("type=".length);
+    return pathname === href && !item.children?.some(isCurrent);
+  }
+
+  function isActive(item: NavigationItem): boolean {
+    return isCurrent(item) ||
+      (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+  }
+
+  const iconRail = !isMobile && state === "collapsed";
+  const activeStyle = "data-[active=true]:border-s data-[active=true]:border-sidebar-primary data-[active=true]:bg-sidebar-primary/15";
 
   return (
     <Sidebar collapsible="icon">
-      {/* ── Logo / Brand header ───────────────────────────────────── */}
-      <SidebarHeader className="border-b border-sidebar-border">
+      <SidebarHeader className="h-14 shrink-0 justify-center border-b border-sidebar-border p-0">
         <Link
           href="/dashboard"
-          className="flex items-center gap-3 px-2 py-3 hover:opacity-80 transition-opacity"
+          aria-label="AIC dashboard"
+          className="flex h-full items-center gap-2 px-3 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
         >
-          <Image
-            src="/logo.png"
-            alt="AIC Logo"
-            width={32}
-            height={32}
-            className="shrink-0 object-contain"
-          />
-          <span className="font-bold text-base leading-tight tracking-tight text-sidebar-foreground group-data-[collapsible=icon]:hidden">
-            AIC Dashboard
-          </span>
+          <Image src="/logo.png" alt="" width={28} height={28} className="shrink-0 object-contain" />
+          <span className="text-base font-bold tracking-tight group-data-[collapsible=icon]:hidden">AIC</span>
         </Link>
       </SidebarHeader>
 
-      <SidebarContent>
-        {/* ── Main ──────────────────────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Main</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === "/dashboard"}
-                  tooltip="Dashboard"
-                >
-                  <Link href="/dashboard">
-                    <LayoutDashboard />
-                    <span>Dashboard</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {canSeeTechnicianEarnings && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={isItemActive("/dashboard/technician-earnings")}
-                    tooltip="Technician Earnings vs Expenses"
-                  >
-                    <Link href="/dashboard/technician-earnings">
-                      <BarChart3 />
-                      <span>Technician Earnings</span>
+      <SidebarContent role="navigation" aria-label="Dashboard navigation">
+        {sections.map(({ label, items }, index) => (
+          <Fragment key={label}>
+            {index > 0 && <SidebarSeparator />}
+            <NavigationGroup
+              label={label}
+              active={items.some((item) => isActive(item) || item.children?.some(isActive))}
+              route={pathname}
+            >
+              {items.map((item) => (
+                <SidebarMenuItem key={item.href}>
+                  <SidebarMenuButton asChild isActive={isActive(item) || (iconRail && item.children?.some(isCurrent))} tooltip={item.label} className={activeStyle}>
+                    <Link href={item.href} aria-current={isCurrent(item) ? "page" : isActive(item) ? "location" : undefined}>
+                      <item.icon />
+                      <span>{item.label}</span>
                     </Link>
                   </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-              {canSeeMonthlySummary && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={isItemActive("/dashboard/monthly-summary")}
-                    tooltip="Monthly Profit Summary"
-                  >
-                    <Link href="/dashboard/monthly-summary">
-                      <TrendingUp />
-                      <span>Monthly Summary</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
-        {/* ── Inventory ─────────────────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Inventory</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/inventory")}
-                  tooltip="Stock on Hand"
-                >
-                  <Link href="/dashboard/inventory">
-                    <Warehouse />
-                    <span>Stock on Hand</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/stock-transfers")}
-                  tooltip="Stock Transfers"
-                >
-                  <Link href="/dashboard/stock-transfers">
-                    <ArrowLeftRight />
-                    <span>Stock Transfers</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/stock-approvals")}
-                  tooltip="Stock Approvals"
-                >
-                  <Link href="/dashboard/stock-approvals">
-                    <BadgeCheck />
-                    <span>Stock Approvals</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/products")}
-                  tooltip="Products"
-                >
-                  <Link href="/dashboard/products">
-                    <Package />
-                    <span>Products</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/product-categories")}
-                  tooltip="Product Categories"
-                >
-                  <Link href="/dashboard/product-categories">
-                    <Ruler />
-                    <span>Product Categories</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/product-units")}
-                  tooltip="Product Units"
-                >
-                  <Link href="/dashboard/product-units">
-                    <Ruler />
-                    <span>Product Units</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/machines")}
-                  tooltip="Machines"
-                >
-                  <Link href="/dashboard/machines">
-                    <Cpu />
-                    <span>Machines</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/vehicles")}
-                  tooltip="Vehicles"
-                >
-                  <Link href="/dashboard/vehicles">
-                    <Car />
-                    <span>Vehicles</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
-        {/* ── Purchasing ───────────────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Purchasing</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/purchase-requests")}
-                  tooltip="Purchase Requests"
-                >
-                  <Link href="/dashboard/purchase-requests">
-                    <ClipboardList />
-                    <span>Purchase Requests</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/purchase-orders")}
-                  tooltip="Purchase Orders"
-                >
-                  <Link href="/dashboard/purchase-orders">
-                    <ShoppingCart />
-                    <span>Purchase Orders</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {isAdmin && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={pathname.startsWith("/dashboard/warehouses")}
-                    tooltip="Warehouses"
-                  >
-                    <Link href="/dashboard/warehouses">
-                      <Building2 />
-                      <span>Warehouses</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/supplier-products")}
-                  tooltip="Supplier Products"
-                >
-                  <Link href="/dashboard/supplier-products">
-                    <Boxes />
-                    <span>Supplier Products</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {isAdmin && <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isItemActive("/dashboard/payment-terms")} tooltip="Payment Terms">
-                  <Link href="/dashboard/payment-terms"><CalendarDays /><span>Payment Terms</span></Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
-        {/* ── Contacts & Parties ───────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Contacts & Parties</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={
-                    pathname === "/dashboard/companies" &&
-                    isItemActive("/dashboard/companies")
-                  }
-                  tooltip="Companies"
-                >
-                  <Link href="/dashboard/companies">
-                    <Building2 />
-                    <span>Companies</span>
-                  </Link>
-                </SidebarMenuButton>
-                <SidebarMenuSub>
-                  <SidebarMenuSubItem>
-                    <SidebarMenuSubButton
-                      asChild
-                      isActive={isItemActive(
-                        "/dashboard/companies?type=customer",
-                      )}
-                    >
-                      <Link href="/dashboard/companies?type=customer">
-                        <Users />
-                        <span>Customers</span>
-                      </Link>
-                    </SidebarMenuSubButton>
-                  </SidebarMenuSubItem>
-                  <SidebarMenuSubItem>
-                    <SidebarMenuSubButton
-                      asChild
-                      isActive={isItemActive(
-                        "/dashboard/companies?type=supplier",
-                      )}
-                    >
-                      <Link href="/dashboard/companies?type=supplier">
-                        <Building2 />
-                        <span>Suppliers</span>
-                      </Link>
-                    </SidebarMenuSubButton>
-                  </SidebarMenuSubItem>
-                </SidebarMenuSub>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/customer-prices")}
-                  tooltip="Customer Prices"
-                >
-                  <Link href="/dashboard/customer-prices">
-                    <TrendingUp />
-                    <span>Customer Prices</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/customer-contracts")}
-                  tooltip="Customer Contracts"
-                >
-                  <Link href="/dashboard/customer-contracts">
-                    <FileSignature />
-                    <span>Customer Contracts</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
-        {/* ── Sales & Collections ─────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Sales & Collections</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/delivery-releases")}
-                  tooltip="Delivery Release"
-                >
-                  <Link href="/dashboard/delivery-releases">
-                    <Truck />
-                    <span>Delivery Release</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/service-invoices")}
-                  tooltip="Service Invoices"
-                >
-                  <Link href="/dashboard/service-invoices">
-                    <Receipt />
-                    <span>Service Invoices</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-<SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/sales-invoices")}
-                  tooltip="Sales Invoices"
-                >
-                  <Link href="/dashboard/sales-invoices">
-                    <Receipt />
-                    <span>Sales Invoices</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isItemActive("/dashboard/proforma-invoices")} tooltip="Proforma Invoices">
-                  <Link href="/dashboard/proforma-invoices"><FileText /><span>Proforma Invoices</span></Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/contract-releases")}
-                  tooltip="Contract Releases"
-                >
-                  <Link href="/dashboard/contract-releases">
-                    <CalendarCheck />
-                    <span>Contract Releases</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/contract-analytics")}
-                  tooltip="Contract Analytics"
-                >
-                  <Link href="/dashboard/contract-analytics">
-                    <BarChart3 />
-                    <span>Contract Analytics</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/collections")}
-                  tooltip="Customer Collections"
-                >
-                  <Link href="/dashboard/collections">
-                    <CalendarCheck />
-                    <span>Collections</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/quotations")}
-                  tooltip="Quotations"
-                >
-                  <Link href="/dashboard/quotations">
-                    <FileText />
-                    <span>Quotations</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/sales-orders")}
-                  tooltip="Sales Orders"
-                >
-                  <Link href="/dashboard/sales-orders">
-                    <TrendingUp />
-                    <span>Sales Orders</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/#")}
-                  tooltip="Machine Orders"
-                >
-                  <Link href="/dashboard/#">
-                    <ClipboardList />
-                    <span>Machine Orders</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isItemActive("/dashboard/document-tracker")}
-                  tooltip="Document Tracker"
-                >
-                  <Link href="/dashboard/document-tracker">
-                    <ClipboardCheck />
-                    <span>Document Tracker</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-
-        {/* ── Administration ───────────────────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Administration</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname.startsWith("/dashboard/users")}
-                  tooltip="User Management"
-                >
-                  <Link href="/dashboard/users">
-                    <UserCog />
-                    <span>User Management</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname.startsWith("/dashboard/user-approvers")}
-                  tooltip="User Approvers"
-                >
-                  <Link href="/dashboard/user-approvers">
-                    <ShieldCheck />
-                    <span>User Approvers</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname.startsWith("/dashboard/positions")}
-                  tooltip="Positions"
-                >
-                  <Link href="/dashboard/positions">
-                    <BriefcaseBusiness />
-                    <span>Positions</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarSeparator />
-        {/* ── Expenses (all departments) ──────────────────────────── */}
-        <SidebarGroup>
-          <SidebarGroupLabel>Expenses</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === "/dashboard/expense-liquidation"}
-                  tooltip="Expense Liquidation"
-                >
-                  <Link href="/dashboard/expense-liquidation">
-                    <Receipt />
-                    <span>Expense Liquidation</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        {canSeeTravel && (
-          <>
-            <SidebarSeparator />
-            {/* ── Technician (DepartmentId = 1 only) ─────────────── */}
-            <SidebarGroup>
-              <SidebarGroupLabel>Technician</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={pathname.startsWith(
-                        "/dashboard/field-travel-itinerary",
-                      )}
-                      tooltip="Field Technician Itinerary"
-                    >
-                      <Link href="/dashboard/field-travel-itinerary">
-                        <MapPin />
-                        <span>Field Technician Itinerary</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={pathname.startsWith(
-                        "/dashboard/fti-summary-report",
-                      )}
-                      tooltip="FTI Summary Report"
-                    >
-                      <Link href="/dashboard/fti-summary-report">
-                        <BarChart3 />
-                        <span>FTI Summary Report</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                  {canManageFuelPrice && (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        asChild
-                        isActive={isItemActive("/dashboard/fti-fuel-price")}
-                        tooltip="FTI Fuel Price Settings"
-                      >
-                        <Link href="/dashboard/fti-fuel-price">
-                          <Settings />
-                          <span>Fuel Price Settings</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
+                  {item.children && (
+                    <SidebarMenuSub>
+                      {item.children.map((child) => (
+                        <SidebarMenuSubItem key={child.href}>
+                          <SidebarMenuSubButton asChild isActive={isCurrent(child)} className={activeStyle}>
+                            <Link href={child.href} aria-current={isCurrent(child) ? "page" : undefined}>
+                              <child.icon />
+                              <span>{child.label}</span>
+                            </Link>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
+                      ))}
+                    </SidebarMenuSub>
                   )}
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={pathname.startsWith(
-                        "/dashboard/location-addresses",
-                      )}
-                      tooltip="Location Addresses"
-                    >
-                      <Link href="/dashboard/location-addresses">
-                        <MapPin />
-                        <span>Location Addresses</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </>
-        )}
+                </SidebarMenuItem>
+              ))}
+            </NavigationGroup>
+          </Fragment>
+        ))}
       </SidebarContent>
-
-      {/* ── Footer ───────────────────────────────────────────────── */}
-      <SidebarFooter className="border-t border-sidebar-border">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild tooltip="Settings">
-              <Link href="#">
-                <Settings />
-                <span>Settings</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
     </Sidebar>
   );
 }

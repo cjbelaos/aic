@@ -30,6 +30,7 @@ const NEW_TABS = {
   StockTransfers: ["TransferId", "TransferNo", "Date", "FromWarehouseId", "ToWarehouseId", "Status", "PreparedBy", "Note", "ApprovedBy", "ApprovedAt", "ApprovalNote", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
   StockTransferItems: ["TransferId", "ProductId", "Qty", "SerialNumbers"],
   SafetyStock: ["WarehouseId", "ProductId", "Qty", "UpdatedBy", "UpdatedAt"],
+  StockReleases: ["ReleaseId", "ReleaseNo", "Date", "WarehouseId", "TechnicianUserId", "TechnicianName", "Purpose", "CompanyId", "DrNumber", "Note", "Status", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"],
 };
 // New header cells on existing tabs: [range, expected header].
 const NEW_COLUMNS = [

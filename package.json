@@ -26,7 +26,7 @@
     "test:service-reports-postgres": "node --env-file=.env.local scripts/test-service-reports-postgres.cjs",
     "test:warehouses": "npx tsc -p scripts/warehouse-tests/tsconfig.json && node tmp/warehouse-tests/out/scripts/warehouse-tests/rules-test.js",
     "setup:inventory": "node --env-file=.env.local scripts/setup-inventory-sheets.mjs",
-    "test:inventory": "npx tsc -p scripts/inventory-tests/tsconfig.json && node tmp/inventory-tests/out/scripts/inventory-tests/run.js && node scripts/test-inventory-lock.cjs",
+    "test:inventory": "npx tsc -p scripts/inventory-tests/tsconfig.json && node tmp/inventory-tests/out/scripts/inventory-tests/run.js && node scripts/test-inventory-lock.cjs && node scripts/test-stock-releases.cjs",
     "test:purchase-requests": "npx tsc -p scripts/purchase-request-tests/tsconfig.json && node tmp/purchase-request-tests/out/scripts/purchase-request-tests/run.js",
     "test:contract-releases": "npx tsc -p scripts/contract-release-tests/tsconfig.json && node tmp/contract-release-tests/out/scripts/contract-release-tests/run.js",
     "setup:purchase-requests": "node --env-file=.env.local scripts/setup-purchase-request-sheets.mjs",
@@ -64,9 +64,9 @@
     "test:master-data-postgres": "node --env-file=.env.local scripts/test-master-data-postgres.cjs",
     "test:fti-liquidation-postgres": "node --env-file=.env.local scripts/test-fti-liquidation-postgres.cjs",
     "test:purchasing-postgres": "node --env-file=.env.local scripts/test-purchasing-postgres.cjs",
-    "test:service-reports-postgres": "node --env-file=.env.local scripts/test-service-reports-postgres.cjs",
     "test:collections-postgres": "node --env-file=.env.local scripts/test-collections-postgres.cjs",
-    "test:inventory-postgres": "node --env-file=.env.local scripts/test-inventory-postgres.cjs"
+    "test:inventory-postgres": "node --env-file=.env.local scripts/test-inventory-postgres.cjs",
+    "test:product-rename": "npx tsc -p scripts/product-rename-tests/tsconfig.json && node tmp/product-rename-tests/out/scripts/product-rename-tests/run.js"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.3.11",

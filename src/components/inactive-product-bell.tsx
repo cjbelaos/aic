@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Bell, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ProductReplacementDialog, type ReplacementSource } from "@/components/product-replacement-dialog";
 import productReplacementService, { isStoredUserAdmin } from "@/lib/services/product-replacement.service";
 import type { ProductUsage } from "@/lib/productReplacement/types";
@@ -36,22 +37,32 @@ export function InactiveProductBell() {
   }, [usages]);
 
   const documentCount = useMemo(() => new Set((usages ?? []).map((u) => `${u.documentType}:${u.documentId}`)).size, [usages]);
+  const label = documentCount === 1
+    ? "1 document uses an inactive product"
+    : documentCount > 1
+      ? `${documentCount} documents use inactive products`
+      : "Inactive product notifications";
 
   if (!isAdmin) return null;
 
   return (
     <>
       <Popover open={open} onOpenChange={(value) => { setOpen(value); if (value) void refresh(); }}>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" className="relative" aria-label={documentCount ? `${documentCount} documents use inactive products` : "Inactive product notifications"}>
-            <Bell className="h-4 w-4" />
-            {documentCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-white">
-                {documentCount > 99 ? "99+" : documentCount}
-              </span>
-            )}
-          </Button>
-        </PopoverTrigger>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon" className="relative" aria-label={label}>
+                <Bell className="h-4 w-4" />
+                {documentCount > 0 && (
+                  <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-white">
+                    {documentCount > 99 ? "99+" : documentCount}
+                  </span>
+                )}
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent hidden={open}>{label}</TooltipContent>
+        </Tooltip>
         <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] p-0">
           <div className="border-b px-4 py-3">
             <p className="text-sm font-semibold">Documents using inactive products</p>
