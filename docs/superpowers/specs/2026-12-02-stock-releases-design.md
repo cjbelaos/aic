@@ -1,7 +1,7 @@
 # Stock Releases (internal consumables to technicians) — Design
 
 Date: 2026-12-02 · Size: project
-Status: Built on feat/stock-releases (2026-12-02); browser walk-through and merge pending
+Status: Merged to main (b8c9979) and pushed (2026-12-02); deployment check and browser walk-through done (confirmed by Chris 2026-12-03)
 
 ## Intent
 
