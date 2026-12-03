@@ -23,6 +23,12 @@ const quiet = (name, action) => [name, async () => {
 const order = { salesOrderId: 'SO-ID', salesOrderNo: 'AIC-SO-TEST', orderStatus: 'CONFIRMED', customerPONo: 'PO' };
 const invoices = (kind) => load(`src/lib/${kind}InvoiceSheets.ts`);
 
+// A Drive client that only notes what reaches Google.
+const reached = [];
+const fakeDriveApi = () => ({ files: Object.fromEntries(['create', 'update', 'delete', 'get'].map((op) => [op, async () => { reached.push(op); return { data: { name: 'SI-SCANNED_x' } }; }])) });
+const driveHarness = () => createHarness({ googleapis: { google: { auth: { OAuth2: class { setCredentials() {} } }, drive: fakeDriveApi } } });
+Object.assign(process.env, { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REFRESH_TOKEN: 'x' });
+
 run('staging-google-gates', [
   quiet('Sales Order Tracker sync is skipped', () => load('src/lib/salesOrders/trackerWriter.ts').syncSalesOrderToTracker(order, [])),
   quiet('service invoice discount sync is skipped', async () => assert.deepEqual(await invoices('service').syncSalesOrderInvoiceDiscounts({ order, items: [] }), {})),
@@ -31,4 +37,28 @@ run('staging-google-gates', [
   quiet('service invoice PO/TR reference sync is skipped', () => invoices('service').syncSalesOrderServiceInvoiceReferences('SO-ID')),
   quiet('sales invoice PO/TR reference sync is skipped', () => invoices('sales').syncSalesOrderServiceInvoiceReferences('SO-ID')),
   quiet('delivery receipt reference sync is skipped', () => load('src/lib/deliverySheets.ts').syncSalesOrderDeliveryReferences('SO-ID')),
+  quiet('invoice tracker sync is skipped', async () => assert.deepEqual(await load('src/lib/serviceInvoiceTracker/sync.ts').syncServiceInvoicesToTracker(), { results: [], customersAdded: [] })),
+  quiet('replacing a scan leaves the earlier Drive file alone', async () => {
+    const touched = [];
+    const drive = { files: { get: async () => { touched.push('get'); return { data: { name: 'SI-SCANNED_x' } }; }, update: async () => { touched.push('update'); } } };
+    assert.equal(await load('src/lib/scannedCopyDrive.ts').markReplacedScan(drive, 'https://drive.google.com/file/d/abcdefghij/view'), undefined);
+    assert.deepEqual(touched, []);
+  }),
+  ['Drive clients can add files but never change or delete one', async () => {
+    reached.length = 0;
+    const drive = await driveHarness().load('src/lib/googleSheets.ts').getDriveUploadClient();
+    await assert.rejects(drive.files.update({ fileId: 'x' }), /staging/i);
+    await assert.rejects(drive.files.delete({ fileId: 'x' }), /staging/i);
+    await drive.files.create({});
+    assert.deepEqual(reached, ['create']);
+  }],
+  ['production keeps full Drive access', async () => {
+    reached.length = 0;
+    process.env.DATA_BACKEND = 'sheets';
+    try {
+      const drive = await driveHarness().load('src/lib/googleSheets.ts').getDriveUploadClient();
+      await drive.files.update({}); await drive.files.delete({});
+      assert.deepEqual(reached, ['update', 'delete']);
+    } finally { process.env.DATA_BACKEND = 'postgres'; }
+  }],
 ]);

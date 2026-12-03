@@ -19,7 +19,8 @@ export async function markReplacedScan(
   options: { onlyIfNamePrefix?: string } = {},
 ): Promise<string | undefined> {
   const fileId = link ? driveFileIdFromLink(link) : null;
-  if (!fileId) return undefined;
+  // Staging keeps the earlier file as it is: it may be the live copy of an imported record.
+  if (!fileId || process.env.DATA_BACKEND === "postgres") return undefined;
   try {
     const file = await drive.files.get({ fileId, fields: "name,trashed", supportsAllDrives: true });
     const name = file.data.name || "";

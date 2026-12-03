@@ -156,7 +156,7 @@ export async function getSheetsAndDriveClient(): Promise<{
   const auth = await createOAuth2Client();
   return {
     sheets: google.sheets({ version: "v4", auth }),
-    drive: google.drive({ version: "v3", auth }),
+    drive: protectExistingDriveFiles(google.drive({ version: "v3", auth })),
   };
 }
 
@@ -188,7 +188,22 @@ export async function getDriveUploadClient(): Promise<drive_v3.Drive> {
     refresh_token: process.env.GOOGLE_REFRESH_TOKEN,
   });
 
-  return google.drive({ version: "v3", auth: oauth2Client });
+  return protectExistingDriveFiles(google.drive({ version: "v3", auth: oauth2Client }));
+}
+
+/**
+ * Staging (PostgreSQL) holds records imported from production, so their Drive links point at live
+ * files, and it signs in to Drive as a real user. It may add files, never change or delete one.
+ * The env var is read directly so scripts can load this module without the database layer.
+ */
+function protectExistingDriveFiles(drive: drive_v3.Drive): drive_v3.Drive {
+  if (process.env.DATA_BACKEND !== "postgres") return drive;
+  for (const operation of ["update", "delete"] as const) {
+    Object.assign(drive.files, {
+      [operation]: async () => { throw new Error(`Changing or deleting an existing Drive file is turned off on staging (files.${operation}).`); },
+    });
+  }
+  return drive;
 }
 
 /**

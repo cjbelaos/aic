@@ -1,3 +1,4 @@
+import { isPostgresBackend } from "@/lib/db/postgres";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import { getServiceInvoices } from "@/lib/serviceInvoiceSheets";
 import { getCompanies } from "@/lib/companySheets";
@@ -48,6 +49,8 @@ function runExclusive<T>(work: () => Promise<T>): Promise<T> {
 
 /** Sync every in-scope invoice (or only the given numbers) to the accounting tracker. Throws only when the tracker or app data cannot be read. */
 export function syncServiceInvoicesToTracker(only?: string[]): Promise<TrackerSyncReport> {
+  // Not ported: staging must not write the accounting tracker (invoices design, 3 Dec 2026).
+  if (isPostgresBackend()) return Promise.resolve({ results: [], customersAdded: [] });
   return runExclusive(() => syncNow(only));
 }
 
