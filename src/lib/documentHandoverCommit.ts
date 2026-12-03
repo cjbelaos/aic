@@ -48,7 +48,8 @@ async function commitHandoverPg(source: Source | undefined, input: Assignment) {
   return inTransaction(currentActor() ?? input.assignedBy, async () => {
     const [existing] = await txQuery<HandoverRow>(
       `select id, status, technician_id, technician_name, assignee_type from aic.document_handovers
-       where document_type = $1 and document_number = $2 for update`,
+       where document_type = $1 and document_number = $2
+       order by (status = 'unassigned'), source_row nulls last, handed_over_at limit 1 for update`,
       [input.documentType, input.documentNumber.trim()],
     );
     if (!source && existing) return "unchanged" as const;

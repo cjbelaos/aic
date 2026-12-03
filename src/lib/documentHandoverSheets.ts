@@ -95,11 +95,44 @@ export async function getDocumentHandoverStats(): Promise<{
   };
 }
 
+const lockHandovers = () => txQuery("select pg_advisory_xact_lock(hashtext('aic:handovers'))");
+// An unassigned entry is history: lookups take the live entry first, then the oldest.
+const LIVE_FIRST = "order by (status = 'unassigned'), source_row nulls last, handed_over_at";
+
+/** All or nothing: a document that already has a live entry refuses the whole batch. */
+async function createDocumentHandoversPg(handovers: CreateDocumentHandoverInput[], assignedBy: string, assignedByName: string): Promise<DocumentHandover[]> {
+  return inTransaction(currentActor() ?? assignedBy, async () => {
+    await lockHandovers();
+    const assignedAt = new Date().toISOString();
+    const created: DocumentHandover[] = [];
+    for (const h of handovers) {
+      const entry: DocumentHandover = {
+        id: crypto.randomUUID(), documentType: h.documentType, documentNumber: h.documentNumber.trim(), customerName: h.customerName || undefined,
+        assignedToId: h.assignedToId || "", assignedToName: h.assignedToName, assigneeType: h.assigneeType === "external" ? "external" : "internal",
+        assignedBy, assignedByName, assignedAt, status: "handed_over", notes: h.notes || undefined,
+      };
+      const inserted = await txQuery(
+        `insert into aic.document_handovers (id, document_type, document_number, customer_name, technician_id, technician_name,
+           handed_over_by, handed_over_by_name, handed_over_at, status, notes, assignee_type)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'handed_over', $10, $11)
+         on conflict (document_type, document_number) where status is distinct from 'unassigned' do nothing
+         returning id`,
+        [entry.id, entry.documentType, entry.documentNumber, h.customerName || "", h.assignedToId || null, entry.assignedToName,
+          assignedBy, assignedByName, assignedAt, h.notes || "", entry.assigneeType],
+      );
+      if (!inserted.length) throw new Error(`${entry.documentType.replace(/_/g, " ")} ${entry.documentNumber} already has a Document Tracker entry.`);
+      created.push(entry);
+    }
+    return created;
+  });
+}
+
 export async function createDocumentHandovers(
   handovers: CreateDocumentHandoverInput[],
   assignedBy: string,
   assignedByName: string,
 ): Promise<DocumentHandover[]> {
+  if (isPostgresBackend()) return createDocumentHandoversPg(handovers, assignedBy, assignedByName);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -167,6 +200,7 @@ export async function ensureAutomaticDocumentHandover(input: CreateDocumentHando
     assignedToId = assignee.userId;
     assignedToName = assignee.fullName;
   }
+  if (isPostgresBackend()) return ensureAutomaticHandoverPg({ ...input, assignedToId, assignedToName, assigneeType });
   const normalizedType = input.documentType.trim().toLowerCase(); const normalizedNumber = input.documentNumber.trim().toLowerCase();
   const all = await getDocumentHandovers(); const existing = all.find((entry) => entry.documentType.toLowerCase() === normalizedType && entry.documentNumber.trim().toLowerCase() === normalizedNumber);
   if (!existing) { await createDocumentHandovers([{ ...input, assignedToId, assignedToName, assigneeType, notes: input.notes || "Automatically assigned from Delivery Receipt" }], input.assignedBy, input.assignedByName); return { outcome: "created" }; }
@@ -178,9 +212,43 @@ export async function ensureAutomaticDocumentHandover(input: CreateDocumentHando
   return { outcome: "updated" };
 }
 
+async function ensureAutomaticHandoverPg(input: CreateDocumentHandoverInput & { assignedBy: string; assignedByName: string }): Promise<{ outcome: "created" | "updated" | "unchanged" | "already_returned" }> {
+  return inTransaction(currentActor() ?? input.assignedBy, async () => {
+    await lockHandovers();
+    const [existing] = await txQuery<{ id: string; status: string | null; technician_id: string | null; technician_name: string | null; assignee_type: string | null }>(
+      `select id, status, technician_id, technician_name, assignee_type from aic.document_handovers
+       where lower(document_type) = $1 and lower(btrim(document_number)) = $2 ${LIVE_FIRST} limit 1 for update`,
+      [input.documentType.trim().toLowerCase(), input.documentNumber.trim().toLowerCase()],
+    );
+    if (!existing) {
+      await createDocumentHandoversPg([{ ...input, notes: input.notes || "Automatically assigned from Delivery Receipt" }], input.assignedBy, input.assignedByName);
+      return { outcome: "created" as const };
+    }
+    if (existing.status === "returned") return { outcome: "already_returned" as const };
+    if ((existing.technician_id ?? "") === (input.assignedToId || "") && (existing.technician_name ?? "") === input.assignedToName && (existing.assignee_type || "internal") === input.assigneeType) return { outcome: "unchanged" as const };
+    await txQuery(
+      "update aic.document_handovers set technician_id = $2, technician_name = $3, handed_over_by = $4, handed_over_by_name = $5, assignee_type = $6 where id = $1",
+      [existing.id, input.assignedToId || null, input.assignedToName, input.assignedBy, input.assignedByName, input.assigneeType],
+    );
+    return { outcome: "updated" as const };
+  });
+}
+
 export async function returnDocumentHandovers(
   input: ReturnDocumentHandoverInput,
 ): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? input.returnedBy, async () => {
+      await lockHandovers();
+      await txQuery(
+        `update aic.document_handovers set status = 'returned', returned_by = $2, returned_by_name = $3, returned_at = $4,
+           notes = coalesce(nullif($5, ''), notes)
+         where id = any($1) and status = 'handed_over'`,
+        [input.ids, input.returnedBy, input.returnedByName, new Date().toISOString(), input.notes || ""],
+      );
+    });
+    return;
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -234,6 +302,28 @@ export async function returnDocumentHandovers(
   }
 }
 
+const AUDIT_COLUMNS = {
+  P: ["received_by_after_sales", "received_by_after_sales_name", "received_by_after_sales_at"],
+  S: ["verified_by", "verified_by_name", "verified_at"],
+  V: ["unassigned_by", "unassigned_by_name", "unassigned_at"],
+} as const;
+
+async function updateWorkflowHandoversPg(input: WorkflowDocumentHandoverInput, fromStatus: string, toStatus: string, audit: readonly [string, string, string], combine: boolean): Promise<void> {
+  // Column names come from AUDIT_COLUMN, never from the request.
+  const stamp = ([by, name, at]: readonly [string, string, string]) => `${by} = $3, ${name} = $4, ${at} = $5::timestamptz`;
+  const received = (column: string, value: string) => `${column} = case when status = 'handed_over' then ${value} else ${column} end`;
+  await inTransaction(currentActor() ?? input.actorId, async () => {
+    await lockHandovers();
+    await txQuery(
+      `update aic.document_handovers set status = $2, ${stamp(audit)},
+         ${combine ? `${AUDIT_COLUMNS.P.map((column, i) => received(column, ["$3", "$4", "$5::timestamptz"][i])).join(", ")},` : ""}
+         notes = coalesce(nullif($6, ''), notes)
+       where id = any($1) and (status = $7 ${combine ? "or status = 'handed_over'" : ""})`,
+      [input.ids, toStatus, input.actorId, input.actorName, new Date().toISOString(), input.notes || "", fromStatus],
+    );
+  });
+}
+
 async function updateWorkflowDocumentHandovers(
   input: WorkflowDocumentHandoverInput,
   fromStatus: DocumentHandover["status"],
@@ -241,6 +331,7 @@ async function updateWorkflowDocumentHandovers(
   auditStartColumn: "P" | "S" | "V",
   receiveAndVerify = false,
 ): Promise<void> {
+  if (isPostgresBackend()) return updateWorkflowHandoversPg(input, fromStatus, toStatus, AUDIT_COLUMNS[auditStartColumn], receiveAndVerify);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE });
@@ -359,7 +450,7 @@ async function returnDocumentFromScanPg(input: Parameters<typeof returnDocumentF
   return inTransaction(currentActor() ?? actor.userId, async () => {
     const matches = (await txQuery<{ id: string; status: string | null; source_row: number | null }>(
       `select id, status, source_row from aic.document_handovers
-       where lower(document_type) = $1 and lower(btrim(document_number)) = $2 order by source_row nulls last for update`,
+       where lower(document_type) = $1 and lower(btrim(document_number)) = $2 ${LIVE_FIRST} for update`,
       [input.documentType, input.documentNumber.trim().toLowerCase()],
     )).map((row, index) => ({ row: [row.id], rowNumber: index + 2, status: String(row.status ?? "").trim(), id: row.id }));
     const entry = pickScanReturnEntry(matches);

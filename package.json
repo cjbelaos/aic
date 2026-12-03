@@ -50,6 +50,7 @@
     "test:users-postgres": "node --env-file=.env.local scripts/test-users-postgres.cjs",
     "test:lookup-parity": "node --env-file=.env.local scripts/test-lookup-parity.cjs",
     "test:staging-google-gates": "node scripts/test-staging-google-gates.cjs",
+    "test:handover-writes-postgres": "node --env-file=.env.local scripts/test-handover-writes-postgres.cjs",
     "test:zero-sheets": "node --env-file=.env.local scripts/test-pages-zero-sheets.cjs",
     "test:db-transaction": "node --env-file=.env.local scripts/test-db-transaction.cjs",
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",
