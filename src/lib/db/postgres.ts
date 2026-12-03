@@ -39,9 +39,16 @@ function pool(): Pool {
  */
 export async function dbQuery<T extends object>(sql: string, params: unknown[] = []): Promise<T[]> {
   const open = transactions.getStore();
-  if (open) return inTransaction(open.actor, () => txQuery<T>(sql, params));
-  return (await pool().query<T>(sql, params)).rows;
+  if (!open) return (await pool().query<T>(sql, params)).rows;
+  // A transaction has one connection. Reads started together (Promise.all) take turns, so their
+  // savepoints cannot interleave and one tolerated failure cannot undo another read's savepoint.
+  const run = () => inTransaction(open.actor, () => txQuery<T>(sql, params));
+  const result = (readQueue.get(open.client) ?? Promise.resolve()).then(run);
+  readQueue.set(open.client, result.catch(() => {}));
+  return result;
 }
+
+const readQueue = new WeakMap<PoolClient, Promise<unknown>>();
 
 type OpenTransaction = { client: PoolClient; actor: string; depth: number };
 const transactions = new AsyncLocalStorage<OpenTransaction>();

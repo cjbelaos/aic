@@ -58,6 +58,7 @@ const PAGES = {
   'Inventory': ['inventory', 'inventory/history', 'companies', 'warehouses'],
   'Inventory Transfers': ['inventory/transfers', 'inventory', 'warehouses/options'],
   'Inventory Approvals': ['inventory/approvals'],
+  'Stock Releases': ['inventory/releases'],
   'Collections': ['collections/scheduled', 'collections/history', 'companies'],
   'Sales Orders': ['sales-orders', 'sales-orders/options', 'companies', 'products'],
   'Proforma Invoices': ['proforma-invoices', 'proforma-invoices/options', 'sales-orders'],

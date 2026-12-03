@@ -1,5 +1,14 @@
 # Claude handoff for the AIC Supabase migration
 
+## Update 2026-12-03
+
+- Codex's Batches 1-4 are verified and in `migration/supabase`; its branch and worktree are removed.
+- `main` (stock releases, bulk product rename, warehouse stock view, dashboard navigation) is merged in. Stock releases run on PostgreSQL (migration `20261203090000`, applied to staging); all 43 `test:*` suites, tsc and lint pass.
+- Reads started together inside a save now take turns on the transaction's connection (`dbQuery`).
+- The product-replacement migration file is renamed to `20261201054515` to match the version staging recorded.
+- Still on Sheets: `/api/proforma-invoices`, `/api/document-handovers`, bulk product rename (`/api/products/rename*`, port with the invoices plan since it renames proformas). Google side effects (PDF/Drive) need the outbox.
+- Next: re-import staging from a fresh read-only snapshot, then Chris checks DR saving. If the snapshot has `ProductRenames`/`ProductRenameRows` tabs, map or skip them in `schema-map.mjs` before `import.mjs`. `StockReleases` is mapped.
+
 ## Update 2026-12-01
 
 - `main` merged into `migration/supabase` (`4fb4319`); product replacement ported to PostgreSQL (`6982de8`, migration `20261201090000`, applied to staging).

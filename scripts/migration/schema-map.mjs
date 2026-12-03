@@ -159,6 +159,9 @@ export const TABLES = [
     cols: "TransferId:t TransferNo:t Date=transfer_date:d FromWarehouseId:t ToWarehouseId:t Status:t PreparedBy:t Note:t ApprovedBy:t ApprovedAt:ts ApprovalNote:t CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
   { tab: "StockTransferItems", table: "stock_transfer_items", pk: null,
     cols: "TransferId:t ProductId:t Qty:n SerialNumbers:t" },
+  // Stock releases (added on main 2026-12-02). A release's lines are its StockMovements rows.
+  { tab: "StockReleases", table: "stock_releases", pk: "release_id", unique: ["release_no"], optionalTab: true,
+    cols: "ReleaseId:t ReleaseNo:t Date=release_date:d WarehouseId:t TechnicianUserId:t TechnicianName:t Purpose:t CompanyId:t DrNumber=dr_number:i Note:t Status:t CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
   { tab: "SafetyStock", table: "safety_stock", pk: null, unique: ["warehouse_id,product_id"],
     cols: "WarehouseId:t ProductId:t Qty:n UpdatedBy:ub UpdatedAt:ua" },
 

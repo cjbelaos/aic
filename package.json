@@ -66,6 +66,7 @@
     "test:purchasing-postgres": "node --env-file=.env.local scripts/test-purchasing-postgres.cjs",
     "test:collections-postgres": "node --env-file=.env.local scripts/test-collections-postgres.cjs",
     "test:inventory-postgres": "node --env-file=.env.local scripts/test-inventory-postgres.cjs",
+    "test:stock-releases-postgres": "node --env-file=.env.local scripts/test-stock-releases-postgres.cjs",
     "test:product-rename": "npx tsc -p scripts/product-rename-tests/tsconfig.json && node tmp/product-rename-tests/out/scripts/product-rename-tests/run.js"
   },
   "dependencies": {

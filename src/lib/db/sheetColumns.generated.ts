@@ -5713,6 +5713,108 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       }
     }
   },
+  "StockReleases": {
+    "table": "aic.stock_releases",
+    "pk": "release_id",
+    "headers": [
+      "ReleaseId",
+      "ReleaseNo",
+      "Date",
+      "WarehouseId",
+      "TechnicianUserId",
+      "TechnicianName",
+      "Purpose",
+      "CompanyId",
+      "DrNumber",
+      "Note",
+      "Status",
+      "CreatedBy",
+      "CreatedAt",
+      "UpdatedBy",
+      "UpdatedAt"
+    ],
+    "columns": {
+      "ReleaseId": "coalesce(release_id::text, '')",
+      "ReleaseNo": "coalesce(release_no::text, '')",
+      "Date": "coalesce(release_date::text, '')",
+      "WarehouseId": "coalesce(warehouse_id::text, '')",
+      "TechnicianUserId": "coalesce(technician_user_id::text, '')",
+      "TechnicianName": "coalesce(technician_name::text, '')",
+      "Purpose": "coalesce(purpose::text, '')",
+      "CompanyId": "coalesce(company_id::text, '')",
+      "DrNumber": "coalesce(dr_number::text, '')",
+      "Note": "coalesce(note::text, '')",
+      "Status": "coalesce(status::text, '')",
+      "CreatedBy": "coalesce(created_by::text, '')",
+      "CreatedAt": "coalesce(to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "UpdatedBy": "coalesce(updated_by::text, '')",
+      "UpdatedAt": "coalesce(to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
+    },
+    "targets": {
+      "ReleaseId": {
+        "column": "release_id",
+        "type": "text"
+      },
+      "ReleaseNo": {
+        "column": "release_no",
+        "type": "text"
+      },
+      "Date": {
+        "column": "release_date",
+        "type": "date"
+      },
+      "WarehouseId": {
+        "column": "warehouse_id",
+        "type": "text"
+      },
+      "TechnicianUserId": {
+        "column": "technician_user_id",
+        "type": "text"
+      },
+      "TechnicianName": {
+        "column": "technician_name",
+        "type": "text"
+      },
+      "Purpose": {
+        "column": "purpose",
+        "type": "text"
+      },
+      "CompanyId": {
+        "column": "company_id",
+        "type": "text"
+      },
+      "DrNumber": {
+        "column": "dr_number",
+        "type": "integer"
+      },
+      "Note": {
+        "column": "note",
+        "type": "text"
+      },
+      "Status": {
+        "column": "status",
+        "type": "text"
+      },
+      "CreatedBy": {
+        "column": "created_by",
+        "type": "text"
+      },
+      "CreatedAt": {
+        "column": "created_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "UpdatedBy": {
+        "column": "updated_by",
+        "type": "text"
+      },
+      "UpdatedAt": {
+        "column": "updated_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      }
+    }
+  },
   "SafetyStock": {
     "table": "aic.safety_stock",
     "pk": null,

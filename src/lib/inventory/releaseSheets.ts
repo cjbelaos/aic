@@ -1,6 +1,8 @@
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { nextStableId, parseSheetNumber } from "@/lib/sheets.utils";
 import { nextReleaseNo, type StockRelease } from "@/lib/inventory/domain";
-import { RELEASES_SHEET, client, guardWrite, readRows } from "@/lib/inventory/sheets";
+import { INVENTORY_SHEET_HEADERS, RELEASES_SHEET, client, guardWrite, readRows } from "@/lib/inventory/sheets";
 
 // StockReleases A:O ReleaseId | ReleaseNo | Date | WarehouseId | TechnicianUserId | TechnicianName | Purpose | CompanyId | DrNumber | Note | Status | CreatedBy | CreatedAt | UpdatedBy | UpdatedAt
 // Header rows only: a release's items are its StockMovements rows (sourceType RELEASE).
@@ -30,19 +32,42 @@ export async function listReleases(): Promise<StockRelease[]> {
 }
 
 export async function appendRelease(input: Omit<StockRelease, "releaseId" | "releaseNo">, actor: string): Promise<StockRelease> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? actor, async () => {
+      // The number is read and written under one lock, so two saves cannot take it.
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:inventory'))");
+      const release = await numberRelease(input);
+      await upsertSheetRows(RELEASES_SHEET, INVENTORY_SHEET_HEADERS[RELEASES_SHEET], [releaseToRow(release, actor)]);
+      return release;
+    });
+  }
+  const release = await numberRelease(input);
+  const { sheets, spreadsheetId } = await client();
+  await guardWrite(() => sheets.spreadsheets.values.append({ spreadsheetId, range: `${RELEASES_SHEET}!A:O`, valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody: { values: [releaseToRow(release, actor)] } }));
+  return release;
+}
+
+async function numberRelease(input: Omit<StockRelease, "releaseId" | "releaseNo">): Promise<StockRelease> {
   const existing = await listReleases();
-  const release: StockRelease = {
+  return {
     ...input,
     releaseId: nextStableId("RLS", existing.map((r) => r.releaseId)),
     releaseNo: nextReleaseNo(existing.map((r) => r.releaseNo), input.date),
   };
-  const row = [release.releaseId, release.releaseNo, release.date, release.warehouseId, release.technicianUserId, release.technicianName, release.purpose, release.companyId, release.drNumber ?? "", release.note, release.status, release.createdBy, release.createdAt, actor, release.createdAt];
-  const { sheets, spreadsheetId } = await client();
-  await guardWrite(() => sheets.spreadsheets.values.append({ spreadsheetId, range: `${RELEASES_SHEET}!A:O`, valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody: { values: [row] } }));
-  return release;
+}
+
+function releaseToRow(release: StockRelease, actor: string): Array<string | number> {
+  return [release.releaseId, release.releaseNo, release.date, release.warehouseId, release.technicianUserId, release.technicianName, release.purpose, release.companyId, release.drNumber ?? "", release.note, release.status, release.createdBy, release.createdAt, actor, release.createdAt];
 }
 
 export async function setReleaseStatus(releaseId: string, status: StockRelease["status"], actor: string): Promise<void> {
+  if (isPostgresBackend()) {
+    await inTransaction(currentActor() ?? actor, async () => {
+      const changed = await txQuery("update aic.stock_releases set status = $2 where release_id = $1 returning release_id", [releaseId, status]);
+      if (!changed.length) throw new Error(`Stock release "${releaseId}" was not found.`);
+    });
+    return;
+  }
   const rows = await readRows(`${RELEASES_SHEET}!A2:A`);
   const index = rows.findIndex((r) => text(r[0]) === releaseId);
   if (index < 0) throw new Error(`Stock release "${releaseId}" was not found.`);
