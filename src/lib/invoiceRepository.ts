@@ -455,6 +455,12 @@ async function recordServiceInvoiceScan(invoiceNo: string, fileLink: string, use
   ] } });
 }
 
+/** Every item row of this invoice kind, from whichever backend is active. */
+async function readInvoiceItemRows(): Promise<string[][]> {
+  if (isPostgresBackend()) return sheetRowsForRange(SERVICE_INVOICE_ITEMS_RANGE);
+  return readServiceInvoiceItemValues(await getSheetsClient(), await getDatabaseSpreadsheetId());
+}
+
 /** Fetches and groups service invoice rows into summaries by InvoiceNo. */
 async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
   try {
@@ -1697,7 +1703,7 @@ async function syncSalesOrderInvoiceDiscounts(source: { order: import("@/types/s
   return result;
 }
 
-return { readServiceInvoiceItemValues, resolvePreparedByPosition, updateServiceInvoicePayment, recordServiceInvoiceScan, getServiceInvoices, processServiceInvoice, updateServiceInvoiceCategory, cancelAndCreateCorrectedServiceInvoice, updateServiceInvoice, ensureServiceInvoiceDocumentTrackerAssignment, deleteServiceInvoice, populateAndExportServiceInvoiceFormPdf, exportServiceInvoiceFormPdf, regenerateStoredServiceInvoicePdfsForDr, getServiceInvoiceManualCompletionRecord, completeServiceInvoiceManually, reverseManualServiceInvoiceCompletion, syncSalesOrderServiceInvoiceReferences, testPopulateServiceInvoiceTemplateWithDuplicatedItems, syncServiceInvoiceReportLink, syncSalesOrderInvoiceDiscounts };
+return { readInvoiceItemRows, resolvePreparedByPosition, updateServiceInvoicePayment, recordServiceInvoiceScan, getServiceInvoices, processServiceInvoice, updateServiceInvoiceCategory, cancelAndCreateCorrectedServiceInvoice, updateServiceInvoice, ensureServiceInvoiceDocumentTrackerAssignment, deleteServiceInvoice, populateAndExportServiceInvoiceFormPdf, exportServiceInvoiceFormPdf, regenerateStoredServiceInvoicePdfsForDr, getServiceInvoiceManualCompletionRecord, completeServiceInvoiceManually, reverseManualServiceInvoiceCompletion, syncSalesOrderServiceInvoiceReferences, testPopulateServiceInvoiceTemplateWithDuplicatedItems, syncServiceInvoiceReportLink, syncSalesOrderInvoiceDiscounts };
 }
 
 /** Every billed invoice (SR and SI) linked to a Sales Order, with its VAT-inclusive total. */

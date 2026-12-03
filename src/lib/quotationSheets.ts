@@ -353,7 +353,7 @@ export async function getQuotationByRefNo(
   quotationNo: string,
 ): Promise<Quotation | null> {
   try {
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const spreadsheetId = isPostgresBackend() ? "" : await getDatabaseSpreadsheetId();
     const { quotRows, detailRows, notationRows } =
       await fetchAllSheetData(spreadsheetId);
 

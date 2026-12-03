@@ -1,3 +1,4 @@
+import { findRecordRow } from "@/lib/recordRow";
 import {
   getSheetsClient,
   getDatabaseSpreadsheetId,
@@ -316,15 +317,9 @@ export async function getDeliveryReceipts(): Promise<DeliveryReceiptSummary[]> {
  * Order remains the source of truth for its Customer PO Number after creation.
  */
 export async function resolveDeliveryReceiptReferences(drNumber: number): Promise<{ poNo: string; trNo: string; salesOrderId?: string; noChargeReason?: string }> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const rowNumber = await findDrRow(sheets, spreadsheetId, drNumber);
-  if (rowNumber <= 1) throw new Error(`Delivery Receipt #${drNumber} not found.`);
-  const response = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: `${DELIVERY_RECEIPTS_SHEET}!A${rowNumber}:AA${rowNumber}`,
-  });
-  const row = response.data.values?.[0] || [];
+  const pg = isPostgresBackend();
+  const row = await findRecordRow(DELIVERY_RECEIPTS_SHEET, "AA", (id) => parseInt(id, 10) === drNumber);
+  if (!row) throw new Error(`Delivery Receipt #${drNumber} not found.`);
   const salesOrderId = String(row[18] ?? "").trim();
   const noChargeReason = deliveryReferenceFromRow(row).noChargeReason;
   if (noChargeReason) return { poNo: String(row[3] ?? "").trim(), trNo: "", noChargeReason };
@@ -335,7 +330,13 @@ export async function resolveDeliveryReceiptReferences(drNumber: number): Promis
   const order = await getOrderDetail(salesOrderId);
   const poNo = order.order.customerPONo || "";
   const trNo = order.order.salesOrderNo || storedTrNo;
-  if (storedPoNo !== poNo || storedTrNo !== trNo) {
+  // The Sheets path also repairs the DR's stored copy. On PostgreSQL this stays a pure read;
+  // the invoice save port decides whether the stored copy still needs it.
+  if (!pg && (storedPoNo !== poNo || storedTrNo !== trNo)) {
+    const sheets = await getSheetsClient();
+    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const rowNumber = await findDrRow(sheets, spreadsheetId, drNumber);
+    if (rowNumber <= 1) throw new Error(`Delivery Receipt #${drNumber} not found.`);
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId,
       requestBody: {

@@ -24,7 +24,7 @@ import {
   populateAndExportDeliveryReceiptFormPdf,
   UpdateDeliveryPayload,
 } from "@/lib/deliverySheets";
-import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { findRecordRow } from "@/lib/recordRow";
 import { getCompanies } from "@/lib/companySheets";
 import { getProducts } from "@/lib/productSheets";
 import { getDeliveryItems } from "@/lib/transactionItemSheets";
@@ -51,32 +51,14 @@ export async function GET(
       return NextResponse.json({ error: "Invalid DR number." }, { status: 400 });
     }
 
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
     // 1. Find DR header row
-    const drRows = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${DELIVERY_RECEIPTS_SHEET}!A2:A`,
-    });
-    const rows = drRows.data.values || [];
-    const drRowIdx = rows.findIndex((row) => {
-      const val = parseInt(String(row[0] ?? "").trim(), 10);
-      return val === drNumber;
-    });
-    if (drRowIdx < 0) {
+    const drRow = await findRecordRow(DELIVERY_RECEIPTS_SHEET, "AA", (id) => parseInt(id, 10) === drNumber);
+    if (!drRow) {
       return NextResponse.json(
         { error: `DR #${drNumber} not found.` },
         { status: 404 },
       );
     }
-    const drRowNumber = drRowIdx + 2; // +2: 0-based + header row
-
-    const drResponse = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${DELIVERY_RECEIPTS_SHEET}!A${drRowNumber}:AA${drRowNumber}`,
-    });
-    const drRow = drResponse.data.values?.[0] || [];
     const deliveryDate = String(drRow[1] ?? "").trim();
     const companyId = String(drRow[2] ?? "").trim();
     const poNo = String(drRow[3] ?? "").trim();

@@ -4,10 +4,10 @@ import {
   updatePurchaseOrder,
   deletePurchaseOrder,
   PurchaseOrderNumberConflictError,
+  readPurchaseOrderItems,
 } from "@/lib/purchaseOrderSheets";
-import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { findRecordRow } from "@/lib/recordRow";
 import { getCompanies } from "@/lib/companySheets";
-import { getPurchaseOrderItems } from "@/lib/transactionItemSheets";
 
 const PURCHASE_ORDERS_SHEET = "PurchaseOrders";
 
@@ -28,32 +28,14 @@ export async function GET(
       );
     }
 
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
     // 1. Find PO header row
-    const poRows = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${PURCHASE_ORDERS_SHEET}!A2:A`,
-    });
-    const rows = poRows.data.values || [];
-    const poRowIdx = rows.findIndex((row) => {
-      const val = String(row[0] ?? "").trim();
-      return val === poNumber;
-    });
-    if (poRowIdx < 0) {
+    const poRow = await findRecordRow(PURCHASE_ORDERS_SHEET, "P", (id) => id === poNumber);
+    if (!poRow) {
       return NextResponse.json(
         { error: `PO #${poNumber} not found.` },
         { status: 404 },
       );
     }
-    const poRowNumber = poRowIdx + 2;
-
-    const poResponse = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${PURCHASE_ORDERS_SHEET}!A${poRowNumber}:P${poRowNumber}`,
-    });
-    const poRow = poResponse.data.values?.[0] || [];
     const date = String(poRow[1] ?? "").trim();
     const supplierId = String(poRow[2] ?? "").trim();
     const prNumber = String(poRow[3] ?? "").trim();
@@ -67,7 +49,7 @@ export async function GET(
     const driveFileLink = String(poRow[12] ?? "").trim();
 
     // 2. Fetch PO items from the canonical PurchaseOrderItems tab
-    const itemsByPO = await getPurchaseOrderItems();
+    const itemsByPO = await readPurchaseOrderItems();
     const items = itemsByPO.get(poNumber) ?? [];
 
     // 3. Fetch supplier details

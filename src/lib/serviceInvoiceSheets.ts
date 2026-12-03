@@ -1,7 +1,7 @@
 import { createInvoiceRepository } from "./invoiceRepository";
 export type { UpdateServiceInvoicePayload, ManualServiceCompletionInput } from "./invoiceRepository";
 export const {
-  readServiceInvoiceItemValues,
+  readInvoiceItemRows,
   resolvePreparedByPosition,
   updateServiceInvoicePayment,
   recordServiceInvoiceScan,

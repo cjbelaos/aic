@@ -74,6 +74,20 @@ const PAGES = {
   'Contract Releases': ['contract-releases', 'contract-releases/backlog', 'contract-releases/overdue'],
 };
 
+// Record previews (/api/<route>/[id]): [route, tab whose first column is the id, route parameter].
+const DETAILS = [
+  ['deliveries', 'DeliveryReceipts', 'id'],
+  ['purchase-orders', 'PurchaseOrders', 'id'],
+  ['service-invoices', 'ServiceInvoices', 'invoiceNo'],
+  ['sales-invoices', 'SalesInvoices', 'invoiceNo'],
+  ['quotations', 'Quotations', 'refNo'],
+  ['sales-orders', 'SalesOrders', 'id'],
+  ['service-reports', 'ServiceReports', 'id'],
+  ['purchase-requests', 'PurchaseRequests', 'id'],
+  ['contracts', 'Contracts', 'id'],
+  ['fti/requests', 'FTIRequests', 'controlNo'],
+];
+
 const EXPECTED_REMAINING = new Set([
   'proforma-invoices',
   'document-handovers',
@@ -117,6 +131,23 @@ async function main() {
         const drive = driveCalls.length - driveBefore;
         console.log(`ok   ${page.padEnd(18)} /api/${route.padEnd(28)} 200, ${size} entries, 0 Sheets calls${drive ? `, ${drive} Drive lookups` : ''}`);
       }
+    }
+    const { sheetRowsForRange } = load('src/lib/db/sheetRows.ts');
+    for (const [route, tab, param] of DETAILS) {
+      const ids = (await sheetRowsForRange(`${tab}!A2:A`)).map((row) => row[0]).filter(Boolean);
+      assert.ok(ids.length, `${tab} has no records to preview`);
+      // Oldest, newest and some in between: old and new records take different reference paths.
+      const sample = [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => ids[Math.round(f * (ids.length - 1))]))];
+      const file = fs.readdirSync(`src/app/api/${route}`).find((name) => name === `[${param}]`);
+      const handler = load(`src/app/api/${route}/${file}/route.ts`).GET;
+      for (const id of sample) {
+        const before = googleCalls.length;
+        const response = await handler(new Request(`http://staging.test/api/${route}/${encodeURIComponent(id)}`), { params: Promise.resolve({ [param]: encodeURIComponent(id) }) });
+        const body = await response.json();
+        assert.equal(response.status, 200, `preview /api/${route}/${id}: HTTP ${response.status} ${JSON.stringify(body.error ?? '').slice(0, 200)}`);
+        assert.equal(googleCalls.length, before, `preview /api/${route}/${id} touched Google: ${googleCalls.slice(before).join(', ')}`);
+      }
+      console.log(`ok   preview            /api/${route}/[${param}]  ${sample.length} records, 0 Sheets calls`);
     }
     if (remaining.length) console.log(`\nRemaining unmigrated routes:\n${remaining.map((route) => `- ${route}`).join('\n')}`);
     console.log(`\nDashboard coverage: every migrated route answered with 0 Sheets calls; ${remaining.length} remaining route(s), ${driveCalls.length} Drive lookups.`);

@@ -25,7 +25,7 @@ import { parseSheetNumber } from "@/lib/sheets.utils";
 
 const hasPrLinks = (items?: PurchaseOrderItem[]) => !!items?.some((item) => item.prLinks?.length);
 
-async function readPurchaseOrderItems(): Promise<Map<string, PurchaseOrderItem[]>> {
+export async function readPurchaseOrderItems(): Promise<Map<string, PurchaseOrderItem[]>> {
   if (!isPostgresBackend()) return getPurchaseOrderItems();
   // The canonical item helper is protected and still uses Sheets for PO items.
   const rows = await sheetRowsForRange("PurchaseOrderItems!A2:I");

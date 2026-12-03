@@ -11,9 +11,9 @@ import {
   deleteServiceInvoice,
   resolvePreparedByPosition,
   UpdateServiceInvoicePayload,
-  readServiceInvoiceItemValues,
+  readInvoiceItemRows,
 } from "@/lib/serviceInvoiceSheets";
-import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { findRecordRow } from "@/lib/recordRow";
 import { getCustomers } from "@/lib/companySheets";
 import { resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { getOrderDetail } from "@/lib/salesOrders/service";
@@ -38,31 +38,14 @@ export async function GET(
       );
     }
 
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
     // 1. Find invoice header row
-    const invRows = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${SERVICE_INVOICES_SHEET}!A2:A`,
-    });
-    const rows = invRows.data.values || [];
-    const invRowIdx = rows.findIndex(
-      (row) => String(row[0] ?? "").trim() === normalized,
-    );
-    if (invRowIdx < 0) {
+    const invRow = await findRecordRow(SERVICE_INVOICES_SHEET, "Z", (id) => id === normalized);
+    if (!invRow) {
       return NextResponse.json(
         { error: `Invoice "${normalized}" not found.` },
         { status: 404 },
       );
     }
-    const invRowNumber = invRowIdx + 2;
-
-    const invResponse = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${SERVICE_INVOICES_SHEET}!A${invRowNumber}:Z${invRowNumber}`,
-    });
-    const invRow = invResponse.data.values?.[0] || [];
     const date = String(invRow[1] ?? "").trim();
     const customerId = String(invRow[2] ?? "").trim();
     const storedPreparedBy = String(invRow[3] ?? "").trim();
@@ -80,7 +63,7 @@ export async function GET(
         : { poNo: String(invRow[16] ?? "").trim(), trNo: String(invRow[17] ?? "").trim() };
 
     // 2. Fetch items
-    const allItemRows = await readServiceInvoiceItemValues(sheets, spreadsheetId);
+    const allItemRows = await readInvoiceItemRows();
     const items = allItemRows
       .filter(
         (row) => String(row[0] ?? "").trim() === normalized,
