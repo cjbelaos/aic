@@ -33,7 +33,7 @@
 2. A draft promoted to a taken number: refused; the draft and its items are unchanged. Task 4.
 3. Two invoices on one Sales Order saved together that jointly exceed the order total: the second is refused. Task 3.
 4. An imported invoice in `TR_NUMBER` mode with old metadata: category or payment edits keep every existing metadata key. Task 5.
-5. A batch handover naming a document that already has an entry: the whole batch is refused naming that document, nothing is created. Task 1.
+5. A batch handover naming a document that already has an entry: the whole batch is refused naming that document, nothing is created. **(my call)** The Sheets version appends a duplicate; staging's unique index forces a different behaviour. Task 1.
 
 ## Interim gates already on the branch (`0f3980f`, `30a73fe`)
 

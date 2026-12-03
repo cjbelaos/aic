@@ -61,4 +61,5 @@ run('staging-google-gates', [
       assert.deepEqual(reached, ['update', 'delete']);
     } finally { process.env.DATA_BACKEND = 'postgres'; }
   }],
+  quiet('removing a receipt leaves the Drive file', () => load('src/lib/receiptUpload.ts').deleteReceiptFile('file-id')),
 ]);
