@@ -353,6 +353,7 @@ export async function resolveDeliveryReceiptReferences(drNumber: number): Promis
 
 /** Updates all linked DR references and overwrites their saved PDFs after a Customer PO change. */
 export async function syncSalesOrderDeliveryReferences(salesOrderId: string): Promise<void> {
+  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const order = await getOrderDetail(salesOrderId);

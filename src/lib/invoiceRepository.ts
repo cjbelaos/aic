@@ -1557,6 +1557,7 @@ async function reverseManualServiceInvoiceCompletion(invoiceNo: string, reversal
 
 /** Syncs direct service-only Sales Order invoices and overwrites their saved PDFs. */
 async function syncSalesOrderServiceInvoiceReferences(salesOrderId: string): Promise<void> {
+  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
   const order = await getOrderDetail(salesOrderId);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -1661,6 +1662,7 @@ async function syncServiceInvoiceReportLink(
   reportId: string,
   reportStatus: string,
 ): Promise<void> {
+  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -1679,6 +1681,7 @@ async function syncServiceInvoiceReportLink(
 
 /** Update only editable invoice snapshots when a Sales Order changes. */
 async function syncSalesOrderInvoiceDiscounts(source: { order: import("@/types/salesOrder").SalesOrder; items: import("@/types/salesOrder").SalesOrderItem[] }): Promise<Record<string, InvoiceDiscountData>> {
+  if (isPostgresBackend()) return {}; // ported with the invoice saves; until then no Google call
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const headers = await sheets.spreadsheets.values.get({ spreadsheetId, range: SERVICE_INVOICES_RANGE });

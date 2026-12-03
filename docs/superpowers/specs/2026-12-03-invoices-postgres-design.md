@@ -1,6 +1,6 @@
 # Invoices, handovers, proformas and product rename on PostgreSQL
 
-Date: 3 December 2026. Branch: `migration/supabase`. Status: waiting for approval.
+Date: 3 December 2026. Branch: `migration/supabase`. Status: approved by Chris, 3 December 2026.
 
 ## Intent
 
