@@ -19,7 +19,9 @@ Sales Invoices are available at `/dashboard/sales-invoices`. The register, editi
 
 Run `node --env-file=.env.local scripts/provision-sales-invoices.mjs` to verify schema, or add `--apply` to provision only missing sales tabs/headers. This was applied to the current development database on 2026-10-15. Other environments need the same setup before using the page.
 
-Scans use the existing invoice Drive storage folder with a distinct `SALES-INVOICE-SCANNED_` filename prefix and are linked only to the Sales Invoice repository.
+Sales Invoice scans are saved in the [SALES INVOICE Drive folder](https://drive.google.com/drive/folders/1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY), named `SI-MM-DD-YYYY-Number-Customer.ext`, and linked to the matching Sales Invoice. **Bulk upload scans** accepts multiple PDFs. Each page is matched by its red invoice number and can be reviewed, corrected, or skipped before saving. An existing scan is replaced only when selected for replacement in the bulk dialog.
+
+After a single or bulk upload, the Document Tracker follows the same automatic return rules as Service Invoices and Delivery Receipts. The uploader must be able to receive and verify documents. A tracker warning leaves the saved scan available.
 
 ## Verification
 

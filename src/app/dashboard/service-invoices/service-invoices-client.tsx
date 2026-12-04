@@ -361,7 +361,7 @@ export default function ServiceInvoicesClient({
   const [deleteTarget, setDeleteTarget] =
     useState<ServiceInvoiceSummary | null>(null);
 
-  /* Scanned Service Invoice upload */
+  /* Scanned invoice upload */
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadTarget, setUploadTarget] = useState<string | null>(null);
@@ -2102,12 +2102,10 @@ export default function ServiceInvoicesClient({
           loading={loading}
           actions={
             <div className="flex flex-wrap gap-2">
-              {!isSales && (
-                <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
-                  <FileStack className="mr-2 h-4 w-4" />
-                  Bulk upload scans
-                </Button>
-              )}
+              <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
+                <FileStack className="mr-2 h-4 w-4" />
+                Bulk upload scans
+              </Button>
               <Button onClick={openCreateModal}>
                 <Plus className="mr-2 h-4 w-4" />
                 Create New
@@ -3399,19 +3397,17 @@ export default function ServiceInvoicesClient({
         onChange={handleFileSelect}
       />
 
-      {!isSales && (
-        <BulkScanUploadDialog
-          open={bulkScanOpen}
-          onOpenChange={setBulkScanOpen}
-          profile={SERVICE_INVOICE_PROFILE}
-          title="Bulk upload scans"
-          documentLabel="Service Invoices"
-          numberLabel="Invoice No."
-          records={bulkScanRecords}
-          upload={serviceInvoiceService.uploadScanned}
-          onSaved={fetchList}
-        />
-      )}
+      <BulkScanUploadDialog
+        open={bulkScanOpen}
+        onOpenChange={setBulkScanOpen}
+        profile={SERVICE_INVOICE_PROFILE}
+        title="Bulk upload scans"
+        documentLabel={`${invoiceLabel}s`}
+        numberLabel="Invoice No."
+        records={bulkScanRecords}
+        upload={serviceInvoiceService.uploadScanned}
+        onSaved={fetchList}
+      />
     </>
   );
 }
