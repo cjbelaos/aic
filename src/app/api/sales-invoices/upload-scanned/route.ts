@@ -1,4 +1,5 @@
 import { recordServiceInvoiceScan } from "@/lib/salesInvoiceSheets";
+import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
 import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
@@ -10,16 +11,16 @@ import {
   getSheetsClient,
 } from "@/lib/googleSheets";
 
-const SERVICE_INVOICE_DRIVE_FOLDER_ID = "1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY";
-const SERVICE_INVOICES_SHEET = "SalesInvoices";
+const SALES_INVOICE_DRIVE_FOLDER_ID = "1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY";
+const SALES_INVOICES_SHEET = "SalesInvoices";
 
 /**
- * POST /api/service-invoices/upload-scanned
+ * POST /api/sales-invoices/upload-scanned
  * Uploads a scanned Sales Invoice (image or PDF) to Google Drive and stores
- * its link in the ServiceInvoices sheet (column J) for the given invoice number.
+ * its link in the SalesInvoices sheet for the given invoice number.
  *
  * Body: multipart/form-data with fields `file` (required) and `invoiceNo`.
- * Returns: { success, fileLink, fileName, fileId }
+ * Returns: { success, fileLink, fileName, fileId, trackerWarning?, statusWarning? }
  */
 export async function POST(req: NextRequest) {
   const session = await requireAuthenticatedSession();
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
     // 1. Verify the invoice exists before uploading.
     const allRows = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: `${SERVICE_INVOICES_SHEET}!A2:A`,
+      range: `${SALES_INVOICES_SHEET}!A2:A`,
     });
     const rows = allRows.data.values || [];
     const siRowIdx = rows.findIndex(
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
 
     // The file is named from the invoice: B = Date, C = customer, J = legacy link, T = metadata.
     const rowNumber = siRowIdx + 2;
-    const rowResponse = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:T${rowNumber}` });
+    const rowResponse = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SALES_INVOICES_SHEET}!A${rowNumber}:T${rowNumber}` });
     const invoiceRow = rowResponse.data.values?.[0] ?? [];
     const customerName = await scanCustomerName(String(invoiceRow[2] ?? "").trim());
     let previousScan: string | undefined;
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
     const uploadedFile = await drive.files.create({
       requestBody: {
         name: fileName,
-        parents: [SERVICE_INVOICE_DRIVE_FOLDER_ID],
+        parents: [SALES_INVOICE_DRIVE_FOLDER_ID],
         mimeType: file.type || "application/octet-stream",
       },
       media: {
@@ -144,11 +145,19 @@ export async function POST(req: NextRequest) {
       : await markReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
 
+    const trackerWarning = await trackerWarningAfterScan({
+      documentType: "sales_invoice",
+      documentNumber: invoiceNo,
+      actor: session,
+      resolveCustomerName: async () => customerName,
+    });
+
     return NextResponse.json({
       success: true,
       fileId,
       fileLink,
       fileName,
+      trackerWarning,
       statusWarning: warnings.join(" ") || undefined,
     });
   } catch (error) {
