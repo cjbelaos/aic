@@ -19,7 +19,7 @@ import {
   withdrawLiquidation,
 } from "@/lib/liquidationSheets";
 import { enrichLiquidationAdvances } from "@/lib/liquidationReturnSheets";
-import { getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
+import { getDecisionAccess, getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
 import { parseReferenceEdits } from "@/lib/liquidation-reference-edit";
 import { getUsers } from "@/lib/userSheets";
 import { getUserApprovers } from "@/lib/userApproverSheets";
@@ -171,7 +171,7 @@ export async function POST(req: NextRequest) {
       const liquidation = await getLiquidationById(liquidationId);
       if (!liquidation)
         return NextResponse.json({ error: "Liquidation not found." }, { status: 404 });
-      const access = await getReturnAccess(session);
+      const access = await getDecisionAccess(session);
       if (!canApproveLiquidation(session, liquidation, access.requesterIds.has(liquidation.userId))
         || !withReturnAccess(liquidation, access).canConfirmNonVat)
         return NextResponse.json(
@@ -336,6 +336,11 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error("Liquidation action error:", error);
+    if (/quota exceeded|rate limit/i.test((error as Error).message || ""))
+      return NextResponse.json(
+        { error: "Google Sheets is busy. Please wait a minute, then try again." },
+        { status: 429 },
+      );
     return NextResponse.json(
       { error: (error as Error).message || "Failed to process liquidation." },
       { status: 400 },

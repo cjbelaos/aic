@@ -26,6 +26,19 @@ export async function getReturnAccess(session: SessionUser) {
 
 type ReturnAccess = Awaited<ReturnType<typeof getReturnAccess>>;
 
+const decisionAccess = new Map<string, { expires: number; value: Promise<ReturnAccess> }>();
+
+/** Same lookup, reused for 30 seconds while an approver decides receipts one by one. */
+export function getDecisionAccess(session: SessionUser): Promise<ReturnAccess> {
+  const key = `${session.userId}:${session.positionId}`;
+  const cached = decisionAccess.get(key);
+  if (cached && Date.now() < cached.expires) return cached.value;
+  const value = getReturnAccess(session);
+  decisionAccess.set(key, { expires: Date.now() + 30_000, value });
+  value.catch(() => decisionAccess.delete(key));
+  return value;
+}
+
 export function canViewReturn(liquidation: Liquidation, access: ReturnAccess): boolean {
   return access.isAdmin || access.isCfo || liquidation.userId === access.userId ||
     liquidation.approvedByUserId === access.userId || access.requesterIds.has(liquidation.userId);

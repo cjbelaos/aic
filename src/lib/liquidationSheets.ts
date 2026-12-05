@@ -971,13 +971,15 @@ async function readReceiptsForDecision(liquidationId: string): Promise<ReceiptIt
 
 /** One receipt read for a confirm or send-back; array index + 2 is the sheet row. */
 async function readNonVatReceipt(liquidationId: string, receiptItemId: string) {
-  const liquidation = await readLiquidationForWrite(liquidationId);
-  if ((liquidation.status || "").toUpperCase() !== "SUBMITTED") {
-    throw new Error("Non-VAT receipts can only be decided on submitted liquidations.");
-  }
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
-  const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE_RECEIPT_ITEMS })).data.values || [];
+  // One request for both: approvers click through many receipts against a per-minute read quota.
+  const result = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: [RANGE_LIQUIDATIONS, RANGE_RECEIPT_ITEMS] });
+  const [liquidations, rows] = (result.data.valueRanges || []).map((range) => range.values || []);
+  const liquidation = liquidations.slice(1).find((row) => (row[0] || "").toString().trim() === liquidationId);
+  if ((liquidation?.[4] || "").toString().trim().toUpperCase() !== "SUBMITTED") {
+    throw new Error("Non-VAT receipts can only be decided on submitted liquidations.");
+  }
   const items = rows.map((row) => parseReceiptRow(row));
   const index = items.findIndex((item) => item.receiptItemId === receiptItemId && item.liquidationId === liquidationId);
   if (index === -1) throw new Error("Receipt not found in this liquidation. Reload and try again.");
@@ -1012,7 +1014,7 @@ export async function confirmNonVatReceipt(
     valueInputOption: "RAW",
     requestBody: { values: [[userId, confirmedAt]] },
   });
-  invalidateLiquidationCache();
+  cache.delete("liq:receiptItems"); // Liquidations did not change.
   return { confirmedBy: userId, confirmedAt };
 }
 

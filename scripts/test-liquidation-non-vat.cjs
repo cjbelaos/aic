@@ -125,6 +125,7 @@ async function task3() {
   assert.equal(result.confirmedBy, 'boss');
   assert.ok(!Number.isNaN(Date.parse(result.confirmedAt)));
   assert.deepEqual(reads.filter((range) => range.startsWith('ReceiptItems')), ['ReceiptItems!A2:AK', 'ReceiptItems!A2:A']);
+  assert.deepEqual(fake.calls.reads, ['Liquidations+ReceiptItems!A2:AK', 'ReceiptItems!A2:A'], 'two Sheets read requests per confirm');
   assert.equal(fake.calls.update.length, 1);
   assert.deepEqual(
     [fake.calls.update[0].range, fake.calls.update[0].valueInputOption, fake.calls.update[0].requestBody.values],
@@ -156,20 +157,22 @@ async function task3() {
   const access = load('src/lib/liquidation-return-access.ts', {
     '@/lib/auth/session': { isAdminUser: () => false },
     '@/lib/auth/superAdmin': { isSuperAdmin: (s) => s.userId === 'root' },
-    '@/lib/positionSheets': { getPositions: async () => [{ positionId: 1, positionTitle: 'Manager' }, { positionId: 2, positionTitle: 'Supervisor' }] },
+    '@/lib/positionSheets': { getPositions: async () => { positionReads++; return [{ positionId: 1, positionTitle: 'Manager' }, { positionId: 2, positionTitle: 'Supervisor' }]; } },
     '@/lib/userApproverSheets': { getUserApprovers: async () => ['mgr', 'sup', 'owner', 'root'].map((id) => ({ approverUserId: id, requesterUserId: 'owner' })) },
     '@/lib/liquidation-returns': { getLiquidationReturnAmount: () => 0 },
     '@/lib/liquidation-reference-edit': { canEditReferences: () => false },
     '@/lib/liquidation-non-vat': rules,
   });
   let session;
+  let failure;
+  let positionReads = 0;
   const done = [];
   const route = load('src/app/api/liquidations/route.ts', {
     'next/server': require('next/server'),
     '@/lib/auth/session': { requireAuthenticatedSession: async () => session },
     '@/lib/liquidationSheets': {
       getLiquidationById: async () => ({ liquidationId: 'liq', userId: 'owner', status: 'SUBMITTED', approvedByUserId: 'assigned' }),
-      confirmNonVatReceipt: async (...args) => { done.push(['confirm', ...args]); return { confirmedBy: args[2], confirmedAt: 'now' }; },
+      confirmNonVatReceipt: async (...args) => { if (failure) throw failure; done.push(['confirm', ...args]); return { confirmedBy: args[2], confirmedAt: 'now' }; },
       sendBackNonVatReceipt: async (...args) => { done.push(['back', ...args]); },
     },
     '@/lib/liquidationReturnSheets': {},
@@ -194,6 +197,15 @@ async function task3() {
   assert.deepEqual(done.slice(0, 2), [['confirm', 'liq', 'a', 'mgr'], ['back', 'liq', 'a', 'why', 'mgr']]);
   session = { userId: 'mgr', positionId: 1, departmentId: 1 };
   assert.equal((await post({ action: 'confirm-non-vat', liquidationId: 'liq' })).status, 400);
+  const before = positionReads;
+  for (let i = 0; i < 25; i++) assert.equal((await post({ action: 'confirm-non-vat', ...request })).status, 200);
+  assert.equal(positionReads, before, 'quick confirmations reuse the approver lookup');
+  failure = new Error("Quota exceeded for quota metric 'Read requests'");
+  const originalError = console.error; console.error = () => {};
+  const busy = await post({ action: 'confirm-non-vat', ...request });
+  console.error = originalError;
+  assert.equal(busy.status, 429);
+  assert.match((await busy.json()).error, /wait a minute/i);
   console.log('Non-VAT confirm and send-back checks passed.');
 }
 
