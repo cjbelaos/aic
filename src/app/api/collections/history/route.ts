@@ -1,3 +1,4 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextResponse } from "next/server";
 import {
   getCollectionHistory,
@@ -6,6 +7,9 @@ import {
 
 // GET: Fetch collection history
 export async function GET() {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const history = await getCollectionHistory();
     return NextResponse.json(history);
@@ -20,6 +24,9 @@ export async function GET() {
 
 // POST: Log completed collection and update schedule status
 export async function POST(req: Request) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const body = await req.json();
     const {

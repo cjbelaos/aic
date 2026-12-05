@@ -1,3 +1,4 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextResponse } from "next/server";
 
 /**
@@ -19,6 +20,9 @@ function normalizePoint(point: unknown): string {
 }
 
 export async function POST(request: Request) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const body = await request.json();
     const endpoint = process.env.NEXT_PUBLIC_APPS_SCRIPT_DISTANCE_URL;

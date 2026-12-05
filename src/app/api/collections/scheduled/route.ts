@@ -1,3 +1,4 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextResponse } from "next/server";
 import {
   getScheduledCollections,
@@ -7,6 +8,9 @@ import {
 
 // GET: Fetch all active/pending scheduled collections
 export async function GET() {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const collections = await getScheduledCollections();
     return NextResponse.json(collections);
@@ -21,6 +25,9 @@ export async function GET() {
 
 // POST: Add new scheduled collection call
 export async function POST(req: Request) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const body = await req.json();
     const { companyId, scheduledDate, notes } = body;
@@ -50,6 +57,9 @@ export async function POST(req: Request) {
 
 // PATCH: Update status of a scheduled collection (e.g. CANCELLED, PENDING, COMPLETED)
 export async function PATCH(req: Request) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const body = await req.json();
     const { id, status } = body;
