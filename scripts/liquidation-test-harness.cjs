@@ -36,7 +36,7 @@ function fakeSheets({ liquidations = [], receipts = [], onGet } = {}) {
   return { calls, mock: { getSheetsClient: async () => client, getDatabaseSpreadsheetId: async () => 'db' } };
 }
 
-function loadLiquidationSheets(fake, extra = '') {
+function loadLiquidationSheets(fake, extra = '', mocks = {}) {
   const validation = load('src/lib/liquidation-validation.ts');
   return load('src/lib/liquidationSheets.ts', {
     '@/lib/liquidation-validation': validation,
@@ -44,6 +44,7 @@ function loadLiquidationSheets(fake, extra = '') {
     '@/lib/ftiSheets': { getAllFTIRequests: async () => [] },
     '@/lib/liquidation-reference-edit': fs.existsSync('src/lib/liquidation-reference-edit.ts')
       ? load('src/lib/liquidation-reference-edit.ts', { '@/lib/liquidation-validation': validation }) : {},
+    ...mocks,
   }, extra);
 }
 

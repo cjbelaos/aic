@@ -21,7 +21,7 @@ const { validateItems } = load('src/lib/liquidationSheets.ts', {
   '@/lib/liquidation-reference-edit': load('src/lib/liquidation-reference-edit.ts', { '@/lib/liquidation-validation': validation }),
 }, '\nexport { validateItems };');
 const legacy = { date: '2026-10-07', description: 'OLD RECEIPT', category: 'Other', amount: 100, vat: 0 };
-const valid = { ...legacy, description: 'NEW RECEIPT', supplierName: 'SUPPLIER', address: 'ADDRESS', noReceiptNumber: true };
+const valid = { ...legacy, description: 'NEW RECEIPT', supplierName: 'SUPPLIER', address: 'ADDRESS', noReceiptNumber: true, nonVatReason: 'Supplier is not VAT-registered' };
 const stored = Array.from({ length: 8 }, (_, i) => ({ ...legacy, description: `RECEIPT ${i + 1}` }));
 const updated = stored.map((item, i) => i === 7 ? valid : item);
 assert.equal(validateItems(updated, stored).length, 8, 'receipt 8 saves despite incomplete receipt 1');

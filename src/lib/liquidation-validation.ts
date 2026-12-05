@@ -56,6 +56,24 @@ export function getReceiptReviewFlags(item: ReceiptItemInput): Array<"Non-VAT" |
   ];
 }
 
+export const NON_VAT_REASONS = [
+  "Supplier is not VAT-registered",
+  "No official receipt (fare, tip and similar)",
+] as const;
+/** Stored when Admin/CFO switches VAT off on an approved receipt. */
+export const CORRECTED_NON_VAT_REASON = "Corrected by Admin/CFO";
+
+function hasNonVatReason(reason?: string): boolean {
+  const value = (reason || "").trim();
+  return [...NON_VAT_REASONS, CORRECTED_NON_VAT_REASON].includes(value as typeof NON_VAT_REASONS[number])
+    || /^Other:\s*\S/.test(value);
+}
+
+export function getNonVatReasonError(items: ReceiptItemInput[]): string | null {
+  const index = items.findIndex((item) => !(Number(item.vat) > 0) && !hasNonVatReason(item.nonVatReason));
+  return index === -1 ? null : `Receipt item ${index + 1}: Choose why this receipt is Non-VAT.`;
+}
+
 export function getVatVendorError(items: ReceiptItemInput[]): string | null {
   for (const [index, item] of items.entries()) {
     const missing = [
