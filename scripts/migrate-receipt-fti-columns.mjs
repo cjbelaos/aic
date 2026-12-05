@@ -27,6 +27,11 @@ export function planFtiColumns(receiptValues, liquidationValues) {
   return { headers, changes };
 }
 
+/** Env files often store the PEM with literal backslash-n sequences. */
+export function normalizePrivateKey(key) {
+  return key.replace(/\\n/g, "\n");
+}
+
 export function createSheetsClient(apply) {
   const env = process.env;
   const saKey = env.GOOGLE_SERVICE_ACCOUNT_KEY
@@ -41,7 +46,7 @@ export function createSheetsClient(apply) {
   }
   if (!key) throw new Error("No Google service account credentials found.");
   const scope = `https://www.googleapis.com/auth/spreadsheets${apply ? "" : ".readonly"}`;
-  const auth = new google.auth.JWT({ email, key: key.replace(/\n/g, "\n"), scopes: [scope] });
+  const auth = new google.auth.JWT({ email, key: normalizePrivateKey(key), scopes: [scope] });
   return google.sheets({ version: "v4", auth });
 }
 

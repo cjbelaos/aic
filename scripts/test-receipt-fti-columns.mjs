@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { planFtiColumns } from './migrate-receipt-fti-columns.mjs';
+import { normalizePrivateKey, planFtiColumns } from './migrate-receipt-fti-columns.mjs';
 
 const pad = (cells) => Object.assign(Array(34).fill(''), cells);
 const header = (ag = '', ah = '') => pad({ 0: 'ReceiptItemId', 1: 'LiquidationId', 32: ag, 33: ah });
@@ -24,4 +24,5 @@ assert.deepEqual(planFtiColumns([header(), pad({ 0: 'b', 1: 'other', 32: 'CTRL-1
   [{ range: 'ReceiptItems!AG2', receiptItemId: 'b', value: '' }]);
 assert.throws(() => planFtiColumns([header('Notes')], liquidations), /AG1/);
 assert.throws(() => planFtiColumns([header('', 'Other')], liquidations), /AH1/);
+assert.equal(normalizePrivateKey(String.raw`line1\nline2`), 'line1\nline2', 'escaped env keys become real newlines');
 console.log('Receipt FTI column migration checks passed.');

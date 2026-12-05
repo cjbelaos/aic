@@ -18,11 +18,18 @@ export function buildAccountingTab() {
   const formula = "=ARRAYFORMULA(LET("
     + "data,ReceiptItems!A2:AH,"
     + 'status,XLOOKUP(CHOOSECOLS(data,2),Liquidations!A2:A,Liquidations!E2:E,""),'
-    + 'rows,FILTER(data,CHOOSECOLS(data,1)<>"",status="APPROVED"),'
-    + 'gross,IF(CHOOSECOLS(rows,26)="",CHOOSECOLS(rows,6)+CHOOSECOLS(rows,27)+CHOOSECOLS(rows,28),CHOOSECOLS(rows,26)),'
-    + 'blank,IF(CHOOSECOLS(rows,1)="","",""),'
-    + "HSTACK(CHOOSECOLS(rows,33,9,8,15,14,17,16,18,19,20,21,22,23,24,25),gross,CHOOSECOLS(rows,27,28),blank,CHOOSECOLS(rows,11,10,13,12))))";
+    + 'kept,FILTER(data,CHOOSECOLS(data,1)<>"",status="APPROVED"),'
+    + 'gross,IF(CHOOSECOLS(kept,26)="",CHOOSECOLS(kept,6)+CHOOSECOLS(kept,27)+CHOOSECOLS(kept,28),CHOOSECOLS(kept,26)),'
+    + 'blank,IF(CHOOSECOLS(kept,1)="","",""),'
+    + "HSTACK(CHOOSECOLS(kept,33,9,8,15,14,17,16,18,19,20,21,22,23,24,25),gross,CHOOSECOLS(kept,27,28),blank,CHOOSECOLS(kept,11,10,13,12))))";
   return { title: TITLE, headers: HEADERS, formula };
+}
+
+/** The formula reads A:AH, so the column migration has to come first. */
+export function assertColumnsMigrated(headerRow) {
+  if (headerRow[32] !== "FTIControlNo" || headerRow[33] !== "NoReceiptNumber") {
+    throw new Error("Run scripts/migrate-receipt-fti-columns.mjs --apply first. Nothing was changed.");
+  }
 }
 
 async function main() {
@@ -39,6 +46,8 @@ async function main() {
     console.log(JSON.stringify(tab, null, 2));
     return;
   }
+  const header = await sheets.spreadsheets.values.get({ spreadsheetId, range: "ReceiptItems!1:1" });
+  assertColumnsMigrated(header.data.values?.[0] || []);
   const added = await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ addSheet: {
     properties: { title: TITLE, gridProperties: { rowCount: ROWS, columnCount: HEADERS.length, frozenRowCount: 1 } },
   } }] } });
@@ -66,7 +75,10 @@ async function main() {
   const approved = new Set(liquidations.slice(1).filter((row) => String(row[4]).toUpperCase() === "APPROVED").map((row) => row[0]));
   const expected = receipts.slice(1).filter((row) => row[0] && approved.has(row[1])).length;
   console.log(`Rows shown: ${shown.length - 1}; approved receipts: ${expected}; error cells: ${errors.length}.`);
-  if (errors.length || shown.length - 1 !== expected) process.exitCode = 1;
+  if (errors.length || shown.length - 1 !== expected) {
+    console.error(`Check failed. Delete the ${TITLE} tab by hand before running this again.`);
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

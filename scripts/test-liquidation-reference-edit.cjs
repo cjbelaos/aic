@@ -82,6 +82,11 @@ const setup = (extra = {}, status = 'APPROVED') => fakeSheets({
   assert.equal(data[2].values[0][12], "'000-111");
   assert.equal(data[4].values[0][0], 'cfo');
 
+  const untouched = setup();
+  await loadLiquidationSheets(untouched).updateReceiptReferences('liq', [{ ...edit, siNumber: 'SI-1' }], 'cfo');
+  assert.deepEqual(untouched.calls.batchUpdate[0].requestBody.data.map(d => d.range),
+    ['C4', 'H4:X4', 'AE4:AF4', 'AH4'].map(c => `ReceiptItems!${c}`), 'no money cell is rewritten while VAT is unchanged');
+
   const blankGross = setup({ receipts: [Object.assign(row('a', 'liq'), { 5: '112', 25: '' })] });
   await loadLiquidationSheets(blankGross).updateReceiptReferences('liq', [vatEdit], 'cfo');
   assert.deepEqual(blankGross.calls.batchUpdate[0].requestBody.data.find(d => d.range === 'ReceiptItems!Z2').values, [['112']]);

@@ -895,16 +895,26 @@ export async function updateReceiptReferences(
     if (index === -1) throw new Error("Receipt not found in this liquidation. Reload and try again.");
     const before = parseReceiptRow(rows[index]);
     const item = applyReferenceEdit(before, edit);
-    return { rowNumber: index + 2, item, derivedGross: before.grossAmount === undefined && item.grossAmount !== undefined };
+    return {
+      rowNumber: index + 2,
+      item,
+      vatSwitched: edit.vatApplied !== Number(before.vat) > 0,
+      derivedGross: before.grossAmount === undefined && item.grossAmount !== undefined,
+    };
   });
 
-  const data = changes.flatMap(({ rowNumber, item, derivedGross }) => {
+  const data = changes.flatMap(({ rowNumber, item, vatSwitched, derivedGross }) => {
     const cells = mapReceiptItemToRow(item, updatedBy, now);
     // [first column letter, last column letter, first index, last index]
-    const spans: [string, string, number, number][] = [
-      ["C", "C", 2, 2], ["F", "F", 5, 5], ["H", "X", 7, 23],
-      ...(derivedGross ? [["Z", "Z", 25, 25] as [string, string, number, number]] : []),
-      ["AA", "AA", 26, 26], ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
+    // Money cells are rewritten only when VAT was switched, never from a re-parsed display value.
+    type Span = [string, string, number, number];
+    const spans: Span[] = [
+      ["C", "C", 2, 2],
+      ...(vatSwitched ? [["F", "F", 5, 5] as Span] : []),
+      ["H", "X", 7, 23],
+      ...(derivedGross ? [["Z", "Z", 25, 25] as Span] : []),
+      ...(vatSwitched ? [["AA", "AA", 26, 26] as Span] : []),
+      ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
     ];
     return spans.map(([from, to, start, end]) => ({
       range: `${RECEIPT_ITEMS_SHEET}!${from}${rowNumber}${from === to ? "" : `:${to}${rowNumber}`}`,
