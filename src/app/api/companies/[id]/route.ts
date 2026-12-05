@@ -1,3 +1,4 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextResponse } from "next/server";
 import {
   updateCompanyInSheets,
@@ -17,6 +18,9 @@ interface RouteParams {
 }
 
 export async function PUT(request: Request, { params }: RouteParams) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const { id } = await params;
     const body = await request.json();
@@ -63,6 +67,9 @@ export async function PUT(request: Request, { params }: RouteParams) {
 }
 
 export async function DELETE(request: Request, { params }: RouteParams) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const { id } = await params;
 

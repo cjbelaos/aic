@@ -1,8 +1,12 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextRequest, NextResponse } from "next/server";
 import { getTollMatrix } from "@/lib/ftiSheets";
 import { calculateSegmentFee } from "@/lib/tollMatrix";
 
 export async function POST(req: NextRequest) {
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
+
   try {
     const { entry, exit } = await req.json();
     if (!entry || !exit) {
