@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getUserByUsername, updateLastLogin, toPublicUser } from "@/lib/userSheets";
 import { hashPassword } from "@/lib/password";
 import { signMobileToken } from "@/lib/jwt";
+import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
+import { isSuperAdminUserId } from "@/lib/auth/superAdmin";
 
 /**
  * POST /api/mobile/login
@@ -41,6 +43,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Invalid username or password." },
         { status: 401 },
+      );
+    }
+
+    if (user.userRoleId === ACCOUNTING_ROLE_ID && !isSuperAdminUserId(user.userId)) {
+      return NextResponse.json(
+        { error: "This account is view only and cannot use the mobile app." },
+        { status: 403 },
       );
     }
 
