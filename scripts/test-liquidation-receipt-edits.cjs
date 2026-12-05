@@ -18,6 +18,7 @@ const validation = load('src/lib/liquidation-validation.ts');
 const { validateItems } = load('src/lib/liquidationSheets.ts', {
   '@/lib/liquidation-validation': validation,
   '@/lib/googleSheets': {},
+  '@/lib/liquidation-reference-edit': load('src/lib/liquidation-reference-edit.ts', { '@/lib/liquidation-validation': validation }),
 }, '\nexport { validateItems };');
 const legacy = { date: '2026-10-07', description: 'OLD RECEIPT', category: 'Other', amount: 100, vat: 0 };
 const valid = { ...legacy, description: 'NEW RECEIPT', supplierName: 'SUPPLIER', address: 'ADDRESS', noReceiptNumber: true };

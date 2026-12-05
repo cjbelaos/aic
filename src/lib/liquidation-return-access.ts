@@ -2,6 +2,7 @@ import { isAdminUser } from "@/lib/auth/session";
 import { getPositions } from "@/lib/positionSheets";
 import { getUserApprovers } from "@/lib/userApproverSheets";
 import { getLiquidationReturnAmount } from "@/lib/liquidation-returns";
+import { canEditReferences } from "@/lib/liquidation-reference-edit";
 import type { Liquidation } from "@/types/liquidation";
 import type { SessionUser } from "@/types/user";
 
@@ -28,7 +29,7 @@ export function canViewReturn(liquidation: Liquidation, access: ReturnAccess): b
 
 export function withReturnAccess<T extends Liquidation>(liquidation: T, access: ReturnAccess): T {
   const visible = canViewReturn(liquidation, access);
-  const result = { ...liquidation, canViewReturn: visible,
+  const result = { ...liquidation, canViewReturn: visible, canEditReferences: canEditReferences(liquidation, access),
     canRecordReturn: !liquidation.returnAmountUnavailable && liquidation.userId === access.userId && liquidation.status.toUpperCase() === "APPROVED" &&
       getLiquidationReturnAmount(liquidation) > 0 };
   if (!visible) {

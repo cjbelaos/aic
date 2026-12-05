@@ -1,11 +1,13 @@
 import crypto from "crypto";
 import { getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { applyReferenceEdit } from "@/lib/liquidation-reference-edit";
 import type {
   Liquidation,
   LiquidationFull,
   ReceiptItem,
   ReceiptItemInput,
+  ReferenceEdit,
 } from "@/types/liquidation";
 
 // ── Constants ──
@@ -147,6 +149,56 @@ async function getAllLiquidationsRaw(): Promise<Liquidation[]> {
     .filter((entry) => entry.liquidationId.length > 0);
 }
 
+/** Maps one `ReceiptItems` row (A:AH). */
+function parseReceiptRow(row: string[]): ReceiptItem {
+  const parseStr = (idx: number) =>
+    (row[idx] || "").toString().trim() || undefined;
+  const parseNum = (idx: number) => {
+    const str = (row[idx] || "").toString().trim();
+    if (!str) return undefined;
+    const val = parseFloat(str);
+    return isNaN(val) ? undefined : val;
+  };
+
+  return {
+    receiptItemId: (row[0] || "").toString().trim(),
+    liquidationId: (row[1] || "").toString().trim(),
+    date: (row[2] || "").toString().trim(),
+    description: (row[3] || "").toString().trim(),
+    category: (row[4] || "").toString().trim(),
+    amount: parseFloat((row[5] || "0").toString().trim()) || 0,
+    receiptImageUrl: (row[6] || "").toString().trim(),
+    siNumber: parseStr(7),
+    siDate: parseStr(8),
+    drNumber: parseStr(9),
+    drDate: parseStr(10),
+    crNumber: parseStr(11),
+    crDate: parseStr(12),
+    bsNumber: parseStr(13),
+    bsDate: parseStr(14),
+    orNumber: parseStr(15),
+    orDate: parseStr(16),
+    othersDate: parseStr(17),
+    refNo: parseStr(18),
+    tin: parseStr(19),
+    supplierName: parseStr(20),
+    address: parseStr(21),
+    checkNo: parseStr(22),
+    cvNo: parseStr(23),
+    particulars: parseStr(24),
+    grossAmount: parseNum(25),
+    vat: parseNum(26),
+    ewt: parseNum(27),
+    // ── Audit columns (AC..AF) ──
+    createdBy: parseStr(28),
+    createdAt: parseStr(29),
+    updatedBy: parseStr(30),
+    updatedAt: parseStr(31),
+    ftiControlNo: parseStr(32),
+    noReceiptNumber: parseStr(33)?.toUpperCase() === "TRUE" || undefined,
+  };
+}
+
 async function getAllReceiptItemsRaw(): Promise<ReceiptItem[]> {
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheets = await getSheetsClient();
@@ -156,54 +208,7 @@ async function getAllReceiptItemsRaw(): Promise<ReceiptItem[]> {
   });
   const rows = res.data.values || [];
   return rows
-    .map((row) => {
-      const parseStr = (idx: number) =>
-        (row[idx] || "").toString().trim() || undefined;
-      const parseNum = (idx: number) => {
-        const str = (row[idx] || "").toString().trim();
-        if (!str) return undefined;
-        const val = parseFloat(str);
-        return isNaN(val) ? undefined : val;
-      };
-
-      return {
-        receiptItemId: (row[0] || "").toString().trim(),
-        liquidationId: (row[1] || "").toString().trim(),
-        date: (row[2] || "").toString().trim(),
-        description: (row[3] || "").toString().trim(),
-        category: (row[4] || "").toString().trim(),
-        amount: parseFloat((row[5] || "0").toString().trim()) || 0,
-        receiptImageUrl: (row[6] || "").toString().trim(),
-        siNumber: parseStr(7),
-        siDate: parseStr(8),
-        drNumber: parseStr(9),
-        drDate: parseStr(10),
-        crNumber: parseStr(11),
-        crDate: parseStr(12),
-        bsNumber: parseStr(13),
-        bsDate: parseStr(14),
-        orNumber: parseStr(15),
-        orDate: parseStr(16),
-        othersDate: parseStr(17),
-        refNo: parseStr(18),
-        tin: parseStr(19),
-        supplierName: parseStr(20),
-        address: parseStr(21),
-        checkNo: parseStr(22),
-        cvNo: parseStr(23),
-        particulars: parseStr(24),
-        grossAmount: parseNum(25),
-        vat: parseNum(26),
-        ewt: parseNum(27),
-        // ── Audit columns (AC..AF) ──
-        createdBy: parseStr(28),
-        createdAt: parseStr(29),
-        updatedBy: parseStr(30),
-        updatedAt: parseStr(31),
-        ftiControlNo: parseStr(32),
-        noReceiptNumber: parseStr(33)?.toUpperCase() === "TRUE" || undefined,
-      };
-    })
+    .map((row) => parseReceiptRow(row))
     .filter((entry) => entry.receiptItemId.length > 0);
 }
 
@@ -860,6 +865,64 @@ export async function replaceReceiptItems(
   );
   if (!refreshed) throw new Error("Failed to reload liquidation.");
   return refreshed;
+}
+
+/**
+ * Corrects references, date and VAT on an APPROVED liquidation, updating rows in
+ * place. Gross, EWT, liquidation totals and status are never written.
+ */
+export async function updateReceiptReferences(
+  liquidationId: string,
+  edits: ReferenceEdit[],
+  updatedBy: string,
+): Promise<ReceiptItem[]> {
+  const liquidation = await readLiquidationForWrite(liquidationId);
+  if ((liquidation.status || "").toUpperCase() !== "APPROVED") {
+    throw new Error("References can only be edited here on approved liquidations.");
+  }
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const sheets = await getSheetsClient();
+  // Unfiltered read: array index + 2 must stay the sheet row number.
+  const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE_RECEIPT_ITEMS })).data.values || [];
+  const now = new Date().toISOString();
+
+  // Validate and build every change before writing anything.
+  const changes = edits.map((edit) => {
+    const index = rows.findIndex((row) => {
+      const stored = parseReceiptRow(row);
+      return stored.receiptItemId === edit.receiptItemId && stored.liquidationId === liquidationId;
+    });
+    if (index === -1) throw new Error("Receipt not found in this liquidation. Reload and try again.");
+    const before = parseReceiptRow(rows[index]);
+    const item = applyReferenceEdit(before, edit);
+    return { rowNumber: index + 2, item, derivedGross: before.grossAmount === undefined && item.grossAmount !== undefined };
+  });
+
+  const data = changes.flatMap(({ rowNumber, item, derivedGross }) => {
+    const cells = mapReceiptItemToRow(item, updatedBy, now);
+    // [first column letter, last column letter, first index, last index]
+    const spans: [string, string, number, number][] = [
+      ["C", "C", 2, 2], ["F", "F", 5, 5], ["H", "X", 7, 23],
+      ...(derivedGross ? [["Z", "Z", 25, 25] as [string, string, number, number]] : []),
+      ["AA", "AA", 26, 26], ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
+    ];
+    return spans.map(([from, to, start, end]) => ({
+      range: `${RECEIPT_ITEMS_SHEET}!${from}${rowNumber}${from === to ? "" : `:${to}${rowNumber}`}`,
+      values: [cells.slice(start, end + 1)],
+    }));
+  });
+
+  // Another user's save can delete rows and shift these; confirm right before writing.
+  const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${RECEIPT_ITEMS_SHEET}!A2:A` })).data.values || [];
+  if (changes.some(({ rowNumber, item }) => (ids[rowNumber - 2]?.[0] || "").toString().trim() !== item.receiptItemId)) {
+    throw new Error("The receipts changed while saving. Nothing was saved; please try again.");
+  }
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId,
+    requestBody: { valueInputOption: "USER_ENTERED", data },
+  });
+  invalidateLiquidationCache();
+  return changes.map(({ item }) => item);
 }
 
 /** Resolve configured approver for a requester (mirrors FTI). */
