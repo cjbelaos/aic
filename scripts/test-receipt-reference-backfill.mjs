@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 process.argv.push('--self-test');
-const { planBackfill } = await import('./backfill-receipt-reference-dates.mjs');
+const { planBackfill, unverifiedChanges } = await import('./backfill-receipt-reference-dates.mjs');
 const headers = ['ReceiptItemId','Date','SINumber','SIDate','DRNumber','DRDate','CRNumber','CRDate','BSNumber','BSDate','ORNumber','ORDate','RefNo','CheckNo','CVNo','OthersDate'];
 const rows = [headers,
  ['one', 46000, 'SI', '', 'DR', 'existing', 'CR', '', 'BS', '', 'OR', '', '', 'CHECK', '', ''],
@@ -26,4 +26,7 @@ for (const change of plan.changes) {
  rows[Number(change.range.match(/\d+$/)[0]) - 1][index - 1] = change.value;
 }
 assert.equal(planBackfill(rows).changes.length, 0);
+const written = [{ range: 'ReceiptItems!P2', value: 1 }, { range: 'ReceiptItems!D3', value: 2 }];
+const sheet = [[], Object.assign([], { 15: 1 }), Object.assign([], { 3: 9 })];
+assert.deepEqual(unverifiedChanges(sheet, written), [written[1]]);
 console.log('Backfill blank-only, reference mapping, missing-date, and idempotency checks passed.');

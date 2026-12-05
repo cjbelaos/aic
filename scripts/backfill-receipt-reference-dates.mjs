@@ -38,6 +38,15 @@ export function planBackfill(values) {
   return { scannedRows: values.length - 1, skippedBlankDate, changedRows: new Set(changes.map(c => c.range.match(/\d+$/)[0])).size, changes };
 }
 
+/** Changes whose cell does not hold the written value; `values` is the sheet from A1. */
+export function unverifiedChanges(values, changes) {
+  return changes.filter((change) => {
+    const [, letters, row] = change.range.match(/!([A-Z]+)(\d+)$/);
+    const column = [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+    return values[Number(row) - 1]?.[column] !== change.value;
+  });
+}
+
 async function createSheetsClient() {
   const saKey = process.env.GOOGLE_SERVICE_ACCOUNT_KEY || (process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE ? readFileSync(process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE, "utf8") : "");
   const saEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || "aic-service-account@aic-nextjs-sheets-db-501208.iam.gserviceaccount.com";
@@ -97,16 +106,13 @@ if (!process.argv.includes('--self-test')) {
             } };
           }),
         } });
-        const verified = await sheets.spreadsheets.values.batchGet({ spreadsheetId,
-          ranges: approved.changes.map(change => change.range), valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER',
-        });
-        approved.changes.forEach((change, index) => {
-          if (verified.data.valueRanges[index].values?.[0]?.[0] !== change.value) throw new Error(`Verification failed: ${change.range}`);
-        });
       }
+      // One whole-range read: hundreds of ranges in a batchGet make the request URL too long.
+      const after = (await sheets.spreadsheets.values.get({ spreadsheetId, range: 'ReceiptItems!A1:AF', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' })).data.values || [];
+      const failed = unverifiedChanges(after, approved.changes);
+      if (failed.length) throw new Error(`Verification failed: ${failed[0].range} (${failed.length} cells)`);
       console.log(`Applied and verified ${approved.changes.length} reference date cells. Numeric dates formatted as yyyy-mm-dd.`);
-      const remaining = await sheets.spreadsheets.values.get({ spreadsheetId, range: 'ReceiptItems!A1:AF', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' });
-      console.log(`Remaining eligible blank date cells: ${planBackfill(remaining.data.values || []).changes.length}`);
+      console.log(`Remaining eligible blank date cells: ${planBackfill(after).changes.length}`);
     } else {
     writeFileSync('tmp/receipt-reference-date-backfill.json', JSON.stringify(plan, null, 2));
     const counts = {};
