@@ -1,4 +1,4 @@
-import type { ReceiptItemInput } from "@/types/liquidation";
+import type { ReceiptItem, ReceiptItemInput } from "@/types/liquidation";
 
 export const VAT_DOCUMENT_REFERENCE_MESSAGE =
   "Enter at least one document reference (SI, OR, DR, CR, BS, Check No, CV No, or Ref No) for each receipt with VAT applied.";
@@ -100,4 +100,25 @@ export function withReceiptReferenceDates<T extends ReceiptItemInput>(item: T): 
     orDate: present(item.orNumber) ? item.date : undefined,
     othersDate: [item.refNo, item.checkNo, item.cvNo].some(present) ? item.date : undefined,
   };
+}
+
+/** Every required input on every receipt, unchanged legacy ones included. */
+export function getIncompleteReceiptError(items: ReceiptItemInput[]): string | null {
+  return getVatVendorError(items) || getVatReferenceError(items)
+    || getReferenceRequiredError(items) || getNonVatReasonError(items);
+}
+
+export function isNonVatConfirmed(item: { nonVatConfirmedBy?: string; nonVatConfirmedAt?: string }): boolean {
+  return Boolean(item.nonVatConfirmedBy?.trim() && item.nonVatConfirmedAt?.trim());
+}
+
+export function isAwaitingNonVatConfirmation(item: ReceiptItem): boolean {
+  return !(Number(item.vat) > 0) && !isNonVatConfirmed(item);
+}
+
+export function getApprovalBlockError(items: ReceiptItem[]): string | null {
+  const incomplete = getIncompleteReceiptError(items);
+  if (incomplete) return incomplete;
+  const index = items.findIndex(isAwaitingNonVatConfirmation);
+  return index === -1 ? null : `Receipt item ${index + 1}: Non-VAT has not been confirmed by a manager.`;
 }

@@ -51,4 +51,61 @@ async function task1() {
   console.log('Non-VAT reason and carried confirmation checks passed.');
 }
 
-(async () => { await task1(); })().catch((error) => { console.error(error); process.exit(1); });
+async function task2() {
+  const legacy = { ...input, noReceiptNumber: undefined, nonVatReason: undefined };
+  const people = (requiresApproval, approver) => ({
+    '@/lib/userSheets': { getUsers: async () => [{ userId: 'owner', fullName: 'Owner', departmentId: 1, requiresApproval }] },
+    '@/lib/userApproverSheets': { getApproverForRequester: async () => approver ? { approverUserId: approver } : null },
+  });
+  const submit = (fake, mocks = people(true, 'boss')) => loadLiquidationSheets(fake, '', mocks).updateLiquidationStatus('liq', 'SUBMITTED', 'owner');
+  const written = (fake, column) => fake.calls.update.find((call) => call.range === `Liquidations!${column}2`)?.requestBody.values[0][0];
+
+  const incomplete = [
+    [legacy, /reference number|Receipt has no number/],
+    [{ ...legacy, noReceiptNumber: true }, MISSING],
+    [{ ...input, supplierName: '' }, /Supplier Name/],
+    [{ ...vatInput, tin: '' }, /TIN/],
+    [{ ...vatInput, siNumber: undefined, noReceiptNumber: true }, /document reference/],
+  ];
+  for (const [item, message] of incomplete) {
+    assert.match(validation.getIncompleteReceiptError([item]), message);
+    const fake = sheetsWith([stored(item)]);
+    await assert.rejects(submit(fake), message);
+    assert.equal(fake.calls.update.length, 0);
+  }
+
+  const waiting = sheetsWith([stored(input)]);
+  await submit(waiting);
+  assert.equal(written(waiting, 'E'), 'SUBMITTED');
+
+  const exempt = sheetsWith([stored(input)]);
+  await submit(exempt, people(false, 'boss'));
+  assert.deepEqual([written(exempt, 'E'), written(exempt, 'F')], ['SUBMITTED', 'boss']);
+  await assert.rejects(submit(sheetsWith([stored(input)]), people(false, null)), /No approver is configured/);
+  for (const item of [vatInput, confirmed]) {
+    const auto = sheetsWith([stored(item)]);
+    await submit(auto, people(false, null));
+    assert.equal(written(auto, 'E'), 'APPROVED');
+  }
+
+  const decide = (fake, action) => loadLiquidationSheets(fake).updateLiquidationApproval('liq', action, 'boss', 'Boss', '', 'note');
+  const blocked = [
+    [input, /Receipt item 1: Non-VAT has not been confirmed by a manager\./],
+    [{ ...input, nonVatConfirmedBy: 'boss' }, /not been confirmed/],
+    [{ ...input, nonVatConfirmedAt: 'now' }, /not been confirmed/],
+    [{ ...confirmed, nonVatReason: undefined }, MISSING],
+    [{ ...vatInput, address: '' }, /Supplier Address/],
+  ];
+  for (const [item, message] of blocked) {
+    const fake = sheetsWith([stored(item)], 'SUBMITTED', 'boss');
+    await assert.rejects(decide(fake, 'approve'), message);
+    assert.equal(fake.calls.update.length, 0);
+    for (const action of ['request_change', 'reject']) await decide(sheetsWith([stored(item)], 'SUBMITTED', 'boss'), action);
+  }
+  const ready = sheetsWith([stored(vatInput, 'v'), stored(confirmed, 'n'), Array(37).fill('')], 'SUBMITTED', 'boss');
+  await decide(ready, 'approve');
+  assert.equal(written(ready, 'E'), 'APPROVED');
+  console.log('Non-VAT submit and approval gate checks passed.');
+}
+
+(async () => { await task1(); await task2(); })().catch((error) => { console.error(error); process.exit(1); });

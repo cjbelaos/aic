@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getNonVatReasonError, getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, withReceiptReferenceDates } from "@/lib/liquidation-validation";
+import { getApprovalBlockError, getIncompleteReceiptError, getNonVatReasonError, getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, isAwaitingNonVatConfirmation, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { applyReferenceEdit } from "@/lib/liquidation-reference-edit";
 import type {
@@ -956,6 +956,11 @@ export async function updateReceiptReferences(
   return changes.map(({ item }) => item);
 }
 
+/** Uncached: submit and approve decide on what the sheet holds now. */
+async function readReceiptsForDecision(liquidationId: string): Promise<ReceiptItem[]> {
+  return (await getAllReceiptItemsRaw()).filter((item) => item.liquidationId === liquidationId);
+}
+
 /** Resolve configured approver for a requester (mirrors FTI). */
 export async function resolveApproverForRequester(userId: string): Promise<{
   approverUserId: string;
@@ -992,14 +997,12 @@ export async function updateLiquidationStatus(
   if (all[idx].status.toUpperCase() === "APPROVED") {
     throw new Error("Approved liquidations cannot be resubmitted or reopened.");
   }
+  let awaitingNonVat = false;
   if (status.toUpperCase() === "SUBMITTED") {
-    const receiptItems = (await getAllReceiptItemsRaw()).filter(
-      (item) => item.liquidationId === liquidationId,
-    );
-    const vatReferenceError = getVatReferenceError(receiptItems);
-    if (vatReferenceError) throw new Error(vatReferenceError);
-    const vatVendorError = getVatVendorError(receiptItems);
-    if (vatVendorError) throw new Error(vatVendorError);
+    const receiptItems = await readReceiptsForDecision(liquidationId);
+    const incomplete = getIncompleteReceiptError(receiptItems);
+    if (incomplete) throw new Error(incomplete);
+    awaitingNonVat = receiptItems.some(isAwaitingNonVatConfirmation);
   }
   const rowNumber = idx + 2;
   const sheets = await getSheetsClient();
@@ -1014,7 +1017,8 @@ export async function updateLiquidationStatus(
       const users = await getUsers().catch(() => []);
       const requester = users.find((u) => u.userId === current.userId);
 
-      if (requester && requester.requiresApproval === false) {
+      // Unconfirmed Non-VAT receipts still need a manager, so no exemption.
+      if (requester && requester.requiresApproval === false && !awaitingNonVat) {
         const approvedDate = new Date()
           .toISOString()
           .replace("T", " ")
@@ -1094,6 +1098,10 @@ export async function updateLiquidationApproval(
   if (idx === -1) throw new Error(`Liquidation ${liquidationId} not found`);
   if (all[idx].status.toUpperCase() !== "SUBMITTED") {
     throw new Error("Only submitted liquidations can receive an approval decision.");
+  }
+  if (action === "approve") {
+    const blocked = getApprovalBlockError(await readReceiptsForDecision(liquidationId));
+    if (blocked) throw new Error(blocked);
   }
   const rowNumber = idx + 2;
   const sheets = await getSheetsClient();
