@@ -14,6 +14,7 @@ import {
   salesOrderDeliveryLineError,
   withoutOwnFulfillment,
 } from "@/lib/deliverySalesOrderLines";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { effectiveSourcesKey } from "@/lib/deliverySources";
 import { isCountedDrStatus } from "@/lib/inventory/domain";
@@ -231,10 +232,13 @@ async function updateDeliveryRelease(session: SessionUser, drNumber: number, bod
     const rawStatus = String(body.status ?? stored?.status ?? "created").trim().toLowerCase();
     // Resubmitting a held DR goes back to the status it was originally saved for.
     const requestedStatus = ["pending_approval", "rejected"].includes(rawStatus) ? (stored?.requestedStatus || "created") : rawStatus;
-    // A blank warehouse means "unchanged"; a DR that has one can never be cleared.
-    const warehouseId = body.warehouseId?.trim() || stored?.warehouseId || "";
-    if (body.warehouseId !== undefined) body.warehouseId = warehouseId;
     const storedStatus = String(stored?.status ?? "").trim().toLowerCase();
+    // While deduction is off, only a DR that already deducted keeps a warehouse;
+    // any other is saved without one, which keeps it outside inventory.
+    const outsideInventory = !DR_STOCK_DEDUCTION && !(isCountedDrStatus(storedStatus) && stored?.warehouseId);
+    // A blank warehouse means "unchanged"; a DR that has one can never be cleared.
+    const warehouseId = outsideInventory ? "" : body.warehouseId?.trim() || stored?.warehouseId || "";
+    if (outsideInventory || body.warehouseId !== undefined) body.warehouseId = warehouseId;
     const notYetFinal = drNumber <= 0 || ["draft", "pending_approval", "rejected"].includes(storedStatus);
     // A finalized DR whose stock-relevant fields (items, warehouse, date) are
     // unchanged keeps its earlier decision, so e.g. a comment edit on a
@@ -248,7 +252,8 @@ async function updateDeliveryRelease(session: SessionUser, drNumber: number, bod
       && (Boolean(warehouseId) || notYetFinal);
     let result;
     if (guarded) {
-      const warehouseError = await activeWarehouseError(warehouseId);
+      const needsWarehouse = DR_STOCK_DEDUCTION || (Boolean(warehouseId) && warehouseId !== stored?.warehouseId);
+      const warehouseError = needsWarehouse ? await activeWarehouseError(warehouseId) : null;
       if (warehouseError) return NextResponse.json({ error: warehouseError }, { status: 422 });
       ({ result } = await guardedDrWrite(
         session,

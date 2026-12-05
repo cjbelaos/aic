@@ -5,6 +5,7 @@ import { postFinalizedDeliveryReleaseFulfillment } from "@/lib/deliverySalesOrde
 import { can } from "@/lib/salesOrders/permissions";
 import { requireInventoryAction } from "@/lib/inventory/access";
 import { withInventoryLock } from "@/lib/inventory/lock";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { guardDrStock } from "@/lib/inventory/service";
 import { inventoryErrorResponse } from "@/lib/inventory/drGuard";
 
@@ -37,18 +38,21 @@ export async function POST(request: Request, { params }: Context) {
         return updateDeliveryReceipt(drNumber, { ...stamp, status: "rejected" }, session.userId);
       }
       // Re-check: another DR may have used the stock since this one was sent.
-      await guardDrStock({
-        drNumber,
-        warehouseId: stored.warehouseId ?? "",
-        date: stored.date,
-        requestedStatus: "created",
-        items: stored.items,
-        level: "manage",
-      });
+      if (DR_STOCK_DEDUCTION) {
+        await guardDrStock({
+          drNumber,
+          warehouseId: stored.warehouseId ?? "",
+          date: stored.date,
+          requestedStatus: "created",
+          items: stored.items,
+          level: "manage",
+        });
+      }
       // Restore the status the DR was saved for, so a printed/completed DR
       // regains it and Sales Order fulfillment can post below.
       const restored = ["created", "printed", "completed"].includes(stored.requestedStatus ?? "") ? (stored.requestedStatus as string) : "created";
-      return updateDeliveryReceipt(drNumber, { ...stamp, status: restored, requestedStatus: "" }, session.userId);
+      const outsideInventory = DR_STOCK_DEDUCTION ? {} : { warehouseId: "" };
+      return updateDeliveryReceipt(drNumber, { ...stamp, ...outsideInventory, status: restored, requestedStatus: "" }, session.userId);
     });
 
     let fulfillment: { state: string; posted: number; alreadyPosted: number } | undefined;
