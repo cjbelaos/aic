@@ -10,6 +10,7 @@
     "test:fti": "node scripts/test-fti-recalculation.cjs && node scripts/test-fti-lock.cjs && node scripts/test-fti-pdf-jobs.cjs && node scripts/test-fti-stale-approval.cjs && node scripts/test-fti-fuel-route.cjs && node scripts/test-fti-pdf-invalidation.cjs && node scripts/test-fti-read-only.cjs && node scripts/test-fti-submission.cjs && node scripts/test-fti-service-errors.cjs && node scripts/test-fti-toll-matrix.cjs",
     "test:contracts": "node scripts/test-contract-lifecycle.cjs && node scripts/test-contract-service-frequency.cjs && node scripts/test-service-invoice-billing.cjs && node scripts/test-contract-notes.cjs && node scripts/test-contract-delete-guard.cjs",
     "test:accounting-access": "node scripts/test-accounting-access.cjs",
+    "test:dr-stock-switch": "node scripts/test-dr-stock-switch.cjs",
     "test:contract-notes": "node scripts/test-contract-notes.cjs",
     "audit:contracts": "node --env-file=.env.local scripts/audit-contract-integrity.mjs",
     "audit:delivery-tracking": "node --env-file=.env.local scripts/migrate-delivery-tracking.mjs",

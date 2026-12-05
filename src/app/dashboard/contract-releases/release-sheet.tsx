@@ -25,6 +25,7 @@ import {
 } from "@/components/inventory/dr-stock";
 import { LineSources } from "@/components/inventory/line-sources";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import deliveryService from "@/lib/services/delivery.service";
 import productService from "@/lib/services/product.service";
 import userService from "@/lib/services/user.service";
@@ -120,7 +121,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, products, warehouseId],
   );
-  const stock = useStockCheck({ lines: stockLines, date, enabled: open });
+  const stock = useStockCheck({ lines: stockLines, date, enabled: DR_STOCK_DEDUCTION && open });
 
   const productOptions = useMemo(
     () => products.map((p) => ({ value: p.code, label: p.name ? `${p.name} (${p.code})` : p.code, hidden: p.status === "inactive" })),
@@ -143,14 +144,14 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
   const submit = async () => {
     if (savingRef.current) return;
     const driver = drivers.find((d) => d.value === deliveredBy);
-    if (!warehouseId) return void toast.error("Default warehouse is required.");
+    if (DR_STOCK_DEDUCTION && !warehouseId) return void toast.error("Default warehouse is required.");
     if (!driver) return void toast.error("Delivered by is required.");
     if (!preparedBy.trim()) return void toast.error("Could not find your name for Prepared By. Sign in again.");
     const lines = rows.filter((r) => r.productCode && r.quantity > 0);
     if (!lines.length) return void toast.error("Add at least one item with a quantity.");
     if (lines.some((r) => !Number.isInteger(r.quantity))) return void toast.error("Quantities must be whole numbers.");
 
-    if (!sourcesComplete(lines.map((r) => ({ quantity: r.quantity, sources: partsOf(r) })))) {
+    if (DR_STOCK_DEDUCTION && !sourcesComplete(lines.map((r) => ({ quantity: r.quantity, sources: partsOf(r) })))) {
       return void toast.error("Warehouse quantities must add up to each line's quantity.");
     }
     const approvalText = approvalPrompt(stock.check, stock.level, warehouseName, productName);
@@ -234,7 +235,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
         </SheetHeader>
 
         <div className="space-y-4 px-4">
-          <WarehouseSelect value={warehouseId} onChange={setWarehouseId} warehouses={warehouses} />
+          {DR_STOCK_DEDUCTION && <WarehouseSelect value={warehouseId} onChange={setWarehouseId} warehouses={warehouses} />}
           <div className="space-y-2">
             <Label>
               Delivered By <span className="text-destructive">*</span>
@@ -307,7 +308,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
                     More than owed ({r.owed}). The extra {r.quantity - r.owed} will not pay future periods.
                   </p>
                 )}
-                {r.productCode && (
+                {DR_STOCK_DEDUCTION && r.productCode && (
                   <LineSources
                     value={partsOf(r)}
                     onChange={(next) => update(r.key, { sources: storedSources(next, warehouseId) })}

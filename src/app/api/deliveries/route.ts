@@ -19,6 +19,7 @@ import {
 } from "@/lib/deliveryReference";
 import { postFinalizedDeliveryReleaseFulfillment } from "@/lib/deliverySalesOrderIntegration";
 import { can } from "@/lib/salesOrders/permissions";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { getContracts } from "@/lib/contractSheets";
 import { getContractItems } from "@/lib/contractItemSheets";
@@ -195,7 +196,8 @@ export async function POST(request: Request) {
       }
     }
 
-    if (!isDraft) {
+    if (!DR_STOCK_DEDUCTION) body.warehouseId = "";
+    if (!isDraft && DR_STOCK_DEDUCTION) {
       const warehouseError = await activeWarehouseError(body.warehouseId);
       if (warehouseError) return NextResponse.json({ error: warehouseError }, { status: 422 });
     }
