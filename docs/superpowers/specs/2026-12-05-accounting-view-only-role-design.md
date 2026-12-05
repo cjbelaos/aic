@@ -58,8 +58,9 @@ Rejected: hiding buttons only (no protection); a check in every API route (easy 
 - Any other API call returns 403. Any other page redirects to Service Invoices.
 - The allow rule is a pure function with its own test, covering allowed reads, blocked writes on the
   same paths, and blocked unrelated paths.
-- The service invoice detail GET only reads. Before finishing, confirm the same for the sales
-  invoice detail GET and both list GETs.
+- Both invoice detail GETs also copy the Sales Order's PO and TR numbers onto a linked Delivery
+  Receipt when they differ. For role 3 they return the same values and save nothing. The other
+  allowed GETs only read.
 - The two signature reads are wider than the need: `/api/users` returns every user's public profile,
   and the image route serves any Drive file ID it is given. Signed-in users can already call both
   routes without being admin.

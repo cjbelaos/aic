@@ -29,4 +29,69 @@ const blocked = [
 ];
 for (const [m, p] of allowed) assert.equal(ok(m, p), true, `${m} ${p} should be allowed`);
 for (const [m, p] of blocked) assert.equal(ok(m, p), false, `${m} ${p} should be blocked`);
-console.log("accounting access: ok");
+// Opening invoice details syncs PO/TR onto the linked Delivery Receipt. The
+// view-only role gets the same values without that write.
+function load(file, mocks) {
+  const mod = { exports: {} };
+  const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+  new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? {} : require(id)), mod, mod.exports);
+  return mod.exports;
+}
+
+async function resolveReferences(options) {
+  let writes = 0;
+  const row = ["4089", "", "C1", "OLD-PO", "OLD-TR"];
+  row[18] = "SO-ID";
+  const sheets = { spreadsheets: { values: {
+    get: async ({ range }) => ({ data: { values: /!A2:A$/.test(range) ? [["4089"]] : [row] } }),
+    batchUpdate: async () => { writes += 1; return {}; },
+  } } };
+  const { resolveDeliveryReceiptReferences } = load("src/lib/deliverySheets.ts", {
+    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/deliveryReference": load("src/lib/deliveryReference.ts", {}),
+    "@/lib/salesOrders/service": { getOrderDetail: async () => ({ order: { customerPONo: "NEW-PO", salesOrderNo: "NEW-TR" } }) },
+  });
+  const result = await resolveDeliveryReceiptReferences(4089, options);
+  assert.deepEqual([result.poNo, result.trNo], ["NEW-PO", "NEW-TR"]);
+  return writes;
+}
+
+async function persistPassedByDetailRoute(file, roleId) {
+  let seen;
+  const sheets = { spreadsheets: { values: {
+    get: async ({ range }) => {
+      if (/!A2:A$/.test(range)) return { data: { values: [["1801"]] } };
+      const row = ["1801"];
+      row[11] = "4089";
+      return { data: { values: [row] } };
+    },
+  } } };
+  const { GET } = load(file, {
+    "@/lib/auth/session": { requireAuthenticatedSession: async () => ({ userId: "u1", roleId }), isAdminUser: () => false, isViewOnlyUser: (user) => user.roleId === 3 },
+    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/serviceInvoiceSheets": { resolvePreparedByPosition: async () => "" },
+    "@/lib/salesInvoiceSheets": { resolvePreparedByPosition: async () => "" },
+    // Stop the handler right after the call under test.
+    "@/lib/deliverySheets": { resolveDeliveryReceiptReferences: async (_dr, options) => { seen = options; throw new Error("stop"); } },
+  });
+  const { error } = console;
+  console.error = () => {};
+  try {
+    await GET(new Request("http://local/"), { params: Promise.resolve({ invoiceNo: "1801" }) });
+  } finally {
+    console.error = error;
+  }
+  return seen?.persist ?? true;
+}
+
+async function main() {
+  assert.equal(await resolveReferences(undefined), 1, "staff still sync the Delivery Receipt");
+  assert.equal(await resolveReferences({ persist: false }), 0, "persist: false must not write");
+  for (const file of ["src/app/api/service-invoices/[invoiceNo]/route.ts", "src/app/api/sales-invoices/[invoiceNo]/route.ts"]) {
+    assert.equal(await persistPassedByDetailRoute(file, 3), false, `${file} must not write for the view-only role`);
+    assert.equal(await persistPassedByDetailRoute(file, 2), true, `${file} must keep syncing for staff`);
+  }
+  console.log("accounting access: ok");
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });
