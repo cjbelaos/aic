@@ -58,7 +58,7 @@ async function main() {
   session = {admin:false}; assert.equal((await Page()).props.isAdmin,false);
   session = {admin:true}; assert.equal((await Page()).props.isAdmin,true);
   assert.equal((await Page()).props.viewOnly,false);
-  session = {admin:false,viewOnly:true}; assert.equal((await Page()).props.viewOnly,true);
+  session = {admin:false,viewOnly:true}; assert.equal((await Page()).props.viewOnly,true); session = {admin:true};
   const Legacy = load('src/app/dashboard/service-invoice-summary/page.tsx',{'next/navigation':{redirect},'@/lib/auth/session':auth}).default;
   await assert.rejects(Legacy(),/redirect:\/dashboard\/service-invoices\?tab=summary/);
   session = {admin:false}; await assert.rejects(Legacy(),/redirect:\/dashboard$/);
