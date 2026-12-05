@@ -119,6 +119,10 @@ export interface ReceiptItem
   category: ReceiptCategory | string;
   amount: number;
   receiptImageUrl: string;
+  /** Parent liquidation's FTI ControlNo (column AG); blank for "Other". Server-owned. */
+  ftiControlNo?: string;
+  /** Technician confirmed the receipt carries no reference number (column AH). */
+  noReceiptNumber?: boolean;
   // ── Audit columns (appended at the end of the ReceiptItems sheet) ──
   createdBy?: string;
   createdAt?: string;
@@ -135,6 +139,7 @@ export interface ReceiptItemInput
   amount: number;
   /** Public file URL returned by the upload endpoint, if a receipt photo was attached. */
   receiptImageUrl?: string;
+  noReceiptNumber?: boolean;
   /** Client-only proxy URL (/api/images/drive/{fileId}) used for thumbnail previews. */
   receiptPreviewUrl?: string;
   /** Client-only flag: true when the uploaded receipt is an image (else PDF). */

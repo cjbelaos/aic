@@ -12,7 +12,7 @@ import type {
 const LIQUIDATIONS_SHEET = "Liquidations";
 const RECEIPT_ITEMS_SHEET = "ReceiptItems";
 const RANGE_LIQUIDATIONS = LIQUIDATIONS_SHEET; // Read the used range, including legacy sheets with fewer than 20 columns.
-const RANGE_RECEIPT_ITEMS = `${RECEIPT_ITEMS_SHEET}!A2:AF`; // A=receiptItemId, B=liquidationId, C=date, D=description, E=miscellaneousCode, F=amount, G=receiptImageUrl, …:AB extended receipt columns, AC=createdBy, AD=createdAt, AE=updatedBy, AF=updatedAt
+const RANGE_RECEIPT_ITEMS = `${RECEIPT_ITEMS_SHEET}!A2:AH`; // A=receiptItemId, B=liquidationId, C=date, D=description, E=miscellaneousCode, F=amount, G=receiptImageUrl, …:AB extended receipt columns, AC=createdBy, AD=createdAt, AE=updatedBy, AF=updatedAt, AG=ftiControlNo, AH=noReceiptNumber
 
 // ── Simple TTL Cache (matches ftiSheets.ts pattern) ──
 const cache = new Map<string, { value: unknown; expires: number }>();
@@ -200,6 +200,8 @@ async function getAllReceiptItemsRaw(): Promise<ReceiptItem[]> {
         createdAt: parseStr(29),
         updatedBy: parseStr(30),
         updatedAt: parseStr(31),
+        ftiControlNo: parseStr(32),
+        noReceiptNumber: parseStr(33)?.toUpperCase() === "TRUE" || undefined,
       };
     })
     .filter((entry) => entry.receiptItemId.length > 0);
@@ -445,6 +447,7 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
       grossAmount: sanitizeNum(item.grossAmount),
       vat: sanitizeNum(item.vat),
       ewt: sanitizeNum(item.ewt),
+      noReceiptNumber: item.noReceiptNumber === true || undefined,
     };
   });
 }
@@ -456,6 +459,8 @@ function mapReceiptItemToRow(
   createdBy = updatedBy,
   createdAt = updatedAt,
 ): string[] {
+  // The apostrophe keeps leading zeros: USER_ENTERED would turn "000123" into 123.
+  const text = (value?: string) => (value ? `'${value}` : "");
   return [
     item.receiptItemId,
     item.liquidationId,
@@ -464,23 +469,23 @@ function mapReceiptItemToRow(
     item.category,
     String(item.amount),
     item.receiptImageUrl || "",
-    item.siNumber || "",
+    text(item.siNumber),
     item.siDate || "",
-    item.drNumber || "",
+    text(item.drNumber),
     item.drDate || "",
-    item.crNumber || "",
+    text(item.crNumber),
     item.crDate || "",
-    item.bsNumber || "",
+    text(item.bsNumber),
     item.bsDate || "",
-    item.orNumber || "",
+    text(item.orNumber),
     item.orDate || "",
     item.othersDate || "",
-    item.refNo || "",
-    item.tin || "",
+    text(item.refNo),
+    text(item.tin),
     item.supplierName || "",
     item.address || "",
-    item.checkNo || "",
-    item.cvNo || "",
+    text(item.checkNo),
+    text(item.cvNo),
     item.particulars || "",
     item.grossAmount !== undefined && item.grossAmount !== null
       ? String(item.grossAmount)
@@ -492,6 +497,8 @@ function mapReceiptItemToRow(
     createdAt, // AD CreatedAt
     updatedBy, // AE UpdatedBy
     updatedAt, // AF UpdatedAt
+    item.ftiControlNo || "", // AG FTIControlNo
+    item.noReceiptNumber ? "TRUE" : "", // AH NoReceiptNumber
   ];
 }
 
@@ -681,11 +688,13 @@ export async function addReceiptItems(
     grossAmount: item.grossAmount,
     vat: item.vat,
     ewt: item.ewt,
+    ftiControlNo: liquidation.controlNo,
+    noReceiptNumber: item.noReceiptNumber,
   }));
 
   await sheets.spreadsheets.values.append({
     spreadsheetId,
-    range: `${RECEIPT_ITEMS_SHEET}!A:AF`,
+    range: `${RECEIPT_ITEMS_SHEET}!A:AH`,
     valueInputOption: "USER_ENTERED",
     requestBody: {
       values: added.map((it) => mapReceiptItemToRow(it, who, now)),
@@ -801,10 +810,12 @@ export async function replaceReceiptItems(
       grossAmount: item.grossAmount,
       vat: item.vat,
       ewt: item.ewt,
+      ftiControlNo: liquidation.controlNo,
+      noReceiptNumber: item.noReceiptNumber,
     }));
     await sheets.spreadsheets.values.append({
       spreadsheetId,
-      range: `${RECEIPT_ITEMS_SHEET}!A:AF`,
+      range: `${RECEIPT_ITEMS_SHEET}!A:AH`,
       valueInputOption: "USER_ENTERED",
       requestBody: {
         values: added.map((it) =>
@@ -1105,6 +1116,24 @@ export async function updateLiquidationControlNo(
     valueInputOption: "USER_ENTERED",
     requestBody: { values: [[newControlNo]] },
   });
+
+  // Keep each receipt's FTIControlNo (AG) in step. Row numbers must come from an
+  // unfiltered read.
+  const receiptRows = (await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: RANGE_RECEIPT_ITEMS,
+  })).data.values || [];
+  const links = receiptRows.flatMap((row, i) =>
+    (row[1] || "").toString().trim() === liquidationId
+      ? [{ range: `${RECEIPT_ITEMS_SHEET}!AG${i + 2}`, values: [[trimmed]] }]
+      : [],
+  );
+  if (links.length > 0) {
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      requestBody: { valueInputOption: "USER_ENTERED", data: links },
+    });
+  }
 
   // If switching to an FTI, auto-fill totalAmountRequested from the FTI.
   // If switching to "Other" (no FTI), clear totalAmountRequested.
