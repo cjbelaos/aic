@@ -48,14 +48,6 @@ export function getVatChoiceError(choice: VatChoice): string | null {
   return choice ? null : "Choose VAT or Non-VAT for this receipt.";
 }
 
-/** What an approver should compare against the receipt image. */
-export function getReceiptReviewFlags(item: ReceiptItemInput): Array<"Non-VAT" | "No number"> {
-  return [
-    ...(Number(item.vat) > 0 ? [] : ["Non-VAT" as const]),
-    ...(hasDocumentReference(item) ? [] : ["No number" as const]),
-  ];
-}
-
 export const NON_VAT_REASONS = [
   "Supplier is not VAT-registered",
   "No official receipt (fare, tip and similar)",

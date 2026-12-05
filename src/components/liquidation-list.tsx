@@ -260,9 +260,30 @@ export function LiquidationList() {
       );
     } catch (err) {
       console.error("Approval action failed:", err);
-      toast.error("Failed to update liquidation status.");
+      toast.error(err instanceof Error ? err.message : "Failed to update liquidation status.");
     } finally {
       setApprovingId(null);
+    }
+  };
+
+  /** Applied locally so quick one-by-one confirmations never refetch the list. */
+  const applyNonVatConfirmation = (liquidationId: string, receiptItemId: string, by: string, at: string) => {
+    const apply = (liquidation: LiquidationFull): LiquidationFull =>
+      liquidation.liquidationId !== liquidationId ? liquidation : {
+        ...liquidation,
+        items: liquidation.items.map((item) => item.receiptItemId === receiptItemId
+          ? { ...item, nonVatConfirmedBy: by, nonVatConfirmedAt: at } : item),
+      };
+    setLiquidations((previous) => previous.map(apply));
+    setPreviewLiquidation((previous) => previous && apply(previous));
+  };
+
+  const handleSentBack = async () => {
+    setPreviewLiquidation(null);
+    try {
+      await refreshList();
+    } catch {
+      toast.error("Sent back, but the list could not refresh. Reload to see the latest status.");
     }
   };
 
@@ -956,6 +977,13 @@ export function LiquidationList() {
                       ),
                     actionInProgress:
                       approvingId === previewLiquidation.liquidationId,
+                    nonVat: {
+                      receipts: previewLiquidation.items,
+                      canConfirm: Boolean(previewLiquidation.canConfirmNonVat),
+                      onChanged: (receiptItemId, by, at) =>
+                        applyNonVatConfirmation(previewLiquidation.liquidationId, receiptItemId, by, at),
+                      onSentBack: handleSentBack,
+                    },
                   }
                 : undefined
             }
