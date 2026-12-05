@@ -64,7 +64,7 @@ import {
 import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { liquidationService } from "@/lib/services/liquidation.service";
-import { getReferenceRequiredError, getVatChoiceError, getVatReferenceError, getVatVendorError, initialVatChoice, withReceiptReferenceDates, type VatChoice } from "@/lib/liquidation-validation";
+import { NON_VAT_REASONS, getNonVatReasonError, getReferenceRequiredError, getVatChoiceError, getVatReferenceError, getVatVendorError, initialVatChoice, withReceiptReferenceDates, type VatChoice } from "@/lib/liquidation-validation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { miscellaneousService } from "@/lib/services/miscellaneous.service";
 import { userService } from "@/lib/services/user.service";
@@ -355,6 +355,12 @@ export function LiquidationForm({
   const [draftVatChoice, setDraftVatChoice] = useState<VatChoice>("");
   const [draftNoNumber, setDraftNoNumber] = useState(false);
   const draftApplyVat = draftVatChoice === "VAT";
+  /** A preset reason, "OTHER" (typed below), or "" while not chosen. */
+  const [draftReasonChoice, setDraftReasonChoice] = useState("");
+  const [draftReasonText, setDraftReasonText] = useState("");
+  const draftNonVatReason = draftVatChoice !== "NON_VAT" ? undefined
+    : draftReasonChoice === "OTHER" ? `Other: ${draftReasonText.trim()}`.trim()
+      : draftReasonChoice || undefined;
 
   const [draftSiNo, setDraftSiNo] = useState("");
   const [draftDrNo, setDraftDrNo] = useState("");
@@ -587,6 +593,8 @@ export function LiquidationForm({
     setDraftGross("");
     setDraftEwt("");
     setDraftVatChoice("");
+    setDraftReasonChoice("");
+    setDraftReasonText("");
     setDraftNoNumber(false);
     setDraftSiNo("");
     setDraftDrNo("");
@@ -717,6 +725,18 @@ export function LiquidationForm({
       toast.error(referenceError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
       return;
     }
+    const reasonError = getNonVatReasonError([{
+      date: draftDate,
+      description: draftDescription,
+      category: draftCategory,
+      amount: gross,
+      vat,
+      nonVatReason: draftNonVatReason,
+    }]);
+    if (reasonError) {
+      toast.error(reasonError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
+      return;
+    }
     const ewt = draftEwtValue;
     const net = Math.max(0, Math.round((gross - vat - ewt) * 100) / 100);
 
@@ -770,6 +790,7 @@ export function LiquidationForm({
       receiptPreviewUrl: finalReceiptPreviewUrl || undefined,
       receiptIsImage: finalReceiptUrl ? draftReceiptIsImage : undefined,
       noReceiptNumber: noReceiptNumber || undefined,
+      nonVatReason: draftNonVatReason,
     });
 
     setUploading(true);
@@ -850,6 +871,11 @@ export function LiquidationForm({
     setDraftGross(it.grossAmount != null ? String(it.grossAmount) : "");
     setDraftEwt(it.ewt != null ? String(it.ewt) : "");
     setDraftVatChoice(initialVatChoice(it));
+    const storedReason = it.nonVatReason || "";
+    const otherReason = storedReason.startsWith("Other:");
+    setDraftReasonChoice(otherReason ? "OTHER"
+      : NON_VAT_REASONS.some((reason) => reason === storedReason) ? storedReason : "");
+    setDraftReasonText(otherReason ? storedReason.slice("Other:".length).trim() : "");
     setDraftNoNumber(Boolean(it.noReceiptNumber));
     setDraftSiNo(it.siNumber || "");
     setDraftDrNo(it.drNumber || "");
@@ -1062,6 +1088,12 @@ export function LiquidationForm({
 
   return (
     <div className="min-w-0 max-w-full space-y-4">
+      {editingLiquidation?.status.toUpperCase() === "REQUESTED_FOR_CHANGE" && editingLiquidation.approvalComment && (
+        <div role="status" className="break-words rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">Change requested by the approver</p>
+          <p>{editingLiquidation.approvalComment}</p>
+        </div>
+      )}
       {/* ── Liquidation Type ── */}
       <Card>
         <CardHeader className="pb-3">
@@ -1361,7 +1393,11 @@ export function LiquidationForm({
                   className={draftVatChoice === value ? "bg-blue-600 hover:bg-blue-700 text-white" : ""}
                   onClick={() => {
                     setDraftVatChoice(value);
-                    if (value === "VAT") setDraftNoNumber(false);
+                    if (value === "VAT") {
+                      setDraftNoNumber(false);
+                      setDraftReasonChoice("");
+                      setDraftReasonText("");
+                    }
                   }}
                 >
                   {value === "VAT" && <Calculator className="mr-2 h-4 w-4" />}
@@ -1370,6 +1406,37 @@ export function LiquidationForm({
               ))}
             </div>
           </div>
+
+          {draftVatChoice === "NON_VAT" && (
+            <div className="space-y-2 rounded-xl border bg-muted/40 p-3">
+              <Label htmlFor="non-vat-reason">
+                Why is this Non-VAT? <span className="text-destructive">*</span>
+              </Label>
+              <Select value={draftReasonChoice} onValueChange={setDraftReasonChoice}>
+                <SelectTrigger id="non-vat-reason" className="h-11 w-full text-base">
+                  <SelectValue placeholder="Select a reason" />
+                </SelectTrigger>
+                <SelectContent>
+                  {NON_VAT_REASONS.map((reason) => (
+                    <SelectItem key={reason} value={reason}>{reason}</SelectItem>
+                  ))}
+                  <SelectItem value="OTHER">Other</SelectItem>
+                </SelectContent>
+              </Select>
+              {draftReasonChoice === "OTHER" && (
+                <Input
+                  aria-label="Other Non-VAT reason"
+                  placeholder="Type the reason"
+                  value={draftReasonText}
+                  onChange={(e) => setDraftReasonText(e.target.value)}
+                  className="h-11 text-base"
+                />
+              )}
+              <p className="text-xs text-muted-foreground">
+                A manager checks each Non-VAT receipt before the liquidation is approved.
+              </p>
+            </div>
+          )}
 
           {/* ── FOOLPROOF DOCUMENT REFERENCES SECTION ── */}
           <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
