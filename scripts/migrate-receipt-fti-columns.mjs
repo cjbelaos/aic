@@ -27,7 +27,7 @@ export function planFtiColumns(receiptValues, liquidationValues) {
   return { headers, changes };
 }
 
-function createSheetsClient(apply) {
+export function createSheetsClient(apply) {
   const env = process.env;
   const saKey = env.GOOGLE_SERVICE_ACCOUNT_KEY
     || (env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE ? readFileSync(env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE, "utf8") : "")
