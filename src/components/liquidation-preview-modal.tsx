@@ -27,6 +27,7 @@ import { ConfirmRejectDialog } from "@/components/ui/confirm-reject-dialog";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
+import { getReceiptReviewFlags } from "@/lib/liquidation-validation";
 import type { ReceiptItemInput } from "@/types/liquidation";
 
 interface LiquidationPreviewModalProps {
@@ -81,6 +82,9 @@ export default function LiquidationPreviewModal({
   approvedBySignatureUrl,
 }: LiquidationPreviewModalProps) {
   const documentRef = useRef<HTMLDivElement>(null);
+  const flagged = approvalActions
+    ? items.map((item) => ({ item, flags: getReceiptReviewFlags(item) })).filter(({ flags }) => flags.length > 0)
+    : [];
   // Scale only the preview wrapper; the document retains its print dimensions.
   const fitPreview = useCallback((container: HTMLDivElement | null) => {
     if (!container) return;
@@ -241,6 +245,29 @@ export default function LiquidationPreviewModal({
                 </Button>
               )}
             </div>
+
+            {/* ── Approver check: compare these with their receipt images ── */}
+            {flagged.length > 0 && (
+              <details open className="w-full rounded-md border border-amber-300 p-2 text-sm">
+                <summary className="cursor-pointer font-medium">
+                  Check these receipts ({flagged.length} of {items.length})
+                </summary>
+                <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto">
+                  {flagged.map(({ item, flags }, index) => (
+                    <li key={index} className="flex flex-wrap items-center gap-x-2 text-xs">
+                      <span>{item.date}</span>
+                      <span className="font-medium">{item.description}</span>
+                      <span className="text-muted-foreground">{item.supplierName}</span>
+                      <span>₱{(item.grossAmount ?? item.amount ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</span>
+                      <span className="font-semibold text-amber-600">{flags.join(" · ")}</span>
+                      {item.receiptImageUrl
+                        ? <a href={item.receiptImageUrl} target="_blank" rel="noreferrer" className="underline">View receipt</a>
+                        : <span className="text-muted-foreground">No image</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
 
             {/* ── Approval action area ── */}
             {approvalActions && (

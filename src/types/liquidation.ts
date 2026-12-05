@@ -72,6 +72,7 @@ export interface Liquidation {
   /** Capabilities computed by the server, never trusted for authorization. */
   canViewReturn?: boolean;
   canRecordReturn?: boolean;
+  canEditReferences?: boolean;
   /** Legacy FTI cash advance could not be resolved; never imply no return is due. */
   returnAmountUnavailable?: boolean;
   // ── Audit columns (appended at the end of the Liquidations sheet) ──
@@ -119,11 +120,33 @@ export interface ReceiptItem
   category: ReceiptCategory | string;
   amount: number;
   receiptImageUrl: string;
+  /** Parent liquidation's FTI ControlNo (column AG); blank for "Other". Server-owned. */
+  ftiControlNo?: string;
+  /** Technician confirmed the receipt carries no reference number (column AH). */
+  noReceiptNumber?: boolean;
   // ── Audit columns (appended at the end of the ReceiptItems sheet) ──
   createdBy?: string;
   createdAt?: string;
   updatedBy?: string;
   updatedAt?: string;
+}
+
+/** Fields Admin/CFO may change on an approved receipt. */
+export interface ReferenceEdit {
+  receiptItemId: string;
+  date: string;
+  siNumber: string;
+  bsNumber: string;
+  orNumber: string;
+  drNumber: string;
+  crNumber: string;
+  refNo: string;
+  checkNo: string;
+  cvNo: string;
+  tin: string;
+  supplierName: string;
+  address: string;
+  vatApplied: boolean;
 }
 
 /** A single line item supplied by the client before IDs / URLs are assigned. */
@@ -135,6 +158,7 @@ export interface ReceiptItemInput
   amount: number;
   /** Public file URL returned by the upload endpoint, if a receipt photo was attached. */
   receiptImageUrl?: string;
+  noReceiptNumber?: boolean;
   /** Client-only proxy URL (/api/images/drive/{fileId}) used for thumbnail previews. */
   receiptPreviewUrl?: string;
   /** Client-only flag: true when the uploaded receipt is an image (else PDF). */

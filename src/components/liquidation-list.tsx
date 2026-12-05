@@ -55,6 +55,7 @@ import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
 import type { LiquidationFull } from "@/types/liquidation";
+import { LiquidationReferenceDialog } from "@/components/liquidation-reference-dialog";
 import { LiquidationReturnDialog } from "@/components/liquidation-return-dialog";
 import { getLiquidationReturnAmount, getLiquidationReturnStatus, RETURN_STATUS_LABELS } from "@/lib/liquidation-returns";
 
@@ -126,6 +127,7 @@ export function LiquidationList() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [returnFilter, setReturnFilter] = useState("ALL");
   const [returnTarget, setReturnTarget] = useState<LiquidationFull | null>(null);
+  const [referenceTarget, setReferenceTarget] = useState<LiquidationFull | null>(null);
 
   const [previewLiquidation, setPreviewLiquidation] =
     useState<LiquidationFull | null>(null);
@@ -642,6 +644,11 @@ export function LiquidationList() {
                 <Eye className="h-4 w-4" />
               </Button>
             )}
+            {liquidation.canEditReferences && (
+              <Button variant="outline" size="sm" onClick={() => setReferenceTarget(liquidation)}>
+                Edit references
+              </Button>
+            )}
             {canEditLiquidation(liquidation) && (
               <Button
                 variant="ghost"
@@ -737,6 +744,13 @@ export function LiquidationList() {
           setReturnTarget(null);
           toast.success("Cash return recorded.");
           refreshList().catch(() => toast.error("Return saved, but the list could not refresh. Reload to see the latest details."));
+        }} />}
+
+      {referenceTarget && <LiquidationReferenceDialog key={referenceTarget.liquidationId} liquidation={referenceTarget}
+        onClose={() => setReferenceTarget(null)} onSaved={() => {
+          setReferenceTarget(null);
+          toast.success("References saved.");
+          refreshList().catch(() => toast.error("Saved, but the list could not refresh. Reload to see the latest details."));
         }} />}
 
       {/* Items Modal - Table View */}

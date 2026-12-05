@@ -13,10 +13,12 @@ import {
   updateLiquidationControlNo,
   updateLiquidationRequestedAmount,
   updateLiquidationStatus,
+  updateReceiptReferences,
   withdrawLiquidation,
 } from "@/lib/liquidationSheets";
 import { enrichLiquidationAdvances } from "@/lib/liquidationReturnSheets";
 import { getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
+import { parseReferenceEdits } from "@/lib/liquidation-reference-edit";
 import { getUsers } from "@/lib/userSheets";
 import { getUserApprovers } from "@/lib/userApproverSheets";
 import type { ReceiptItemInput } from "@/types/liquidation";
@@ -28,6 +30,7 @@ interface LiquidationActionBody {
   items?: ReceiptItemInput[];
   totalAmountRequested?: number;
   force?: boolean;
+  edits?: unknown;
   approval?: {
     action: "approve" | "request_change" | "reject";
     comment?: string;
@@ -126,6 +129,24 @@ export async function POST(req: NextRequest) {
         liquidationId,
         status: "SAVED",
       });
+    }
+
+    // edit-references → Admin/CFO corrections on an approved liquidation
+    if (action === "edit-references") {
+      const liquidationId = (body.liquidationId || "").toString().trim();
+      if (!liquidationId)
+        return NextResponse.json(
+          { error: "Missing required field: liquidationId." },
+          { status: 400 },
+        );
+      const access = await getReturnAccess(session);
+      if (!access.isAdmin && !access.isCfo)
+        return NextResponse.json(
+          { error: "Forbidden. Only an Admin or the CFO can edit references." },
+          { status: 403 },
+        );
+      await updateReceiptReferences(liquidationId, parseReferenceEdits(body.edits), session.userId);
+      return NextResponse.json({ success: true, liquidationId });
     }
 
     // submit → Status=SUBMITTED + auto-assign approver

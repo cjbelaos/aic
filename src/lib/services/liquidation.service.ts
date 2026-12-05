@@ -1,5 +1,5 @@
 import axios from "axios";
-import type { Liquidation, LiquidationFull, ReceiptItemInput } from "@/types/liquidation";
+import type { Liquidation, LiquidationFull, ReceiptItemInput, ReferenceEdit } from "@/types/liquidation";
 
 const api = axios.create({
   baseURL: "/api",
@@ -151,6 +151,15 @@ export const liquidationService = {
         action: "replace",
         liquidationId,
         items,
+      })
+    ).data;
+  },
+  async editReferences(liquidationId: string, edits: ReferenceEdit[]) {
+    return (
+      await api.post("/liquidations", {
+        action: "edit-references",
+        liquidationId,
+        edits,
       })
     ).data;
   },

@@ -64,7 +64,8 @@ import {
 import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { liquidationService } from "@/lib/services/liquidation.service";
-import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
+import { getReferenceRequiredError, getVatChoiceError, getVatReferenceError, getVatVendorError, initialVatChoice, withReceiptReferenceDates, type VatChoice } from "@/lib/liquidation-validation";
+import { Checkbox } from "@/components/ui/checkbox";
 import { miscellaneousService } from "@/lib/services/miscellaneous.service";
 import { userService } from "@/lib/services/user.service";
 import { ftiService } from "@/lib/services/fti.service";
@@ -351,7 +352,9 @@ export function LiquidationForm({
   const [draftDescription, setDraftDescription] = useState("");
   const [draftGross, setDraftGross] = useState("");
   const [draftEwt, setDraftEwt] = useState("");
-  const [draftApplyVat, setDraftApplyVat] = useState(false);
+  const [draftVatChoice, setDraftVatChoice] = useState<VatChoice>("");
+  const [draftNoNumber, setDraftNoNumber] = useState(false);
+  const draftApplyVat = draftVatChoice === "VAT";
 
   const [draftSiNo, setDraftSiNo] = useState("");
   const [draftDrNo, setDraftDrNo] = useState("");
@@ -422,6 +425,11 @@ export function LiquidationForm({
       style: "currency",
       currency: "PHP",
     }).format(value);
+
+  const hasDraftNumber = [draftSiNo, draftOrNo, draftDrNo, draftCrNo, draftBsNo, draftCheckNo, draftCvNo, draftRefNo]
+    .some((value) => value.trim());
+  const canTickNoNumber = !draftApplyVat && !hasDraftNumber;
+  const noReceiptNumber = canTickNoNumber && draftNoNumber;
 
   const draftGrossNum = parseFloat(draftGross);
   const draftEwtNum = parseFloat(draftEwt);
@@ -578,7 +586,8 @@ export function LiquidationForm({
     setDraftDescription("");
     setDraftGross("");
     setDraftEwt("");
-    setDraftApplyVat(false);
+    setDraftVatChoice("");
+    setDraftNoNumber(false);
     setDraftSiNo("");
     setDraftDrNo("");
     setDraftCrNo("");
@@ -646,6 +655,12 @@ export function LiquidationForm({
       return;
     }
 
+    const vatChoiceError = getVatChoiceError(draftVatChoice);
+    if (vatChoiceError) {
+      toast.error(vatChoiceError);
+      return;
+    }
+
     const vat = draftApplyVat
       ? Math.round((gross / 1.12) * 0.12 * 100) / 100
       : 0;
@@ -680,6 +695,26 @@ export function LiquidationForm({
     }]);
     if (vatReferenceError) {
       toast.error(vatReferenceError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
+      return;
+    }
+    const referenceError = getReferenceRequiredError([{
+      date: draftDate,
+      description: draftDescription,
+      category: draftCategory,
+      amount: gross,
+      vat: draftApplyVat ? 1 : 0,
+      noReceiptNumber,
+      siNumber: draftSiNo,
+      orNumber: draftOrNo,
+      drNumber: draftDrNo,
+      crNumber: draftCrNo,
+      bsNumber: draftBsNo,
+      checkNo: draftCheckNo,
+      cvNo: draftCvNo,
+      refNo: draftRefNo,
+    }]);
+    if (referenceError) {
+      toast.error(referenceError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
       return;
     }
     const ewt = draftEwtValue;
@@ -734,6 +769,7 @@ export function LiquidationForm({
       receiptImageUrl: finalReceiptUrl || undefined,
       receiptPreviewUrl: finalReceiptPreviewUrl || undefined,
       receiptIsImage: finalReceiptUrl ? draftReceiptIsImage : undefined,
+      noReceiptNumber: noReceiptNumber || undefined,
     });
 
     setUploading(true);
@@ -813,7 +849,8 @@ export function LiquidationForm({
     setDraftDescription(it.description);
     setDraftGross(it.grossAmount != null ? String(it.grossAmount) : "");
     setDraftEwt(it.ewt != null ? String(it.ewt) : "");
-    setDraftApplyVat(it.vat != null && it.vat > 0);
+    setDraftVatChoice(initialVatChoice(it));
+    setDraftNoNumber(Boolean(it.noReceiptNumber));
     setDraftSiNo(it.siNumber || "");
     setDraftDrNo(it.drNumber || "");
     setDraftCrNo(it.crNumber || "");
@@ -1303,31 +1340,35 @@ export function LiquidationForm({
             />
           </div>
 
-          {/* ── VAT trigger ── */}
+          {/* ── VAT choice (required, nothing preselected) ── */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border bg-muted/40 p-3">
             <div className="space-y-0.5">
               <p className="text-sm font-semibold">
-                {draftApplyVat
-                  ? "VAT 12% applied to this receipt"
-                  : "Non-VAT / VAT not applied"}
+                Is this receipt VAT or Non-VAT? <span className="text-destructive">*</span>
               </p>
               <p className="text-xs text-muted-foreground">
-                Press the button only for VATable receipts. VAT = Gross ÷ 1.12 ×
-                12%; Net = Gross − VAT − EWT.
+                Check the receipt. VAT = Gross ÷ 1.12 × 12%; Net = Gross − VAT − EWT.
               </p>
             </div>
-            <Button
-              type="button"
-              variant={draftApplyVat ? "default" : "outline"}
-              size="sm"
-              className={
-                draftApplyVat ? "bg-blue-600 hover:bg-blue-700 text-white" : ""
-              }
-              onClick={() => setDraftApplyVat((prev) => !prev)}
-            >
-              <Calculator className="mr-2 h-4 w-4" />
-              {draftApplyVat ? "Remove VAT" : "Apply VAT 12%"}
-            </Button>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="VAT type">
+              {([["VAT", "VAT 12%"], ["NON_VAT", "Non-VAT"]] as const).map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={draftVatChoice === value ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={draftVatChoice === value}
+                  className={draftVatChoice === value ? "bg-blue-600 hover:bg-blue-700 text-white" : ""}
+                  onClick={() => {
+                    setDraftVatChoice(value);
+                    if (value === "VAT") setDraftNoNumber(false);
+                  }}
+                >
+                  {value === "VAT" && <Calculator className="mr-2 h-4 w-4" />}
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
 
           {/* ── FOOLPROOF DOCUMENT REFERENCES SECTION ── */}
@@ -1339,8 +1380,8 @@ export function LiquidationForm({
                 </Label>
                 <p className="text-[11px] text-muted-foreground">
                   {draftApplyVat
-                    ? "At least one document reference is required before submitting because VAT is applied."
-                    : "Fill in the reference field that matches your receipt or document."}
+                    ? "At least one document reference is required because VAT is applied."
+                    : "Enter the number on your receipt, or tick that it has none."}
                 </p>
               </div>
 
@@ -1376,7 +1417,7 @@ export function LiquidationForm({
                       <strong>CR:</strong> Collection Receipt
                     </p>
                     <p>
-                      <strong>BS:</strong> Billing Statement
+                      <strong>BI:</strong> Billing Invoice
                     </p>
                     <p>
                       <strong>Check / CV:</strong> Payment Voucher & Check
@@ -1390,6 +1431,15 @@ export function LiquidationForm({
                 </Tooltip>
               </TooltipProvider>
             </div>
+
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={noReceiptNumber}
+                disabled={!canTickNoNumber}
+                onCheckedChange={(checked) => setDraftNoNumber(checked === true)}
+              />
+              Receipt has no number
+            </label>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {/* 6. SI Number */}
@@ -1444,17 +1494,17 @@ export function LiquidationForm({
                 guideDescription="Look for 'C.R. #', 'CR NO.', or 'COLLECTION RECEIPT'."
               />
 
-              {/* 10. BS Number */}
+              {/* 10. BI Number (stored as bsNumber) */}
               <FieldWithGuide
-                label="BS Number"
-                subLabel="Billing Statement"
+                label="BI Number"
+                subLabel="Billing Invoice"
                 value={draftBsNo}
                 onChange={setDraftBsNo}
-                placeholder="E.G. BS-0001"
+                placeholder="E.G. BI-0001"
                 uppercase
                 guideImagePath="/guides/bs-number.png"
-                guideTitle="10. Billing Statement Number (B.S. #)"
-                guideDescription="Look for 'STATEMENT NO.', 'BILLING NO.', or 'B.S. #'."
+                guideTitle="10. Billing Invoice Number (B.I. #)"
+                guideDescription="Look for 'BILLING INVOICE NO.', 'BILLING NO.', or 'B.I. #'."
               />
 
               {/* 11. Check No */}
