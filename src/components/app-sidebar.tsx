@@ -52,6 +52,7 @@ import {
   useSidebar,
   SidebarSeparator,
 } from "@/components/ui/sidebar";
+import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
 
 interface StoredUser {
   userId?: string;
@@ -175,8 +176,10 @@ export function AppSidebar() {
   const [canManageFuelPrice, setCanManageFuelPrice] = useState(false);
   const canSeeTravel = departmentId === 1 || superAdmin;
   const isAdmin = roleId === 1 || superAdmin;
+  const viewOnly = roleId === ACCOUNTING_ROLE_ID && !superAdmin;
 
   useEffect(() => {
+    if (viewOnly) return;
     let mounted = true;
     void fetch("/api/reports/technician-earnings/access")
       .then(async (response) => {
@@ -193,13 +196,14 @@ export function AppSidebar() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [viewOnly]);
 
   /**
    * Monthly Summary is a confidential profit report, so it shares the same gate
    * as Technician Earnings: CEO, CFO, COO or the Super Admin allow-list.
    */
   useEffect(() => {
+    if (viewOnly) return;
     let mounted = true;
     void fetch("/api/reports/monthly-summary/access")
       .then(async (response) => {
@@ -216,9 +220,10 @@ export function AppSidebar() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [viewOnly]);
 
   useEffect(() => {
+    if (viewOnly) return;
     let mounted = true;
     void fetch("/api/fti/fuel-price")
       .then(async (response) => {
@@ -235,7 +240,7 @@ export function AppSidebar() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [viewOnly]);
 
 
 const sections: { label: string; items: NavigationItem[] }[] = [
@@ -298,6 +303,12 @@ const sections: { label: string; items: NavigationItem[] }[] = [
     ] }] : []),
   ];
 
+  const visibleSections = viewOnly
+    ? sections
+        .filter(({ label }) => label === "Sales & Collections")
+        .map((section) => ({ ...section, items: section.items.filter(({ href }) => href === "/dashboard/service-invoices" || href === "/dashboard/sales-invoices") }))
+    : sections;
+
   function isCurrent(item: NavigationItem): boolean {
     const [href, query] = item.href.split("?");
     if (query) return pathname === href && searchParams.get("type") === query.slice("type=".length);
@@ -326,7 +337,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
       </SidebarHeader>
 
       <SidebarContent role="navigation" aria-label="Dashboard navigation">
-        {sections.map(({ label, items }, index) => (
+        {visibleSections.map(({ label, items }, index) => (
           <Fragment key={label}>
             {index > 0 && <SidebarSeparator />}
             <NavigationGroup

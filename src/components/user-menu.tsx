@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { LogOut, User, ChevronDown, PenLine, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import authService from "@/lib/services/auth.service";
+import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
 import { userService } from "@/lib/services/user.service";
 import { toast } from "sonner";
 
@@ -98,6 +99,7 @@ export function UserMenu() {
 
   const displayName = user.fullName || user.userName || "User";
   const initial = displayName.charAt(0).toUpperCase();
+  const viewOnly = user.userRoleId === ACCOUNTING_ROLE_ID && !user.isSuperAdmin;
 
   return (
     <div ref={menuRef} className="relative">
@@ -134,7 +136,9 @@ export function UserMenu() {
                     ? "Super Admin"
                     : user.userRoleId === 1
                       ? "Admin"
-                      : "User"}
+                      : viewOnly
+                        ? "Accounting (View Only)"
+                        : "User"}
                 </p>
               )}
             </div>
@@ -142,31 +146,35 @@ export function UserMenu() {
 
           <div className="my-1 h-px bg-border" />
 
-          {/* Upload Signature Button */}
-          <button
-            role="menuitem"
-            className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-          >
-            {uploading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <PenLine className="h-4 w-4" />
-            )}
-            {uploading ? "Uploading..." : "Upload e-Signature"}
-          </button>
+          {!viewOnly && (
+            <>
+              {/* Upload Signature Button */}
+              <button
+                role="menuitem"
+                className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+              >
+                {uploading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <PenLine className="h-4 w-4" />
+                )}
+                {uploading ? "Uploading..." : "Upload e-Signature"}
+              </button>
 
-          {/* Hidden file input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleSignatureUpload}
-          />
+              {/* Hidden file input */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleSignatureUpload}
+              />
 
-          <div className="my-1 h-px bg-border" />
+              <div className="my-1 h-px bg-border" />
+            </>
+          )}
 
           <button
             role="menuitem"

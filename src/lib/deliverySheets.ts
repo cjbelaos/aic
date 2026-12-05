@@ -307,8 +307,9 @@ export async function getDeliveryReceipts(): Promise<DeliveryReceiptSummary[]> {
 /**
  * Resolves the current document references for a Delivery Receipt. A Sales
  * Order remains the source of truth for its Customer PO Number after creation.
+ * Changed values are saved back to the receipt unless `persist` is false.
  */
-export async function resolveDeliveryReceiptReferences(drNumber: number): Promise<{ poNo: string; trNo: string; salesOrderId?: string; noChargeReason?: string }> {
+export async function resolveDeliveryReceiptReferences(drNumber: number, { persist = true }: { persist?: boolean } = {}): Promise<{ poNo: string; trNo: string; salesOrderId?: string; noChargeReason?: string }> {
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowNumber = await findDrRow(sheets, spreadsheetId, drNumber);
@@ -328,7 +329,7 @@ export async function resolveDeliveryReceiptReferences(drNumber: number): Promis
   const order = await getOrderDetail(salesOrderId);
   const poNo = order.order.customerPONo || "";
   const trNo = order.order.salesOrderNo || storedTrNo;
-  if (storedPoNo !== poNo || storedTrNo !== trNo) {
+  if (persist && (storedPoNo !== poNo || storedTrNo !== trNo)) {
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId,
       requestBody: {

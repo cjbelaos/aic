@@ -1,9 +1,10 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
 import { isSuperAdmin } from "@/lib/auth/superAdmin";
 import type { SessionUser } from "@/types/user";
 
-const SESSION_COOKIE = "aic_session";
+export const SESSION_COOKIE = "aic_session";
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
 
 const DEV_SESSION_SECRET = "aic-dev-session-secret";
@@ -96,6 +97,11 @@ export function isAdminRole(userRoleId: number): boolean {
  */
 export function isAdminUser(user: SessionUser): boolean {
   return isAdminRole(user.userRoleId) || isSuperAdmin(user);
+}
+
+/** Accounting (View Only) role; a Super Admin is never restricted. */
+export function isViewOnlyUser(user: SessionUser): boolean {
+  return user.userRoleId === ACCOUNTING_ROLE_ID && !isSuperAdmin(user);
 }
 
 export async function requireAuthenticatedSession(): Promise<
