@@ -18,7 +18,8 @@ assert.equal(dated.siDate, '2026-11-12');
 assert.equal(dated.bsDate, '2026-11-12');
 assert.equal(dated.supplierName, 'PETRON');
 assert.ok(!dated.noReceiptNumber, 'a number clears the tick');
-assert.equal(applyReferenceEdit(dated, edit).siDate, undefined);
+assert.equal(applyReferenceEdit(dated, edit).siDate, edit.date, 'no number left: SI date stays the receipt date');
+assert.equal(applyReferenceEdit(dated, edit).bsDate, undefined);
 for (const field of ['refNo', 'checkNo', 'cvNo']) {
   assert.equal(applyReferenceEdit(item, { ...edit, [field]: 'x' }).othersDate, item.date);
 }
@@ -75,12 +76,20 @@ const setup = (extra = {}, status = 'APPROVED') => fakeSheets({
   assert.equal(fake.calls.update.length + fake.calls.append.length + fake.calls.structural.length, 0);
   const { valueInputOption, data } = fake.calls.batchUpdate[0].requestBody;
   assert.equal(valueInputOption, 'USER_ENTERED');
-  assert.deepEqual(data.map(d => d.range), ['C4', 'F4', 'H4:X4', 'AA4', 'AE4:AF4', 'AH4'].map(c => `ReceiptItems!${c}`));
+  assert.deepEqual(data.map(d => d.range), ['C4', 'F4', 'H4:X4', 'AA4', 'AE4:AF4', 'AH4', 'AI4:AK4'].map(c => `ReceiptItems!${c}`));
   assert.equal(data[1].values[0][0], '1000');
   assert.equal(data[2].values[0][0], "'000123");
   assert.equal(data[2].values[0][1], '2026-11-11');
   assert.equal(data[2].values[0][12], "'000-111");
   assert.equal(data[4].values[0][0], 'cfo');
+  assert.deepEqual(data[6].values, [['', '', '']], 'switching VAT on clears the Non-VAT record');
+
+  const switchedOff = setup({ receipts: [Object.assign(row('a', 'liq'), { 5: '1000', 21: '000-111', 26: '120', 7: 'SI-1' })] });
+  const [off1] = await loadLiquidationSheets(switchedOff).updateReceiptReferences('liq', [{ ...edit, siNumber: 'SI-1' }], 'cfo');
+  const cleared = switchedOff.calls.batchUpdate[0].requestBody.data.find(d => d.range === 'ReceiptItems!AI2:AK2').values[0];
+  assert.deepEqual(cleared.slice(0, 2), ['Corrected by Admin/CFO', 'cfo']);
+  assert.ok(!Number.isNaN(Date.parse(cleared[2])));
+  assert.equal(off1.nonVatConfirmedBy, 'cfo');
 
   const untouched = setup();
   await loadLiquidationSheets(untouched).updateReceiptReferences('liq', [{ ...edit, siNumber: 'SI-1' }], 'cfo');

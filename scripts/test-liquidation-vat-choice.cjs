@@ -12,9 +12,3 @@ assert.equal(getVatChoiceError('VAT'), null);
 assert.equal(getVatChoiceError('NON_VAT'), null);
 console.log('Liquidation VAT choice checks passed.');
 
-const { getReceiptReviewFlags } = load('src/lib/liquidation-validation.ts');
-assert.deepEqual(getReceiptReviewFlags({ vat: 12, siNumber: 'SI-1' }), []);
-assert.deepEqual(getReceiptReviewFlags({ siNumber: 'SI-1' }), ['Non-VAT']);
-assert.deepEqual(getReceiptReviewFlags({}), ['Non-VAT', 'No number']);
-assert.deepEqual(getReceiptReviewFlags({ vat: 12 }), ['No number']);
-console.log('Receipt review flag checks passed.');

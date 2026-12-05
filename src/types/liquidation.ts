@@ -73,6 +73,8 @@ export interface Liquidation {
   canViewReturn?: boolean;
   canRecordReturn?: boolean;
   canEditReferences?: boolean;
+  /** Position allows deciding Non-VAT receipts; still needs approval rights. */
+  canConfirmNonVat?: boolean;
   /** Legacy FTI cash advance could not be resolved; never imply no return is due. */
   returnAmountUnavailable?: boolean;
   // ── Audit columns (appended at the end of the Liquidations sheet) ──
@@ -124,6 +126,11 @@ export interface ReceiptItem
   ftiControlNo?: string;
   /** Technician confirmed the receipt carries no reference number (column AH). */
   noReceiptNumber?: boolean;
+  /** Why the technician recorded no VAT (column AI). */
+  nonVatReason?: string;
+  /** Manager confirmation of a Non-VAT receipt (columns AJ:AK). Server-owned. */
+  nonVatConfirmedBy?: string;
+  nonVatConfirmedAt?: string;
   // ── Audit columns (appended at the end of the ReceiptItems sheet) ──
   createdBy?: string;
   createdAt?: string;
@@ -159,6 +166,7 @@ export interface ReceiptItemInput
   /** Public file URL returned by the upload endpoint, if a receipt photo was attached. */
   receiptImageUrl?: string;
   noReceiptNumber?: boolean;
+  nonVatReason?: string;
   /** Client-only proxy URL (/api/images/drive/{fileId}) used for thumbnail previews. */
   receiptPreviewUrl?: string;
   /** Client-only flag: true when the uploaded receipt is an image (else PDF). */

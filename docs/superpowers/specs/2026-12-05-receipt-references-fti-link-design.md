@@ -58,7 +58,8 @@ fuel receipts has VAT). Only 38 of 94 `PETRON` receipts have VAT.
 ## 4. Access and blank dates
 
 - "Edit references" is available to Admin and CFO only.
-- Receipts ticked "no number" keep all reference dates blank.
+- A receipt with no number at all gets its receipt date as SI date ("Date - SI"); other reference dates stay blank.
+  (Changed 2026-12-05; earlier all reference dates stayed blank.)
 
 ## 5. Accounting tab
 

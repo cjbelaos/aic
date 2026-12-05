@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import {
   addReceiptItems,
+  confirmNonVatReceipt,
   createLiquidationDraft,
   deleteLiquidation,
   getAllLiquidations,
@@ -9,6 +10,7 @@ import {
   getLiquidationById,
   getLiquidationFullByControlNoForUser,
   replaceReceiptItems,
+  sendBackNonVatReceipt,
   updateLiquidationApproval,
   updateLiquidationControlNo,
   updateLiquidationRequestedAmount,
@@ -17,11 +19,12 @@ import {
   withdrawLiquidation,
 } from "@/lib/liquidationSheets";
 import { enrichLiquidationAdvances } from "@/lib/liquidationReturnSheets";
-import { getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
+import { getDecisionAccess, getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
 import { parseReferenceEdits } from "@/lib/liquidation-reference-edit";
 import { getUsers } from "@/lib/userSheets";
 import { getUserApprovers } from "@/lib/userApproverSheets";
-import type { ReceiptItemInput } from "@/types/liquidation";
+import type { Liquidation, ReceiptItemInput } from "@/types/liquidation";
+import type { SessionUser } from "@/types/user";
 
 interface LiquidationActionBody {
   action?: string;
@@ -31,10 +34,17 @@ interface LiquidationActionBody {
   totalAmountRequested?: number;
   force?: boolean;
   edits?: unknown;
+  receiptItemId?: string;
+  comment?: string;
   approval?: {
     action: "approve" | "request_change" | "reject";
     comment?: string;
   };
+}
+
+/** Assigned approver, mapped approver, or BOD (departmentId 4). */
+function canApproveLiquidation(session: SessionUser, liquidation: Liquidation, mapped: boolean): boolean {
+  return liquidation.approvedByUserId === session.userId || mapped || session.departmentId === 4;
 }
 
 export async function POST(req: NextRequest) {
@@ -149,6 +159,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, liquidationId });
     }
 
+    // confirm / send back one Non-VAT receipt (manager or above who can approve)
+    if (action === "confirm-non-vat" || action === "send-back-non-vat") {
+      const liquidationId = (body.liquidationId || "").toString().trim();
+      const receiptItemId = (body.receiptItemId || "").toString().trim();
+      if (!liquidationId || !receiptItemId)
+        return NextResponse.json(
+          { error: "Missing required fields: liquidationId, receiptItemId." },
+          { status: 400 },
+        );
+      const liquidation = await getLiquidationById(liquidationId);
+      if (!liquidation)
+        return NextResponse.json({ error: "Liquidation not found." }, { status: 404 });
+      const access = await getDecisionAccess(session);
+      if (!canApproveLiquidation(session, liquidation, access.requesterIds.has(liquidation.userId))
+        || !withReturnAccess(liquidation, access).canConfirmNonVat)
+        return NextResponse.json(
+          { error: "Forbidden. Only an approver who is a Manager or above can decide Non-VAT receipts." },
+          { status: 403 },
+        );
+      if (action === "send-back-non-vat") {
+        await sendBackNonVatReceipt(liquidationId, receiptItemId, (body.comment || "").toString(), session.userId);
+        return NextResponse.json({ success: true, liquidationId, status: "REQUESTED_FOR_CHANGE" });
+      }
+      const confirmation = await confirmNonVatReceipt(liquidationId, receiptItemId, session.userId);
+      return NextResponse.json({ success: true, liquidationId, ...confirmation });
+    }
+
     // submit → Status=SUBMITTED + auto-assign approver
     if (action === "submit") {
       const liquidationId = (body.liquidationId || "").toString().trim();
@@ -258,11 +295,7 @@ export async function POST(req: NextRequest) {
           m.approverUserId === session.userId &&
           m.requesterUserId === liquidation.userId,
       );
-      const isAssignedApprover =
-        liquidation.approvedByUserId === session.userId;
-      // BOD (departmentId === 4) can approve any SUBMITTED liquidation
-      const isBod = session.departmentId === 4;
-      if (!isAssignedApprover && !mapped && !isBod)
+      if (!canApproveLiquidation(session, liquidation, mapped))
         return NextResponse.json(
           {
             error: "Forbidden. You are not the approver for this liquidation.",
@@ -303,6 +336,11 @@ export async function POST(req: NextRequest) {
     );
   } catch (error) {
     console.error("Liquidation action error:", error);
+    if (/quota exceeded|rate limit/i.test((error as Error).message || ""))
+      return NextResponse.json(
+        { error: "Google Sheets is busy. Please wait a minute, then try again." },
+        { status: 429 },
+      );
     return NextResponse.json(
       { error: (error as Error).message || "Failed to process liquidation." },
       { status: 400 },
