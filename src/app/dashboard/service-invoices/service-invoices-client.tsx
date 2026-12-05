@@ -863,12 +863,12 @@ export default function ServiceInvoicesClient({
               </Badge>
             )}
             {row.original.trackerSyncStatus === "failed" && (
-              <Badge variant="destructive" className="ml-1" title="Could not copy to the accounting tracker. Use Sync to tracker.">
+              <Badge variant="destructive" className="ml-1" title={viewOnly ? "Could not copy to the accounting tracker." : "Could not copy to the accounting tracker. Use Sync to tracker."}>
                 Not on tracker
               </Badge>
             )}
             {row.original.trackerSyncStatus === "needs_review" && (
-              <Badge variant="outline" className="ml-1 border-amber-500 text-amber-700 dark:text-amber-400" title="The tracker row was filled or edited by hand, so the app left it unchanged. Check the row, then use Sync to tracker.">
+              <Badge variant="outline" className="ml-1 border-amber-500 text-amber-700 dark:text-amber-400" title={viewOnly ? "The tracker row was filled or edited by hand, so the app left it unchanged." : "The tracker row was filled or edited by hand, so the app left it unchanged. Check the row, then use Sync to tracker."}>
                 Tracker: needs review
               </Badge>
             )}

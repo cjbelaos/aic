@@ -31,9 +31,9 @@ for (const [m, p] of allowed) assert.equal(ok(m, p), true, `${m} ${p} should be 
 for (const [m, p] of blocked) assert.equal(ok(m, p), false, `${m} ${p} should be blocked`);
 // Opening invoice details syncs PO/TR onto the linked Delivery Receipt. The
 // view-only role gets the same values without that write.
-function load(file, mocks) {
+function load(file, mocks, options = {}) {
   const mod = { exports: {} };
-  const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+  const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, ...options } }).outputText;
   new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? {} : require(id)), mod, mod.exports);
   return mod.exports;
 }
@@ -84,7 +84,42 @@ async function persistPassedByDetailRoute(file, roleId) {
   return seen?.persist ?? true;
 }
 
+// A GET route added beside [invoiceNo] would match the invoice number pattern,
+// so every such folder must be named in the allow-list's exclusions.
+function assertSiblingRoutesBlocked() {
+  for (const kind of ["service-invoices", "sales-invoices"]) {
+    for (const entry of fs.readdirSync(`src/app/api/${kind}`, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === "[invoiceNo]") continue;
+      assert.equal(ok("GET", `/api/${kind}/${entry.name}`), false, `add "${entry.name}" to NOT_INVOICE_NO in accountingAccess.ts`);
+    }
+  }
+}
+
+// Tooltips of the tracker badges in the invoice register's "Scanned copy" column.
+function trackerHints(viewOnly) {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  let columns;
+  const Stub = ({ children, title } = {}) => (title ? React.createElement("span", { title }, children) : typeof children === "function" ? null : children ?? []);
+  const EntityTable = (props) => { columns = props.columns; return null; };
+  const stubs = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key === "EntityTable" ? EntityTable : Stub) });
+  const file = "src/app/dashboard/service-invoices/service-invoices-client.tsx";
+  const mocks = { "next/navigation": { useRouter: () => ({}), useSearchParams: () => new URLSearchParams() } };
+  for (const [, id] of fs.readFileSync(file, "utf8").matchAll(/from "((?:@\/|\.)[^"]+)"/g)) mocks[id] = stubs;
+  mocks["@/lib/serviceInvoiceFilters"] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key.endsWith("_CATEGORIES") ? [] : Stub) });
+  const Client = load(file, mocks, { jsx: ts.JsxEmit.ReactJSX }).default;
+  renderToStaticMarkup(React.createElement(Client, { isAdmin: !viewOnly, viewOnly }));
+  const cell = columns.find((column) => column.accessorKey === "scannedStatus").cell;
+  return ["failed", "needs_review"].map((trackerSyncStatus) => renderToStaticMarkup(cell({ row: { original: { trackerSyncStatus } } })));
+}
+
 async function main() {
+  assertSiblingRoutesBlocked();
+  for (const hint of trackerHints(true)) {
+    assert.match(hint, /title="[^"]*tracker/);
+    assert.doesNotMatch(hint, /Sync to tracker/, "view-only users have no Sync to tracker button");
+  }
+  for (const hint of trackerHints(false)) assert.match(hint, /use Sync to tracker/i);
   assert.equal(await resolveReferences(undefined), 1, "staff still sync the Delivery Receipt");
   assert.equal(await resolveReferences({ persist: false }), 0, "persist: false must not write");
   for (const file of ["src/app/api/service-invoices/[invoiceNo]/route.ts", "src/app/api/sales-invoices/[invoiceNo]/route.ts"]) {
