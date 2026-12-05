@@ -52,11 +52,13 @@ async function main() {
   assert.equal(mixed.invoices.find(row=>row.invoiceNo==='legacy-paid').status,'created');
   let session = null;
   const redirect = path => {throw new Error(`redirect:${path}`);};
-  const auth = {getSession:async()=>session,isAdminUser:user=>user.admin};
+  const auth = {getSession:async()=>session,isAdminUser:user=>user.admin,isViewOnlyUser:user=>!!user.viewOnly};
   const Page = load('src/app/dashboard/service-invoices/page.tsx',{'next/navigation':{redirect},'@/lib/auth/session':auth,'./service-invoices-client':{default:'InvoiceClient'}}).default;
   await assert.rejects(Page(),/redirect:\//);
   session = {admin:false}; assert.equal((await Page()).props.isAdmin,false);
   session = {admin:true}; assert.equal((await Page()).props.isAdmin,true);
+  assert.equal((await Page()).props.viewOnly,false);
+  session = {admin:false,viewOnly:true}; assert.equal((await Page()).props.viewOnly,true);
   const Legacy = load('src/app/dashboard/service-invoice-summary/page.tsx',{'next/navigation':{redirect},'@/lib/auth/session':auth}).default;
   await assert.rejects(Legacy(),/redirect:\/dashboard\/service-invoices\?tab=summary/);
   session = {admin:false}; await assert.rejects(Legacy(),/redirect:\/dashboard$/);
