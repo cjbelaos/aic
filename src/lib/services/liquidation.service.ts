@@ -163,6 +163,18 @@ export const liquidationService = {
       })
     ).data;
   },
+  async confirmNonVat(liquidationId: string, receiptItemId: string) {
+    return (
+      await api.post<{ success: boolean; confirmedBy: string; confirmedAt: string }>(
+        "/liquidations", { action: "confirm-non-vat", liquidationId, receiptItemId },
+      )
+    ).data;
+  },
+  async sendBackNonVat(liquidationId: string, receiptItemId: string, comment: string) {
+    return (
+      await api.post("/liquidations", { action: "send-back-non-vat", liquidationId, receiptItemId, comment })
+    ).data;
+  },
   async submit(liquidationId: string) {
     return (
       await api.post("/liquidations", { action: "submit", liquidationId })

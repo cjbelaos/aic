@@ -37,6 +37,8 @@ async function main() {
   assert.doesNotThrow(() => rules.assertCanRecordReturn(approved, 'owner'));
   console.log('Liquidation return rules passed.');
   const access = load('src/lib/liquidation-return-access.ts', { '@/lib/liquidation-reference-edit': referenceEdit(),
+    '@/lib/liquidation-non-vat': load('src/lib/liquidation-non-vat.ts', { '@/lib/positionUtils': load('src/lib/positionUtils.ts') }),
+    '@/lib/auth/superAdmin': { isSuperAdmin: () => false },
     '@/lib/auth/session': { isAdminUser: s => s.userRoleId === 1 },
     '@/lib/positionSheets': { getPositions: async () => [{ positionId: 5, positionTitle: 'Chief Financial Officer' }] },
     '@/lib/userApproverSheets': { getUserApprovers: async () => [{ requesterUserId: 'owner', approverUserId: 'mapped' }] },

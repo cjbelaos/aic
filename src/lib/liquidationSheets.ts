@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getApprovalBlockError, getIncompleteReceiptError, getNonVatReasonError, getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, isAwaitingNonVatConfirmation, withReceiptReferenceDates } from "@/lib/liquidation-validation";
+import { CORRECTED_NON_VAT_REASON, getApprovalBlockError, getIncompleteReceiptError, getNonVatReasonError, getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, isAwaitingNonVatConfirmation, isNonVatConfirmed, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { applyReferenceEdit } from "@/lib/liquidation-reference-edit";
 import type {
@@ -916,10 +916,17 @@ export async function updateReceiptReferences(
     if (index === -1) throw new Error("Receipt not found in this liquidation. Reload and try again.");
     const before = parseReceiptRow(rows[index]);
     const item = applyReferenceEdit(before, edit);
+    const vatSwitched = edit.vatApplied !== Number(before.vat) > 0;
+    // Switching VAT off here is itself the Admin/CFO's Non-VAT decision.
+    if (vatSwitched) {
+      item.nonVatReason = edit.vatApplied ? undefined : CORRECTED_NON_VAT_REASON;
+      item.nonVatConfirmedBy = edit.vatApplied ? undefined : updatedBy;
+      item.nonVatConfirmedAt = edit.vatApplied ? undefined : now;
+    }
     return {
       rowNumber: index + 2,
       item,
-      vatSwitched: edit.vatApplied !== Number(before.vat) > 0,
+      vatSwitched,
       derivedGross: before.grossAmount === undefined && item.grossAmount !== undefined,
     };
   });
@@ -936,6 +943,7 @@ export async function updateReceiptReferences(
       ...(derivedGross ? [["Z", "Z", 25, 25] as Span] : []),
       ...(vatSwitched ? [["AA", "AA", 26, 26] as Span] : []),
       ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
+      ...(vatSwitched ? [["AI", "AK", 34, 36] as Span] : []),
     ];
     return spans.map(([from, to, start, end]) => ({
       range: `${RECEIPT_ITEMS_SHEET}!${from}${rowNumber}${from === to ? "" : `:${to}${rowNumber}`}`,
@@ -959,6 +967,70 @@ export async function updateReceiptReferences(
 /** Uncached: submit and approve decide on what the sheet holds now. */
 async function readReceiptsForDecision(liquidationId: string): Promise<ReceiptItem[]> {
   return (await getAllReceiptItemsRaw()).filter((item) => item.liquidationId === liquidationId);
+}
+
+/** One receipt read for a confirm or send-back; array index + 2 is the sheet row. */
+async function readNonVatReceipt(liquidationId: string, receiptItemId: string) {
+  const liquidation = await readLiquidationForWrite(liquidationId);
+  if ((liquidation.status || "").toUpperCase() !== "SUBMITTED") {
+    throw new Error("Non-VAT receipts can only be decided on submitted liquidations.");
+  }
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const sheets = await getSheetsClient();
+  const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE_RECEIPT_ITEMS })).data.values || [];
+  const items = rows.map((row) => parseReceiptRow(row));
+  const index = items.findIndex((item) => item.receiptItemId === receiptItemId && item.liquidationId === liquidationId);
+  if (index === -1) throw new Error("Receipt not found in this liquidation. Reload and try again.");
+  const item = items[index];
+  if (Number(item.vat) > 0) throw new Error("This receipt has VAT and needs no Non-VAT decision.");
+  return { item, rowNumber: index + 2, spreadsheetId, sheets };
+}
+
+/** The caller authorizes the user; confirmation values are generated here. */
+export async function confirmNonVatReceipt(
+  liquidationId: string,
+  receiptItemId: string,
+  userId: string,
+): Promise<{ confirmedBy: string; confirmedAt: string }> {
+  const { item, rowNumber, spreadsheetId, sheets } = await readNonVatReceipt(liquidationId, receiptItemId);
+  const incomplete = getIncompleteReceiptError([item]);
+  if (incomplete) {
+    throw new Error(`This receipt cannot be confirmed, only sent back. ${incomplete.replace(/^Receipt item 1: /, "")}`);
+  }
+  if (isNonVatConfirmed(item)) {
+    return { confirmedBy: item.nonVatConfirmedBy as string, confirmedAt: item.nonVatConfirmedAt as string };
+  }
+  // Another user's save can delete rows and shift these; confirm right before writing.
+  const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${RECEIPT_ITEMS_SHEET}!A2:A` })).data.values || [];
+  if ((ids[rowNumber - 2]?.[0] || "").toString().trim() !== receiptItemId) {
+    throw new Error("The receipts changed while saving. Nothing was saved; please try again.");
+  }
+  const confirmedAt = new Date().toISOString();
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `${RECEIPT_ITEMS_SHEET}!AJ${rowNumber}:AK${rowNumber}`,
+    valueInputOption: "RAW",
+    requestBody: { values: [[userId, confirmedAt]] },
+  });
+  invalidateLiquidationCache();
+  return { confirmedBy: userId, confirmedAt };
+}
+
+/** Returns the liquidation to the technician, naming the receipt in the comment. */
+export async function sendBackNonVatReceipt(
+  liquidationId: string,
+  receiptItemId: string,
+  comment: string,
+  userId: string,
+): Promise<void> {
+  const reason = comment.trim();
+  if (!reason) throw new Error("A comment is required to send a receipt back.");
+  const { item } = await readNonVatReceipt(liquidationId, receiptItemId);
+  const gross = item.grossAmount ?? item.amount + (item.vat || 0) + (item.ewt || 0);
+  await updateLiquidationApproval(
+    liquidationId, "request_change", userId, undefined, "",
+    `Sent back: ${item.date} ${item.description} (\u20b1${gross.toFixed(2)}) - ${reason}`,
+  );
 }
 
 /** Resolve configured approver for a requester (mirrors FTI). */

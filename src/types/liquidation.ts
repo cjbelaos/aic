@@ -73,6 +73,8 @@ export interface Liquidation {
   canViewReturn?: boolean;
   canRecordReturn?: boolean;
   canEditReferences?: boolean;
+  /** Position allows deciding Non-VAT receipts; still needs approval rights. */
+  canConfirmNonVat?: boolean;
   /** Legacy FTI cash advance could not be resolved; never imply no return is due. */
   returnAmountUnavailable?: boolean;
   // ── Audit columns (appended at the end of the Liquidations sheet) ──

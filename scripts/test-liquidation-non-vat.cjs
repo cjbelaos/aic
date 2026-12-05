@@ -108,4 +108,93 @@ async function task2() {
   console.log('Non-VAT submit and approval gate checks passed.');
 }
 
-(async () => { await task1(); await task2(); })().catch((error) => { console.error(error); process.exit(1); });
+async function task3() {
+  const positionUtils = load('src/lib/positionUtils.ts');
+  const rules = load('src/lib/liquidation-non-vat.ts', { '@/lib/positionUtils': positionUtils });
+  const can = (positionTitle, extra = {}) => rules.canConfirmNonVat({ positionTitle, superAdmin: false, userId: 'me', ownerId: 'owner', ...extra });
+  for (const title of ['Manager', ' manager ', 'General Manager', 'GM', 'CFO', 'COO', 'CEO', 'Chief Financial Officer']) assert.equal(can(title), true, title);
+  for (const title of ['Supervisor', 'Staff', 'Technician', 'Tech Admin', '']) assert.equal(can(title), false, title);
+  assert.equal(can('Manager', { ownerId: 'me' }), false);
+  assert.equal(can('Technician', { ownerId: 'me', superAdmin: true }), true);
+
+  const receipts = () => [stored(input, 'z').map((cell, i) => i === 1 ? 'else' : cell), Array(37).fill(''), stored(input, 'a')];
+  const confirm = (fake, id = 'a') => loadLiquidationSheets(fake).confirmNonVatReceipt('liq', id, 'boss');
+  const reads = [];
+  const fake = fakeSheets({ liquidations: [liq('SUBMITTED', 'boss')], receipts: receipts(), onGet: (range) => reads.push(range) });
+  const result = await confirm(fake);
+  assert.equal(result.confirmedBy, 'boss');
+  assert.ok(!Number.isNaN(Date.parse(result.confirmedAt)));
+  assert.deepEqual(reads.filter((range) => range.startsWith('ReceiptItems')), ['ReceiptItems!A2:AK', 'ReceiptItems!A2:A']);
+  assert.equal(fake.calls.update.length, 1);
+  assert.deepEqual(
+    [fake.calls.update[0].range, fake.calls.update[0].valueInputOption, fake.calls.update[0].requestBody.values],
+    ['ReceiptItems!AJ4:AK4', 'RAW', [['boss', result.confirmedAt]]]);
+  assert.equal(fake.calls.append.length + fake.calls.batchUpdate.length + fake.calls.structural.length, 0);
+
+  const nothing = async (fixture, run, error) => {
+    await assert.rejects(run(fixture), error);
+    assert.equal(fixture.calls.update.length + fixture.calls.batchUpdate.length, 0, String(error));
+  };
+  await nothing(sheetsWith([stored(vatInput)], 'SUBMITTED'), confirm, /has VAT/);
+  await nothing(sheetsWith([stored({ ...input, nonVatReason: undefined })], 'SUBMITTED'), confirm, /cannot be confirmed.*Choose why/);
+  await nothing(sheetsWith(receipts(), 'SUBMITTED'), (f) => confirm(f, 'z'), /not found/);
+  await nothing(sheetsWith(receipts(), 'SAVED'), confirm, /submitted/i);
+  await nothing(fakeSheets({ liquidations: [liq('SUBMITTED')], receipts: receipts(),
+    onGet: (range, rows) => { if (range === 'ReceiptItems!A2:A') rows.shift(); } }), confirm, /changed/);
+
+  const sendBack = (f, comment, id = 'a') => loadLiquidationSheets(f).sendBackNonVatReceipt('liq', id, comment, 'boss');
+  const back = sheetsWith([stored({ ...input, nonVatReason: undefined })], 'SUBMITTED', 'boss');
+  await sendBack(back, '  Ask for the OR ');
+  const cells = Object.fromEntries(back.calls.update.map((call) => [call.range, call.requestBody.values[0][0]]));
+  assert.equal(cells['Liquidations!E2'], 'REQUESTED_FOR_CHANGE');
+  assert.equal(cells['Liquidations!J2'], 'Sent back: 2026-11-11 FUEL (\u20b1100.00) - Ask for the OR');
+  await nothing(sheetsWith(receipts(), 'SUBMITTED'), (f) => sendBack(f, '   '), /comment/i);
+  await nothing(sheetsWith(receipts(), 'SUBMITTED'), (f) => sendBack(f, 'x', 'z'), /not found/);
+  await nothing(sheetsWith(receipts(), 'APPROVED'), (f) => sendBack(f, 'x'), /submitted/i);
+  await nothing(sheetsWith([stored(vatInput)], 'SUBMITTED'), (f) => sendBack(f, 'x'), /has VAT/);
+
+  const access = load('src/lib/liquidation-return-access.ts', {
+    '@/lib/auth/session': { isAdminUser: () => false },
+    '@/lib/auth/superAdmin': { isSuperAdmin: (s) => s.userId === 'root' },
+    '@/lib/positionSheets': { getPositions: async () => [{ positionId: 1, positionTitle: 'Manager' }, { positionId: 2, positionTitle: 'Supervisor' }] },
+    '@/lib/userApproverSheets': { getUserApprovers: async () => ['mgr', 'sup', 'owner', 'root'].map((id) => ({ approverUserId: id, requesterUserId: 'owner' })) },
+    '@/lib/liquidation-returns': { getLiquidationReturnAmount: () => 0 },
+    '@/lib/liquidation-reference-edit': { canEditReferences: () => false },
+    '@/lib/liquidation-non-vat': rules,
+  });
+  let session;
+  const done = [];
+  const route = load('src/app/api/liquidations/route.ts', {
+    'next/server': require('next/server'),
+    '@/lib/auth/session': { requireAuthenticatedSession: async () => session },
+    '@/lib/liquidationSheets': {
+      getLiquidationById: async () => ({ liquidationId: 'liq', userId: 'owner', status: 'SUBMITTED', approvedByUserId: 'assigned' }),
+      confirmNonVatReceipt: async (...args) => { done.push(['confirm', ...args]); return { confirmedBy: args[2], confirmedAt: 'now' }; },
+      sendBackNonVatReceipt: async (...args) => { done.push(['back', ...args]); },
+    },
+    '@/lib/liquidationReturnSheets': {},
+    '@/lib/liquidation-return-access': access,
+    '@/lib/liquidation-reference-edit': {},
+    '@/lib/userSheets': {},
+    '@/lib/userApproverSheets': {},
+  });
+  const { NextRequest } = require('next/server');
+  const post = (body) => route.POST(new NextRequest('http://localhost/api/liquidations', { method: 'POST', body: JSON.stringify(body) }));
+  const request = { liquidationId: 'liq', receiptItemId: 'a', comment: 'why' };
+  for (const [userId, positionId, status] of [
+    ['mgr', 1, 200], ['assigned', 1, 200], ['root', 2, 200], ['sup', 2, 403], ['stranger', 1, 403], ['owner', 1, 403],
+  ]) {
+    session = { userId, positionId, departmentId: 1 };
+    for (const action of ['confirm-non-vat', 'send-back-non-vat']) {
+      const before = done.length;
+      assert.equal((await post({ action, ...request })).status, status, `${userId} ${action}`);
+      assert.equal(done.length - before, status === 200 ? 1 : 0);
+    }
+  }
+  assert.deepEqual(done.slice(0, 2), [['confirm', 'liq', 'a', 'mgr'], ['back', 'liq', 'a', 'why', 'mgr']]);
+  session = { userId: 'mgr', positionId: 1, departmentId: 1 };
+  assert.equal((await post({ action: 'confirm-non-vat', liquidationId: 'liq' })).status, 400);
+  console.log('Non-VAT confirm and send-back checks passed.');
+}
+
+(async () => { await task1(); await task2(); await task3(); })().catch((error) => { console.error(error); process.exit(1); });
