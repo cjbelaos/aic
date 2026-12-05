@@ -1,11 +1,14 @@
-// Adds ReceiptItems AG (FTIControlNo) and AH (NoReceiptNumber) and fills AG from the
-// parent liquidation. Preview by default; --apply writes only the reviewed preview.
+// Adds ReceiptItems AG (FTIControlNo), AH (NoReceiptNumber) and AI:AK (Non-VAT reason and
+// confirmation), and fills only AG from the parent liquidation. Preview by default; --apply writes only the reviewed preview.
 // Safe to rerun: only missing headers and wrong AG values are changed.
 import { google } from "googleapis";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const HEADERS = [[32, "AG", "FTIControlNo"], [33, "AH", "NoReceiptNumber"]];
+const HEADERS = [
+  [32, "AG", "FTIControlNo"], [33, "AH", "NoReceiptNumber"], [34, "AI", "NonVatReason"],
+  [35, "AJ", "NonVatConfirmedBy"], [36, "AK", "NonVatConfirmedAt"],
+];
 const PREVIEW = "tmp/receipt-fti-columns.json";
 
 export function planFtiColumns(receiptValues, liquidationValues) {
@@ -74,7 +77,7 @@ async function main() {
   }
   const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties" });
   const grid = meta.data.sheets.find((sheet) => sheet.properties.title === "ReceiptItems").properties;
-  const missing = 34 - grid.gridProperties.columnCount;
+  const missing = HEADERS.at(-1)[0] + 1 - grid.gridProperties.columnCount;
   if (missing > 0) {
     await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: {
       requests: [{ appendDimension: { sheetId: grid.sheetId, dimension: "COLUMNS", length: missing } }],
