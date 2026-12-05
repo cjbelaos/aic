@@ -185,10 +185,12 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
 }
 
 export default function ServiceInvoicesClient({
-  isAdmin, invoiceKind = "service",
+  isAdmin, viewOnly, invoiceKind = "service",
 }: {
-  isAdmin: boolean; invoiceKind?: "service" | "sales";
+  isAdmin: boolean; viewOnly: boolean; invoiceKind?: "service" | "sales";
 }) {
+  // Export and Summary are read-only, so the view-only role gets them too.
+  const canReport = isAdmin || viewOnly;
   const isSales = invoiceKind === "sales";
   const invoiceLabel = isSales ? "Sales Invoice" : "Service Invoice";
   const invoicePath = `/dashboard/${invoiceKind}-invoices`;
@@ -203,7 +205,7 @@ export default function ServiceInvoicesClient({
   const searchParams = useSearchParams();
   const viewDrRaw = searchParams.get("viewDR");
   const activeTab =
-    isAdmin && searchParams.get("tab") === "summary" ? "summary" : "invoices";
+    canReport && searchParams.get("tab") === "summary" ? "summary" : "invoices";
   const changeTab = (tab: string) => {
     const query = new URLSearchParams(searchParams.toString());
     if (tab === "summary") query.set("tab", tab);
@@ -232,6 +234,7 @@ export default function ServiceInvoicesClient({
   );
 
   useEffect(() => {
+    if (viewOnly) return;
     void serviceReportService
       .list()
       .then((result) => {
@@ -241,7 +244,7 @@ export default function ServiceInvoicesClient({
         setReportTypeByReportId(map);
       })
       .catch(() => {});
-  }, []);
+  }, [viewOnly]);
 
   /* Reference data (customers only) */
   const [companies, setCompanies] = useState<any[]>([]);
@@ -443,14 +446,16 @@ export default function ServiceInvoicesClient({
   }, [fetchList]);
 
   useEffect(() => {
+    if (viewOnly) return;
     deliveryService
       .getAll()
       .then((allDrs) => setDrOptions(billableDrOptions(allDrs)))
       .catch(() => setDrOptions([]));
-  }, []);
+  }, [viewOnly]);
 
   /* Read DR prefill from sessionStorage (set by DR preview modal "Create SI" button) */
   useEffect(() => {
+    if (viewOnly) return;
     (async () => {
       try {
         const raw = sessionStorage.getItem(isSales ? "salesInvoicePrefill" : "siPrefill");
@@ -505,10 +510,11 @@ export default function ServiceInvoicesClient({
         toast.error("Failed to prepare the invoice from the delivery receipt. Please try Create SR again.");
       }
     })();
-  }, [isSales]);
+  }, [isSales, viewOnly]);
 
   /* Eligible application users for manual Service Invoice handover. */
   useEffect(() => {
+    if (viewOnly) return;
     userService
       .getAllUsers()
       .then((users) =>
@@ -526,7 +532,7 @@ export default function ServiceInvoicesClient({
         ),
       )
       .finally(() => setDeliveryUsersLoading(false));
-  }, []);
+  }, [viewOnly]);
 
   /* Load customers + current user for PreparedBy */
   useEffect(() => {
@@ -882,6 +888,7 @@ export default function ServiceInvoicesClient({
           const invoice = row.original;
           const label = String(getValue() || "Uncategorized");
           const editable =
+            !viewOnly &&
             (isSales || invoice.categorySource !== "automatic") &&
             (label === "Uncategorized" ||
               invoice.categorySource === "manual") &&
@@ -967,7 +974,7 @@ export default function ServiceInvoicesClient({
                     const linked = invoices.find(
                       (invoice) => invoice.invoiceNo === linkedNo,
                     );
-                    if (linked?.status === "draft") setEditTarget(linked);
+                    if (linked?.status === "draft" && !viewOnly) setEditTarget(linked);
                     else if (linked)
                       void serviceInvoiceService
                         .getPreview(linkedNo)
@@ -1080,144 +1087,148 @@ export default function ServiceInvoicesClient({
                   <ExternalLink className="h-4 w-4" />
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                onClick={() => handleUploadClick(row.original.invoiceNo)}
-                disabled={uploading}
-                title={`Upload scanned ${invoiceLabel}`}
-              >
-                {uploading && uploadTarget === row.original.invoiceNo ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Upload className="h-4 w-4" />
-                )}
-              </Button>
-              {!isSales && row.original.salesOrderId &&
-                (row.original.manualCompletionStatus === "COMPLETED" ? (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-amber-600 hover:text-amber-800"
-                    onClick={() => {
-                      setReversalTarget(row.original);
-                      setReversalDate(new Date().toISOString().split("T")[0]);
-                      setReversalNotes("");
-                    }}
-                    title="Reverse manual service completion"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </Button>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-emerald-600 hover:text-emerald-800"
-                    onClick={() => openManualCompletion(row.original)}
-                    title="Mark service complete"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                  </Button>
-                ))}
-              {!isSales && (row.original.serviceReportId ? (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    router.push(
-                      `/dashboard/service-reports/${row.original.serviceReportId}`,
-                    )
-                  }
-                  title={`View Service Report${reportTypeLabelFor(row.original.serviceReportId)}`}
-                >
-                  <FileText className="h-4 w-4" />
-                </Button>
-              ) : (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                      disabled={!row.original.assignedTechnicianUserId}
-                      title={
-                        row.original.assignedTechnicianUserId
-                          ? "Create Service Report"
-                          : "Assign a technician before creating a Service Report."
-                      }
-                    >
-                      <FileText className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() =>
-                        router.push(
-                          `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=GENERAL`,
-                        )
-                      }
-                    >
-                      Create General Service Report
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() =>
-                        router.push(
-                          `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=WATER_TREATMENT`,
-                        )
-                      }
-                    >
-                      Create Water Treatment System Service Report
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ))}
-              {!locked && (
+              {!viewOnly && (
                 <>
-                  {row.original.status === "created" &&
-                    !row.original.replacementInvoiceNo && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                        title="Cancel and create corrected copy"
-                        aria-label="Cancel and create corrected copy"
-                        disabled={
-                          !!correctingInvoiceNo ||
-                          row.original.paymentStatus !== "unpaid"
-                        }
-                        onClick={() => {
-                          setCancelTarget(row.original);
-                          setCancelReason("");
-                        }}
-                      >
-                        {correctingInvoiceNo === row.original.invoiceNo ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Recycle className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </Button>
-                    )}
                   <Button
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                    onClick={() => setEditTarget(row.original)}
-                    title="Edit"
+                    onClick={() => handleUploadClick(row.original.invoiceNo)}
+                    disabled={uploading}
+                    title={`Upload scanned ${invoiceLabel}`}
                   >
-                    <Pencil className="h-4 w-4" />
+                    {uploading && uploadTarget === row.original.invoiceNo ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                    onClick={() => setDeleteTarget(row.original)}
-                    disabled={row.original.paymentStatus !== "unpaid"}
-                    title="Delete"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {!isSales && row.original.salesOrderId &&
+                    (row.original.manualCompletionStatus === "COMPLETED" ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-amber-600 hover:text-amber-800"
+                        onClick={() => {
+                          setReversalTarget(row.original);
+                          setReversalDate(new Date().toISOString().split("T")[0]);
+                          setReversalNotes("");
+                        }}
+                        title="Reverse manual service completion"
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-emerald-600 hover:text-emerald-800"
+                        onClick={() => openManualCompletion(row.original)}
+                        title="Mark service complete"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                      </Button>
+                    ))}
+                  {!isSales && (row.original.serviceReportId ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        router.push(
+                          `/dashboard/service-reports/${row.original.serviceReportId}`,
+                        )
+                      }
+                      title={`View Service Report${reportTypeLabelFor(row.original.serviceReportId)}`}
+                    >
+                      <FileText className="h-4 w-4" />
+                    </Button>
+                  ) : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          disabled={!row.original.assignedTechnicianUserId}
+                          title={
+                            row.original.assignedTechnicianUserId
+                              ? "Create Service Report"
+                              : "Assign a technician before creating a Service Report."
+                          }
+                        >
+                          <FileText className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={() =>
+                            router.push(
+                              `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=GENERAL`,
+                            )
+                          }
+                        >
+                          Create General Service Report
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            router.push(
+                              `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=WATER_TREATMENT`,
+                            )
+                          }
+                        >
+                          Create Water Treatment System Service Report
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ))}
+                  {!locked && (
+                    <>
+                      {row.original.status === "created" &&
+                        !row.original.replacementInvoiceNo && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                            title="Cancel and create corrected copy"
+                            aria-label="Cancel and create corrected copy"
+                            disabled={
+                              !!correctingInvoiceNo ||
+                              row.original.paymentStatus !== "unpaid"
+                            }
+                            onClick={() => {
+                              setCancelTarget(row.original);
+                              setCancelReason("");
+                            }}
+                          >
+                            {correctingInvoiceNo === row.original.invoiceNo ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Recycle className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </Button>
+                        )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                        onClick={() => setEditTarget(row.original)}
+                        title="Edit"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => setDeleteTarget(row.original)}
+                        disabled={row.original.paymentStatus !== "unpaid"}
+                        title="Delete"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1232,6 +1243,7 @@ export default function ServiceInvoicesClient({
       correctingInvoiceNo,
       invoices,
       isAdmin,
+      viewOnly,
       reportTypeLabelFor,
       router,
     ],
@@ -1362,7 +1374,7 @@ export default function ServiceInvoicesClient({
   const salesOrderPrefillId = searchParams.get("salesOrderId");
   const consumedSalesOrderPrefill = useRef("");
   useEffect(() => {
-    if (!salesOrderPrefillId || consumedSalesOrderPrefill.current === salesOrderPrefillId) return;
+    if (viewOnly || !salesOrderPrefillId || consumedSalesOrderPrefill.current === salesOrderPrefillId) return;
     consumedSalesOrderPrefill.current = salesOrderPrefillId;
     const query = new URLSearchParams(searchParams.toString());
     query.delete("salesOrderId");
@@ -1373,7 +1385,7 @@ export default function ServiceInvoicesClient({
       setReferenceMode("SALES_ORDER");
       setLinkedSalesOrderId(salesOrderPrefillId);
     });
-  }, [salesOrderPrefillId, searchParams, router, invoicePath, openCreateModal]);
+  }, [viewOnly, salesOrderPrefillId, searchParams, router, invoicePath, openCreateModal]);
 
   /* Deep link to one invoice: ?view=<invoiceNo> opens its details. */
   const viewInvoiceNo = searchParams.get("view");
@@ -1867,7 +1879,7 @@ export default function ServiceInvoicesClient({
   ];
   const toolbarActions = (
     <>
-      {isAdmin && (
+      {canReport && (
         <ServiceInvoiceReporting invoiceKind={invoiceKind}
           report={report}
           filters={appliedFilters}
@@ -2100,7 +2112,7 @@ export default function ServiceInvoicesClient({
           title={`${invoiceLabel}s`}
           description="Review invoices, scanned copies, and payment labels."
           loading={loading}
-          actions={
+          actions={viewOnly ? undefined : (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
                 <FileStack className="mr-2 h-4 w-4" />
@@ -2111,7 +2123,7 @@ export default function ServiceInvoicesClient({
                 Create New
               </Button>
             </div>
-          }
+          )}
           cards={["all", "created", "draft", "cancelled", "void"].map(
             (status) => ({
               label:
@@ -2131,7 +2143,7 @@ export default function ServiceInvoicesClient({
           )}
         />
         <Tabs value={activeTab} onValueChange={changeTab}>
-          {isAdmin && (
+          {canReport && (
             <TabsList aria-label={`${invoiceLabel} views`}>
               <TabsTrigger value="invoices">Invoices</TabsTrigger>
               <TabsTrigger value="summary">Summary</TabsTrigger>
@@ -2170,7 +2182,7 @@ export default function ServiceInvoicesClient({
               belowToolbar={filterPanel}
               hideTransferButtons
               loading={loading}
-              onCreateNew={openCreateModal}
+              onCreateNew={viewOnly ? undefined : openCreateModal}
               mobileLayout={{
                 primary: ["invoiceNo", "companyName", "status"],
                 labels: {
@@ -2189,7 +2201,7 @@ export default function ServiceInvoicesClient({
               }}
             />
           </TabsContent>
-          {isAdmin && (
+          {canReport && (
             <TabsContent value="summary" className="space-y-4">
               <div className="rounded-md border bg-card p-4 space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
