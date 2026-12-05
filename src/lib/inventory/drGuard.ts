@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getWarehouses } from "@/lib/warehouseSheets";
 import { getAccessLevel } from "@/lib/inventory/access";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { withInventoryLock, InventoryWriteConflict } from "@/lib/inventory/lock";
 import { guardDrStock, InventoryBlockedError, InventoryForbiddenError, InventoryValidationError } from "@/lib/inventory/service";
 import type { StockCheck } from "@/lib/inventory/domain";
@@ -44,6 +45,12 @@ export async function guardedDrWrite<T>(
     // A draft has no stock effect, so it neither needs nor waits for the lock.
     const decision: DrStockDecision = { status: "draft", selfApproved: false, check: { result: "ok", lines: [] }, approval: NO_APPROVAL, requestedStatus: "" };
     return { result: await write(decision), decision };
+  }
+  if (!DR_STOCK_DEDUCTION) {
+    // No stock check, but keep the lock: contract release ids are allocated inside the write.
+    const status = ["pending_approval", "rejected"].includes(requested) ? "created" : requested;
+    const decision: DrStockDecision = { status, selfApproved: false, check: { result: "ok", lines: [] }, approval: NO_APPROVAL, requestedStatus: "" };
+    return withInventoryLock(async () => ({ result: await write(decision), decision }));
   }
   const level = await getAccessLevel(session);
   return withInventoryLock(async () => {

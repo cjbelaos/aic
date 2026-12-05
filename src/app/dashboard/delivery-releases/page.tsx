@@ -79,6 +79,8 @@ import { deliverySearchFields, formatSerialCell, matchesDeliverySearch, parseSer
 import { DeliverySerialInput } from "@/components/delivery-serial-input";
 import { SkippedStockNotice, WarehouseSelect, approvalPrompt, useActiveWarehouses, useStockCheck } from "@/components/inventory/dr-stock";
 import { LineSources } from "@/components/inventory/line-sources";
+import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
+import { isCountedDrStatus } from "@/lib/inventory/domain";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
 import { DeliveryItemSerialTags, DeliveryItemSummary } from "@/components/delivery-item-summary";
 import { EditDrSerialsDialog } from "@/components/edit-dr-serials-dialog";
@@ -105,6 +107,11 @@ interface LineItem {
 /** The warehouse parts a form line takes stock from: an unsplit line follows its qty and the default warehouse. */
 function linePartsOf(line: Pick<LineItem, "quantity" | "sources">, defaultWarehouseId: string): WarehouseSource[] {
   return syncSingleSource(line.sources, line.quantity, defaultWarehouseId);
+}
+
+/** Whether editing this DR still involves warehouses: while deduction is off, only one that already deducted. */
+function drUsesStock(dr: { status?: string; warehouseId?: string } | null | undefined): boolean {
+  return DR_STOCK_DEDUCTION || Boolean(dr?.warehouseId && isCountedDrStatus(dr.status || "created"));
 }
 
 /** Converts form lines to API items: the raw serial text becomes serialNumbers; every line carries its warehouse parts. */
@@ -481,12 +488,12 @@ export default function DeliveryReleasePage() {
   // Stock is checked per warehouse part, not per line.
   const stockPartsOf = (lines: LineItem[], defaultWarehouseId: string) =>
     lines.flatMap((line) => linePartsOf(line, defaultWarehouseId).map((part) => ({ warehouseId: part.warehouseId, productId: productIdOf(line), productCode: line.productCode, quantity: part.quantity })));
-  const createStock = useStockCheck({ lines: stockPartsOf(lineItems, warehouseId), date: deliveryDate, enabled: modalOpen });
+  const createStock = useStockCheck({ lines: stockPartsOf(lineItems, warehouseId), date: deliveryDate, enabled: DR_STOCK_DEDUCTION && modalOpen });
   const editStock = useStockCheck({
     lines: stockPartsOf(editLineItems, editWarehouseId),
     excludeDrNumber: editTarget?.drNumber,
     date: editDate,
-    enabled: Boolean(editTarget),
+    enabled: DR_STOCK_DEDUCTION && Boolean(editTarget),
   });
 
   const productOptions = useMemo(
@@ -1203,11 +1210,11 @@ export default function DeliveryReleasePage() {
       toast.error("Please select a customer and add at least one valid item.");
       return;
     }
-    if (!warehouseId) {
+    if (DR_STOCK_DEDUCTION && !warehouseId) {
       toast.error("Default warehouse is required.");
       return;
     }
-    if (!sourcesComplete(lineItems.map((line) => ({ quantity: line.quantity, sources: linePartsOf(line, warehouseId) })))) {
+    if (DR_STOCK_DEDUCTION && !sourcesComplete(lineItems.map((line) => ({ quantity: line.quantity, sources: linePartsOf(line, warehouseId) })))) {
       toast.error("Warehouse quantities must add up to each line's quantity.");
       return;
     }
@@ -1450,7 +1457,7 @@ export default function DeliveryReleasePage() {
             : drivers.find((driver) => driver.label === editTarget.deliveredBy)?.value || "",
       );
       setEditStatus(editTarget.status || "created");
-      setEditWarehouseId(editTarget.warehouseId || "");
+      setEditWarehouseId(drUsesStock(editTarget) ? editTarget.warehouseId || "" : "");
       setEditLineItems(
         editTarget.items.map((item) => ({
           productId: item.productId || "",
@@ -1706,7 +1713,7 @@ export default function DeliveryReleasePage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <WarehouseSelect value={warehouseId} onChange={setWarehouseId} warehouses={warehouses} />
+              {DR_STOCK_DEDUCTION && <WarehouseSelect value={warehouseId} onChange={setWarehouseId} warehouses={warehouses} />}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1858,7 +1865,7 @@ export default function DeliveryReleasePage() {
                   requiresSerial={lineRequiresSerial(item)}
                   onChange={(v) => updateLineItem(idx, "serialText", v)}
                 />
-                <LineSources
+                {DR_STOCK_DEDUCTION && <LineSources
                   value={linePartsOf(item, warehouseId)}
                   onChange={(next) => updateLineItem(idx, "sources", storedSources(next, warehouseId))}
                   quantity={item.quantity}
@@ -1866,7 +1873,7 @@ export default function DeliveryReleasePage() {
                   check={createStock.check}
                   productId={productIdOf(item)}
                   productName={productNameOf(productIdOf(item))}
-                />
+                />}
                 </Fragment>
               ))}
             </div>
@@ -2028,12 +2035,12 @@ export default function DeliveryReleasePage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <WarehouseSelect
+              {drUsesStock(editTarget) && <WarehouseSelect
                 value={editWarehouseId}
                 onChange={setEditWarehouseId}
                 warehouses={warehouses}
                 required={Boolean(editTarget && (editTarget.warehouseId || editTarget.drNumber <= 0))}
-              />
+              />}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
