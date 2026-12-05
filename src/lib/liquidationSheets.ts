@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
+import { getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import type {
   Liquidation,
@@ -372,9 +372,11 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
 
   // Match persisted receipts by their stored business fields, consuming each
   // match once so duplicating an incomplete legacy receipt cannot bypass checks.
-  const fingerprint = (item: ReceiptItemInput) => JSON.stringify(
-    mapReceiptItemToRow({ ...item, receiptItemId: "", liquidationId: "", receiptImageUrl: item.receiptImageUrl || "" }).slice(2, 28),
-  );
+  // C:AB plus AH. AG (FTIControlNo) is server-owned and changes on relink.
+  const fingerprint = (item: ReceiptItemInput) => {
+    const row = mapReceiptItemToRow({ ...item, receiptItemId: "", liquidationId: "", receiptImageUrl: item.receiptImageUrl || "" });
+    return JSON.stringify([...row.slice(2, 28), row[33]]);
+  };
   const unchanged = existingItems.map(fingerprint);
   for (const [index, item] of items.entries()) {
     const match = unchanged.indexOf(fingerprint(item));
@@ -382,7 +384,7 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
       unchanged.splice(match, 1);
       continue;
     }
-    const error = getVatVendorError([item]) || getVatReferenceError([item]);
+    const error = getVatVendorError([item]) || getVatReferenceError([item]) || getReferenceRequiredError([item]);
     if (error) throw new Error(error.replace("Receipt item 1:", `Receipt item ${index + 1}:`));
   }
 
@@ -447,7 +449,7 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
       grossAmount: sanitizeNum(item.grossAmount),
       vat: sanitizeNum(item.vat),
       ewt: sanitizeNum(item.ewt),
-      noReceiptNumber: item.noReceiptNumber === true || undefined,
+      noReceiptNumber: (item.noReceiptNumber === true && !hasDocumentReference(item)) || undefined,
     };
   });
 }

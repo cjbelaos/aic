@@ -25,6 +25,18 @@ export function getVatReferenceError(items: ReceiptItemInput[]): string | null {
     : `Receipt item ${index + 1}: ${VAT_DOCUMENT_REFERENCE_MESSAGE}`;
 }
 
+/** Every receipt carries a number, or the technician states it has none. */
+export function getReferenceRequiredError(items: ReceiptItemInput[]): string | null {
+  for (const [index, item] of items.entries()) {
+    if (hasDocumentReference(item)) continue;
+    if (Number(item.vat) > 0) return `Receipt item ${index + 1}: A VAT receipt needs a reference number.`;
+    if (!item.noReceiptNumber) {
+      return `Receipt item ${index + 1}: Enter a reference number (SI, OR, DR, CR, BI, Check No, CV No, or Ref No) or tick "Receipt has no number".`;
+    }
+  }
+  return null;
+}
+
 export function getVatVendorError(items: ReceiptItemInput[]): string | null {
   for (const [index, item] of items.entries()) {
     const missing = [
