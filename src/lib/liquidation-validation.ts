@@ -37,6 +37,17 @@ export function getReferenceRequiredError(items: ReceiptItemInput[]): string | n
   return null;
 }
 
+export type VatChoice = "" | "VAT" | "NON_VAT";
+
+/** Only an applied VAT is evidence of a choice; blank may just be the old default. */
+export function initialVatChoice(item?: ReceiptItemInput): VatChoice {
+  return Number(item?.vat) > 0 ? "VAT" : "";
+}
+
+export function getVatChoiceError(choice: VatChoice): string | null {
+  return choice ? null : "Choose VAT or Non-VAT for this receipt.";
+}
+
 export function getVatVendorError(items: ReceiptItemInput[]): string | null {
   for (const [index, item] of items.entries()) {
     const missing = [
