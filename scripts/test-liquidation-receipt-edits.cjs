@@ -44,7 +44,8 @@ for (const [reference, dateField] of pairs) {
   const saved = validateItems([{ ...valid, [reference]: 'DOC-1', [dateField]: '2000-01-01' }])[0];
   assert.equal(saved[dateField], valid.date);
   const cleared = validateItems([{ ...saved, [reference]: ' ', noReceiptNumber: true }])[0];
-  assert.equal(cleared[dateField], undefined);
+  // With no number left, the SI date falls back to the receipt date.
+  assert.equal(cleared[dateField], dateField === 'siDate' ? valid.date : undefined);
   assert.equal(cleared.date, valid.date);
 }
 assert.equal(validateItems([{ ...valid, refNo: '', checkNo: 'CHECK' }])[0].othersDate, valid.date);

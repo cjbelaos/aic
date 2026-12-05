@@ -370,7 +370,8 @@ export async function getLiquidationsFullByUser(
 // ── Validation ──
 /** The technician's own fields: C:AB, AH, AI. AG and AJ:AK are server-owned. */
 function receiptFingerprint(item: ReceiptItemInput): string {
-  const row = mapReceiptItemToRow({ ...item, receiptItemId: "", liquidationId: "", receiptImageUrl: item.receiptImageUrl || "" });
+  // Reference dates are derived, so rows saved under an older rule still match.
+  const row = mapReceiptItemToRow({ ...withReceiptReferenceDates(item), receiptItemId: "", liquidationId: "", receiptImageUrl: item.receiptImageUrl || "" });
   return JSON.stringify([...row.slice(2, 28), row[33], row[34]]);
 }
 

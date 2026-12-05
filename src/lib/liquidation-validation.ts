@@ -80,12 +80,15 @@ export function getVatVendorError(items: ReceiptItemInput[]): string | null {
   return null;
 }
 
-/** Receipt Date is authoritative; never mutate it when clearing references. */
+/**
+ * Receipt Date is authoritative; never mutate it when clearing references.
+ * A receipt with no number at all still gets its date as SI date, for accounting.
+ */
 export function withReceiptReferenceDates<T extends ReceiptItemInput>(item: T): T {
   const present = (value?: string) => Boolean(value?.trim());
   return {
     ...item,
-    siDate: present(item.siNumber) ? item.date : undefined,
+    siDate: present(item.siNumber) || !hasDocumentReference(item) ? item.date : undefined,
     drDate: present(item.drNumber) ? item.date : undefined,
     crDate: present(item.crNumber) ? item.date : undefined,
     bsDate: present(item.bsNumber) ? item.date : undefined,

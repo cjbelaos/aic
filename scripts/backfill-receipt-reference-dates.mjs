@@ -27,8 +27,10 @@ export function planBackfill(values) {
   for (const [i, row] of values.slice(1).entries()) {
     if (!present(row[idCol])) continue;
     if (!present(row[dateCol])) { skippedBlankDate++; continue; }
+    const unnumbered = !pairs.some(pair => pair.refs.some(index => present(row[index])));
     for (const pair of pairs) {
-      if (pair.refs.some(index => present(row[index])) && !present(row[pair.index])) {
+      // A receipt with no number at all still gets its date as SIDate.
+      if ((pair.refs.some(index => present(row[index])) || (unnumbered && pair.date === 'SIDate')) && !present(row[pair.index])) {
         changes.push({ range: `ReceiptItems!${letter(pair.index)}${i + 2}`, receiptItemId: row[idCol], field: pair.date, value: row[dateCol] });
       }
     }

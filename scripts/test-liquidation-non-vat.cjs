@@ -209,4 +209,22 @@ async function task3() {
   console.log('Non-VAT confirm and send-back checks passed.');
 }
 
-(async () => { await task1(); await task2(); await task3(); })().catch((error) => { console.error(error); process.exit(1); });
+async function defaultSiDate() {
+  const dated = (item) => validation.withReceiptReferenceDates(item).siDate;
+  assert.equal(dated(input), input.date, 'no number at all: Date - SI defaults to the receipt date');
+  for (const field of ['siNumber']) assert.equal(dated({ ...input, [field]: '1' }), input.date);
+  for (const field of ['drNumber', 'crNumber', 'bsNumber', 'orNumber', 'refNo', 'checkNo', 'cvNo']) {
+    assert.equal(dated({ ...input, [field]: '1' }), undefined, field);
+  }
+  const fake = sheetsWith([]);
+  await loadLiquidationSheets(fake).addReceiptItems('liq', [input], 'owner');
+  assert.equal(fake.calls.append[0].requestBody.values[0][8], input.date);
+  // A confirmed row saved before the default existed has a blank SIDate and must stay confirmed.
+  const old = stored(confirmed).map((cell, i) => i === 8 ? '' : cell);
+  const resaved = sheetsWith([old]);
+  await loadLiquidationSheets(resaved).replaceReceiptItems('liq', [{ ...input, nonVatConfirmedBy: undefined }], 'owner');
+  assert.deepEqual(resaved.calls.append[0].requestBody.values[0].slice(35), ['boss', '2026-11-12T00:00:00Z']);
+  console.log('Default SI date checks passed.');
+}
+
+(async () => { await task1(); await task2(); await task3(); await defaultSiDate(); })().catch((error) => { console.error(error); process.exit(1); });

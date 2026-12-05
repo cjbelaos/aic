@@ -18,7 +18,8 @@ assert.equal(dated.siDate, '2026-11-12');
 assert.equal(dated.bsDate, '2026-11-12');
 assert.equal(dated.supplierName, 'PETRON');
 assert.ok(!dated.noReceiptNumber, 'a number clears the tick');
-assert.equal(applyReferenceEdit(dated, edit).siDate, undefined);
+assert.equal(applyReferenceEdit(dated, edit).siDate, edit.date, 'no number left: SI date stays the receipt date');
+assert.equal(applyReferenceEdit(dated, edit).bsDate, undefined);
 for (const field of ['refNo', 'checkNo', 'cvNo']) {
   assert.equal(applyReferenceEdit(item, { ...edit, [field]: 'x' }).othersDate, item.date);
 }
