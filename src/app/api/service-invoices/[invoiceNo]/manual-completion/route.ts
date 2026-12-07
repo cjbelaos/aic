@@ -1,3 +1,4 @@
+import { runSaveRequest } from "@/lib/db/routeTransaction";
 import { NextResponse } from "next/server";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import {
@@ -14,6 +15,7 @@ function isAdmin(roleId: number): boolean {
 export async function POST(request: Request, { params }: { params: Promise<{ invoiceNo: string }> }) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "service-invoice.complete", async () => {
   try {
     const { invoiceNo } = await params;
     const normalized = decodeURIComponent(invoiceNo).trim();
@@ -32,11 +34,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ inv
     const message = error instanceof Error ? error.message : "Failed to complete service manually.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
+  });
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ invoiceNo: string }> }) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "service-invoice.reverse", async () => {
   if (!isAdmin(session.userRoleId)) return NextResponse.json({ error: "Only an admin can reverse manual service completion." }, { status: 403 });
   try {
     const { invoiceNo } = await params;
@@ -50,4 +54,5 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const message = error instanceof Error ? error.message : "Failed to reverse manual completion.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
+  });
 }

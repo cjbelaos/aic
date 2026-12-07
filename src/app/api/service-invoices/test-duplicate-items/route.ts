@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
+import { isPostgresBackend } from "@/lib/db/postgres";
 import {
   exportServiceInvoiceFormPdf,
   testPopulateServiceInvoiceTemplateWithDuplicatedItems,
@@ -13,6 +14,8 @@ import {
 export async function POST(request: Request) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  // The tool fills the Google Sheets print template; there is none to fill on PostgreSQL.
+  if (isPostgresBackend()) return NextResponse.json({ error: "This test tool uses the Google Sheets print template and is not available in this environment." }, { status: 400 });
 
   try {
     const body = (await request.json()) as { invoiceNo?: string };

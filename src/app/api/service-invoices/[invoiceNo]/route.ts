@@ -1,3 +1,5 @@
+import { runSaveRequest } from "@/lib/db/routeTransaction";
+import { isPostgresBackend } from "@/lib/db/postgres";
 import { InvoiceBillingError } from "@/lib/serviceInvoiceBilling";
 import { resolveInvoiceDiscount, hydrateInvoiceDiscount, invoiceDiscountSnapshot } from "@/lib/serviceInvoiceDiscounts";
 import { parseInvoiceMetadata, paymentStatusFor } from "@/lib/serviceInvoiceTracking";
@@ -149,6 +151,7 @@ export async function GET(
 export async function PATCH(request: Request, { params }: { params: Promise<{ invoiceNo: string }> }) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "service-invoice.patch", async () => {
   try {
     const { invoiceNo } = await params;
     const body = await request.json();
@@ -163,6 +166,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ in
     const status = /not found/i.test(message) ? 404 : /Invalid invoice category|Invalid payment status|active invoices|automatically assigned|no longer be edited/i.test(message) ? 400 : 500;
     return NextResponse.json({ error: message }, { status });
   }
+  });
 }
 
 export async function PUT(
@@ -171,6 +175,7 @@ export async function PUT(
 ) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "service-invoice.update", async () => {
 
   try {
     const { invoiceNo } = await params;
@@ -179,7 +184,7 @@ export async function PUT(
     const body: UpdateServiceInvoicePayload = await request.json();
     if ("paymentStatus" in body) return NextResponse.json({ error: "Use the admin payment update action." }, { status: 400 });
     const result = await updateServiceInvoice(normalized, body, session.userId);
-    after(() => syncServiceInvoiceToTracker(result.invoiceNo || normalized));
+    if (!isPostgresBackend()) after(() => syncServiceInvoiceToTracker(result.invoiceNo || normalized));
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     const message =
@@ -189,6 +194,7 @@ export async function PUT(
     const isValidationError = error instanceof InvoiceBillingError || /Assigned Technician|Delivery Receipt|Sales Order|different customer|Invalid invoice category|Invalid invoice status|reason is required|Resolve recorded payments|no longer be edited/i.test(message);
     return NextResponse.json({ error: message }, { status: isValidationError ? 400 : 500 });
   }
+  });
 }
 
 export async function DELETE(
@@ -197,12 +203,13 @@ export async function DELETE(
 ) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(_request, session.userId, "service-invoice.delete", async () => {
 
   try {
     const { invoiceNo } = await params;
     const normalized = decodeURIComponent(invoiceNo).trim();
     await deleteServiceInvoice(normalized);
-    after(() => syncServiceInvoiceToTracker(normalized));
+    if (!isPostgresBackend()) after(() => syncServiceInvoiceToTracker(normalized));
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error) {
     const message =
@@ -211,4 +218,5 @@ export async function DELETE(
         : "Failed to delete service invoice.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
+  });
 }

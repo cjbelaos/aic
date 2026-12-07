@@ -1,3 +1,4 @@
+import { runSaveRequest } from "@/lib/db/routeTransaction";
 import { InvoiceBillingError } from "@/lib/serviceInvoiceBilling";
 import { resolveInvoiceDiscount, hydrateInvoiceDiscount, invoiceDiscountSnapshot } from "@/lib/serviceInvoiceDiscounts";
 import { parseInvoiceMetadata, paymentStatusFor } from "@/lib/serviceInvoiceTracking";
@@ -149,6 +150,7 @@ export async function GET(
 export async function PATCH(request: Request, { params }: { params: Promise<{ invoiceNo: string }> }) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "sales-invoice.patch", async () => {
   try {
     const { invoiceNo } = await params;
     const body = await request.json();
@@ -163,6 +165,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ in
     const status = /not found/i.test(message) ? 404 : /Invalid invoice category|Invalid payment status|active invoices|automatically assigned|no longer be edited/i.test(message) ? 400 : 500;
     return NextResponse.json({ error: message }, { status });
   }
+  });
 }
 
 export async function PUT(
@@ -171,6 +174,7 @@ export async function PUT(
 ) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "sales-invoice.update", async () => {
 
   try {
     const { invoiceNo } = await params;
@@ -188,6 +192,7 @@ export async function PUT(
     const isValidationError = error instanceof InvoiceBillingError || /Assigned Technician|Delivery Receipt|Sales Order|different customer|Invalid invoice category|Invalid invoice status|reason is required|Resolve recorded payments|no longer be edited/i.test(message);
     return NextResponse.json({ error: message }, { status: isValidationError ? 400 : 500 });
   }
+  });
 }
 
 export async function DELETE(
@@ -196,6 +201,7 @@ export async function DELETE(
 ) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(_request, session.userId, "sales-invoice.delete", async () => {
 
   try {
     const { invoiceNo } = await params;
@@ -209,4 +215,5 @@ export async function DELETE(
         : "Failed to delete sales invoice.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
+  });
 }

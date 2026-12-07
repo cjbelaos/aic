@@ -1,3 +1,4 @@
+import { runSaveRequest } from "@/lib/db/routeTransaction";
 import { InvoiceBillingError } from "@/lib/serviceInvoiceBilling";
 import { NextResponse } from "next/server";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
@@ -32,6 +33,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  return runSaveRequest(request, session.userId, "sales-invoice.create", async () => {
 
   try {
     const body: CreateServiceInvoicePayload = await request.json();
@@ -85,4 +87,5 @@ export async function POST(request: Request) {
     const isValidationError = error instanceof InvoiceBillingError || /Invalid invoice category|Delivered By|Delivery Receipt|Sales Order|different customer/i.test(message);
     return NextResponse.json({ error: message }, { status: isValidationError ? 400 : 500 });
   }
+  });
 }

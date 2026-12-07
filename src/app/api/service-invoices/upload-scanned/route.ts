@@ -5,11 +5,9 @@ import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scanned
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
-import {
-  getDriveUploadClient,
-  getDatabaseSpreadsheetId,
-  getSheetsClient,
-} from "@/lib/googleSheets";
+import { getDriveUploadClient } from "@/lib/googleSheets";
+import { findRecordRow } from "@/lib/recordRow";
+import { isPostgresBackend } from "@/lib/db/postgres";
 
 const SERVICE_INVOICE_DRIVE_FOLDER_ID = "1bUpm-7ExZzgBvcmqBNd24iw6n3q_R1IM";
 const SERVICE_INVOICES_SHEET = "ServiceInvoices";
@@ -61,30 +59,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+  // PostgreSQL runs on staging: scans go only to a folder configured for it, never the production folder.
+  const scanFolderId = isPostgresBackend() ? process.env.SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID?.trim() : SERVICE_INVOICE_DRIVE_FOLDER_ID;
+  if (!scanFolderId) {
+    return NextResponse.json({ error: "Scanned copies can't be uploaded here yet: no Drive folder is configured for this environment (SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID)." }, { status: 400 });
+  }
 
-    // 1. Verify the invoice exists before uploading.
-    const allRows = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${SERVICE_INVOICES_SHEET}!A2:A`,
-    });
-    const rows = allRows.data.values || [];
-    const siRowIdx = rows.findIndex(
-      (row) => String(row[0] ?? "").trim() === invoiceNo,
-    );
-    if (siRowIdx < 0) {
+  try {
+    // 1. Verify the invoice exists before uploading. The file is named from it: B = Date, C = customer, J = legacy link, T = metadata.
+    const invoiceRow = await findRecordRow(SERVICE_INVOICES_SHEET, "T", (id) => id === invoiceNo);
+    if (!invoiceRow) {
       return NextResponse.json(
         { error: `Invoice "${invoiceNo}" not found.` },
         { status: 404 },
       );
     }
-
-    // The file is named from the invoice: B = Date, C = customer, J = legacy link, T = metadata.
-    const rowNumber = siRowIdx + 2;
-    const rowResponse = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:T${rowNumber}` });
-    const invoiceRow = rowResponse.data.values?.[0] ?? [];
     const customerName = await scanCustomerName(String(invoiceRow[2] ?? "").trim());
     let previousScan: string | undefined;
     try {
@@ -108,7 +97,7 @@ export async function POST(req: NextRequest) {
     const uploadedFile = await drive.files.create({
       requestBody: {
         name: fileName,
-        parents: [SERVICE_INVOICE_DRIVE_FOLDER_ID],
+        parents: [scanFolderId],
         mimeType: file.type || "application/octet-stream",
       },
       media: {

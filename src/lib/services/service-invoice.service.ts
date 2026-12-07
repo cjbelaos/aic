@@ -12,14 +12,14 @@ const API_BASE_URL = `/api/${kind}-invoices`;
 const serviceInvoiceService = {
   updateCategory: async (invoiceNo: string, manualCategories: string[]): Promise<void> => {
     try {
-      await axios.patch(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`, { manualCategories });
+      await axios.patch(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`, { manualCategories, requestId: crypto.randomUUID() });
     } catch (error) {
       if (axios.isAxiosError<{ error?: string }>(error) && error.response?.data.error) throw new Error(error.response.data.error);
       throw error;
     }
   },
   updatePayment: async (invoiceNo: string, paymentStatus: string): Promise<void> => {
-    await axios.patch(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`, { paymentStatus });
+    await axios.patch(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`, { paymentStatus, requestId: crypto.randomUUID() });
   },
   getAll: async (): Promise<ServiceInvoiceSummary[]> => {
     try {
@@ -40,7 +40,7 @@ const serviceInvoiceService = {
     try {
       const response = await axios.post<ServiceInvoiceResponse>(
         API_BASE_URL,
-        payload,
+        { ...payload, requestId: crypto.randomUUID() },
       );
       return response.data;
     } catch (error) {
@@ -59,7 +59,7 @@ const serviceInvoiceService = {
     try {
       const response = await axios.put<ServiceInvoiceSummary>(
         `${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`,
-        payload,
+        { ...payload, requestId: crypto.randomUUID() },
       );
       return response.data;
     } catch (error) {
@@ -69,16 +69,16 @@ const serviceInvoiceService = {
   },
 
   cancelAndCreateCorrectedCopy: async (invoiceNo: string, reason: string): Promise<string> => {
-    const response = await axios.post<{ replacementInvoiceNo: string }>(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/corrected-copy`, { reason });
+    const response = await axios.post<{ replacementInvoiceNo: string }>(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/corrected-copy`, { reason, requestId: crypto.randomUUID() });
     return response.data.replacementInvoiceNo;
   },
 
   completeServiceManually: async (invoiceNo: string, payload: { completionDate: string; technicianUserId: string; notes: string }): Promise<void> => {
-    await axios.post(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/manual-completion`, payload);
+    await axios.post(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/manual-completion`, { ...payload, requestId: crypto.randomUUID() });
   },
 
   reverseManualServiceCompletion: async (invoiceNo: string, payload: { reversalDate: string; notes: string }): Promise<void> => {
-    await axios.delete(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/manual-completion`, { data: payload });
+    await axios.delete(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}/manual-completion`, { data: { ...payload, requestId: crypto.randomUUID() } });
   },
 
   getPreview: async (invoiceNo: string): Promise<ServiceInvoiceResponse> => {

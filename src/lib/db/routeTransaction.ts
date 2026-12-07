@@ -35,3 +35,14 @@ export async function runSave(
     return NextResponse.json({ error: error instanceof Error ? error.message : "The save failed." }, { status: 500 });
   }
 }
+
+/**
+ * runSave for a handler that still reads `request.json()` itself: the idempotency payload (and its
+ * `requestId`) is read from a clone, so the handler sees the untouched request. A request with no JSON
+ * body (DELETE) runs as a plain transaction with no replay protection.
+ */
+export async function runSaveRequest(request: Request, actor: string, scope: string, handler: () => Promise<Response>): Promise<Response> {
+  if (!isPostgresBackend()) return handler();
+  const payload = await request.clone().json().then((body: unknown) => (body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined)).catch(() => undefined);
+  return runSave(actor, scope, payload, handler);
+}
