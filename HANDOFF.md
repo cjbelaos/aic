@@ -1,5 +1,15 @@
 # Claude handoff for the AIC Supabase migration
 
+## Update 2026-12-07
+
+- The invoices plan (`docs/superpowers/plans/2026-12-03-invoices-postgres.md`) is fully implemented on `migration/supabase`: handovers, service and sales invoices, proformas, bulk product rename. Nothing user-facing is left on Sheets except what the outbox will carry (PDF/Drive side effects).
+- All of `origin/main` (51 commits, incl. creating a DR with no stock) is merged in. The staging gate in `src/proxy.ts` has no matcher, so it covers assets. Harnesses load `scripts/lib/sheets-mode-stubs.cjs`.
+- Chris tried or Claude drove invoices and proformas on `aic-staging` through the live site; both pass. Staging needs `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID`. Staging is open (no Basic-auth) and limited by `ACCESS_ALLOWED_USER_IDS`.
+- Migration `20261207120000_product_renames.sql` (audit tables) is applied to staging. Staging was re-imported from `tmp/migration/snapshot-20261207c` (verify and reconcile pass).
+- 51 of 52 `test:*` suites pass. `test:sales-invoices` fails on `main` too (stub lacks `canUploadScans`), as does `test-dr-scan-upload.cjs`.
+- **Known gap from main's new receipt features:** `check-map.mjs` reports `ReceiptItems` columns FTIControlNo, NoReceiptNumber, NonVatReason, NonVatConfirmedBy/At and the tab `ReceiptItems_Accounting` as unmapped, so on PostgreSQL those values are kept only in `import_raw` and writes to them are silently dropped. Map them (migration plus schema-map) before relying on liquidations on staging.
+- Next: whole-branch review, then `finishing-a-development-branch`.
+
 ## Update 2026-12-03
 
 - Codex's Batches 1-4 are verified and in `migration/supabase`; its branch and worktree are removed.
