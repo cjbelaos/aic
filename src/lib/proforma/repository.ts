@@ -1,3 +1,6 @@
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { sheetRowsByHeaders } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
 import type { ProformaInvoice } from "@/types/proformaInvoice";
 import { ProformaError } from "./domain";
@@ -14,6 +17,7 @@ export function proformaFromRow(row: unknown[]): ProformaInvoice {
   return result;
 }
 export async function readProformaRawRows(): Promise<unknown[][]> {
+  if (isPostgresBackend()) return [[...PROFORMA_HEADERS], ...(await sheetRowsByHeaders(PROFORMA_TAB, PROFORMA_HEADERS))];
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const header = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${PROFORMA_TAB}!A1:AB1` })).data.values?.[0] ?? [];
@@ -26,6 +30,11 @@ export async function readProformas(): Promise<ProformaInvoice[]> {
   return rows.filter(row => row[0]).map(row => proformaFromRow(legacy ? [...row.slice(0, 23), ...row.slice(24)] : row));
 }
 export async function writeProforma(invoice: ProformaInvoice): Promise<void> {
+  if (isPostgresBackend()) {
+    if (JSON.stringify(invoice.items).length > 49000) throw new ProformaError("The invoice has too much item text. Shorten the descriptions.");
+    await upsertSheetRows(PROFORMA_TAB, PROFORMA_HEADERS, [proformaToRow(invoice)]);
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const headers = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${PROFORMA_TAB}!A1:AB1` })).data.values?.[0] ?? [];
@@ -40,6 +49,14 @@ export async function writeProforma(invoice: ProformaInvoice): Promise<void> {
 /** addSheet's unique title is an atomic cross-instance mutex. Never steal a lock
  * on a timer: an orphaned lock must be inspected and removed by an administrator. */
 export async function withProformaLock<T>(action: () => Promise<T>): Promise<T> {
+  // PostgreSQL: one transaction under a transaction-scoped advisory lock. A failure rolls everything back,
+  // including the number an issue would have used, and nothing can be orphaned.
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? "proforma", async () => {
+      await txQuery("select pg_advisory_xact_lock(hashtext('aic:proforma'))");
+      return action();
+    });
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const sheetId = Math.floor(Math.random() * 1_000_000_000) + 1;

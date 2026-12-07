@@ -57,6 +57,7 @@
     "test:handover-writes-postgres": "node --env-file=.env.local scripts/test-handover-writes-postgres.cjs",
     "test:invoice-writes-postgres": "node --env-file=.env.local scripts/test-invoice-writes-postgres.cjs",
     "test:invoice-routes-postgres": "node --env-file=.env.local scripts/test-invoice-routes-postgres.cjs",
+    "test:proforma-postgres": "node --env-file=.env.local scripts/test-proforma-postgres.cjs",
     "test:zero-sheets": "node --env-file=.env.local scripts/test-pages-zero-sheets.cjs",
     "test:db-transaction": "node --env-file=.env.local scripts/test-db-transaction.cjs",
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",

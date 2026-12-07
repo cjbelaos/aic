@@ -1,3 +1,4 @@
+import { isPostgresBackend } from "@/lib/db/postgres";
 import { readSalesOrderById, readSalesOrderItems, readSalesOrders } from "@/lib/salesOrders/repository";
 import { roundCurrency } from "@/lib/discounts";
 import { getCompanies } from "@/lib/companySheets";
@@ -47,6 +48,8 @@ async function legacyReference(legacy: ProformaLegacyReference | undefined) {
 }
 async function saveMirrored(invoice: ProformaInvoice, previous?: ProformaInvoice): Promise<ProformaInvoice> {
   if (JSON.stringify(invoice.items).length > 49000) throw new ProformaError("The invoice has too much item text. Shorten the descriptions.");
+  // PostgreSQL: the source tracker is not written; the proforma saves in the caller's transaction and keeps its sourceRow.
+  if (isPostgresBackend()) { await writeProforma(invoice); return invoice; }
   let projection: Awaited<ReturnType<typeof prepareProformaTrackerWrite>>;
   try {
     projection = await prepareProformaTrackerWrite(invoice, previous);
