@@ -4,7 +4,7 @@
  * `await import("@/lib/scannedInvoiceBatchPdf")` so the heavy libraries
  * (pdfjs, tesseract.js, pdf-lib) only download when someone uses the feature.
  */
-import { inkMask, pickInvoiceNumber, isUncertainRead, typicalDigitLength, type ScanProfile } from "./scannedInvoiceBatch";
+import { inkMask, smoothedRedInkMask, MIN_CONFIDENCE, pickInvoiceNumber, isUncertainRead, typicalDigitLength, type ScanProfile } from "./scannedInvoiceBatch";
 import { createPageExtractor, type PageExtractor } from "./scannedInvoicePageExtractor";
 
 export interface ScannedPage {
@@ -96,8 +96,15 @@ export async function analyzeScannedPdf(
       const masked = document.createElement("canvas");
       masked.width = w;
       masked.height = h;
-      masked.getContext("2d")!.putImageData(new ImageData(inkMask(profile, context.getImageData(x, y, w, h).data) as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
-      const { data } = await worker.recognize(masked);
+      const cropData = context.getImageData(x, y, w, h).data;
+      masked.getContext("2d")!.putImageData(new ImageData(inkMask(profile, cropData) as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+      let { data } = await worker.recognize(masked);
+      if (profile.ink === "red" && data.confidence < MIN_CONFIDENCE) {
+        // Speckled print can break a digit; retry with a smoothed mask and keep the surer read.
+        masked.getContext("2d")!.putImageData(new ImageData(smoothedRedInkMask(cropData, w, h) as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+        const retry = (await worker.recognize(masked)).data;
+        if (retry.confidence > data.confidence) data = retry;
+      }
 
       const thumbnailUrl = await canvasToBlobUrl(scaledCopy(canvas, THUMBNAIL_WIDTH), "image/jpeg", 0.8);
       urls.push(thumbnailUrl);

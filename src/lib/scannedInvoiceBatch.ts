@@ -22,6 +22,34 @@ export function redInkMask(data: Uint8ClampedArray): Uint8ClampedArray {
   return out;
 }
 
+/**
+ * Second-chance mask for speckled red print (e.g. a pre-printed Sales Invoice on white paper, where
+ * a "9" can come out with a hole): a looser red test, then each red pixel is widened by one pixel.
+ * Slightly worse on clean scans, so it is only tried when the first read is unsure.
+ */
+export function smoothedRedInkMask(data: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const red = new Uint8Array(width * height);
+  for (let p = 0; p < red.length; p++) {
+    const r = data[p * 4], g = data[p * 4 + 1], b = data[p * 4 + 2];
+    red[p] = r > 120 && r - g > 50 && r - b > 50 ? 1 : 0;
+  }
+  const out = new Uint8ClampedArray(data.length).fill(255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!red[y * width + x]) continue;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const yy = y + dy, xx = x + dx;
+          if (yy < 0 || xx < 0 || yy >= height || xx >= width) continue;
+          const k = (yy * width + xx) * 4;
+          out[k] = out[k + 1] = out[k + 2] = 0;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** RGBA in → RGBA out: dark (printed black) pixels black, everything else white. */
 export function darkInkMask(data: Uint8ClampedArray): Uint8ClampedArray {
   const out = new Uint8ClampedArray(data.length);
