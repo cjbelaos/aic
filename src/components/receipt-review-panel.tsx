@@ -39,6 +39,7 @@ export default function ReceiptReviewPanel({ receipts, index, onIndexChange, onC
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [failedSrc, setFailedSrc] = useState("");
+  const [natural, setNatural] = useState<{ src: string; width: number; height: number } | null>(null);
   const receiptKey = receipt?.key;
 
   // Reset zoom and rotation when the reviewer moves to another receipt.
@@ -58,6 +59,25 @@ export default function ReceiptReviewPanel({ receipts, index, onIndexChange, onC
 
   const imageFailed = failedSrc === receipt.imageSrc;
   const showImage = Boolean(receipt.imageSrc) && receipt.isImage && !imageFailed;
+
+  // A CSS rotation does not change layout size, so a sideways receipt would overflow the
+  // scroll box. Once the size is known, give the box the rotated shape and centre the image in it.
+  const size = natural && natural.src === receipt.imageSrc ? natural : null;
+  const sideways = rotation % 180 !== 0;
+  const boxStyle: React.CSSProperties = { width: `${zoom * 100}%` };
+  const imageStyle: React.CSSProperties = { width: "100%", maxWidth: "none" };
+  if (size) {
+    boxStyle.aspectRatio = sideways ? `${size.height} / ${size.width}` : `${size.width} / ${size.height}`;
+    Object.assign(imageStyle, {
+      position: "absolute",
+      left: "50%",
+      top: "50%",
+      width: sideways ? `${(size.width / size.height) * 100}%` : "100%",
+      transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
+    });
+  } else {
+    imageStyle.transform = `rotate(${rotation}deg)`;
+  }
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -92,20 +112,22 @@ export default function ReceiptReviewPanel({ receipts, index, onIndexChange, onC
           <div className="relative min-h-[40%] flex-1 overflow-auto bg-muted/40 [touch-action:pan-x_pan-y_pinch-zoom]">
             {showImage ? (
               <>
+                <div style={boxStyle} className="relative mx-auto">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   key={receipt.imageSrc}
                   src={receipt.imageSrc}
                   alt="Receipt"
                   onError={() => setFailedSrc(receipt.imageSrc)}
-                  style={{
-                    width: `${zoom * 100}%`,
-                    maxWidth: "none",
-                    transform: `rotate(${rotation}deg)`,
-                    transformOrigin: "center",
-                  }}
-                  className="mx-auto block h-auto"
+                  onLoad={(e) => setNatural({
+                    src: receipt.imageSrc,
+                    width: e.currentTarget.naturalWidth,
+                    height: e.currentTarget.naturalHeight,
+                  })}
+                  style={imageStyle}
+                  className="block h-auto"
                 />
+                </div>
                 <div className="sticky bottom-2 left-0 flex w-full justify-center gap-1 p-1">
                   <Button type="button" size="icon" variant="secondary" className="h-8 w-8 shadow"
                     aria-label="Zoom out" disabled={zoom <= MIN_ZOOM}
@@ -129,9 +151,7 @@ export default function ReceiptReviewPanel({ receipts, index, onIndexChange, onC
                 <p className="text-sm text-muted-foreground">
                   {!receipt.imageSrc
                     ? "No receipt image attached."
-                    : receipt.isImage
-                      ? "The receipt image could not be loaded."
-                      : "This receipt is a PDF."}
+                    : "This receipt can't be previewed here. It may be a PDF or a file that failed to load."}
                 </p>
                 {receipt.driveUrl && (
                   <Button type="button" variant="outline" size="sm" asChild>
