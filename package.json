@@ -12,6 +12,7 @@
     "test:accounting-access": "node scripts/test-accounting-access.cjs",
     "test:dr-stock-switch": "node scripts/test-dr-stock-switch.cjs",
     "test:require-login": "node scripts/test-require-login.cjs",
+    "test:receipt-review": "node scripts/test-receipt-review.cjs",
     "test:contract-notes": "node scripts/test-contract-notes.cjs",
     "audit:contracts": "node --env-file=.env.local scripts/audit-contract-integrity.mjs",
     "audit:delivery-tracking": "node --env-file=.env.local scripts/migrate-delivery-tracking.mjs",
