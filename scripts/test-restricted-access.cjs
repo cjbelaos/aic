@@ -12,7 +12,7 @@ function load(file, mocks = {}) {
   return fixture.exports;
 }
 
-class FakeResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.headers = new Headers(init.headers); } static next() { return new FakeResponse(null, { status: 200 }); } static json(body, init = {}) { return new FakeResponse(body, init); } static redirect(url) { return new FakeResponse(null, { status: 307 }); } }
+class FakeResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.headers = new Headers(init.headers); } static next() { return new FakeResponse(null, { status: 200 }); } static json(body, init = {}) { return new FakeResponse(body, init); } static redirect() { return new FakeResponse(null, { status: 307 }); } }
 const { proxy } = load('src/proxy.ts', { 'next/server': { NextResponse: FakeResponse } });
 const request = (auth) => ({ method: 'GET', url: 'http://t/', nextUrl: new URL('http://t/'), cookies: { get: () => undefined }, headers: new Headers(auth ? { authorization: auth } : {}) });
 const basic = (s) => `Basic ${Buffer.from(s).toString('base64')}`;
