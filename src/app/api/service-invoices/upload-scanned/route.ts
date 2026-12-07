@@ -1,7 +1,7 @@
 import { recordServiceInvoiceScan } from "@/lib/serviceInvoiceSheets";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
-import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
@@ -141,8 +141,8 @@ export async function POST(req: NextRequest) {
     if (usedToday) warnings.push(noDateWarning("Service Invoice"));
     // Older scans are known only by the SI-SCANNED_ name on the J link; J may also be a generated PDF.
     const replaceWarning = previousScan
-      ? await markReplacedScan(drive, previousScan)
-      : await markReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
+      ? await trashReplacedScan(drive, previousScan)
+      : await trashReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
 
     // The signed copy is back: receive and verify it in the Document Tracker.

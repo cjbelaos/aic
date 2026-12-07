@@ -52,16 +52,6 @@ export function scannedCopyFileName(input: {
   return { name: `${base}${input.extension}`, usedToday: !parts };
 }
 
-/** `X.pdf` → `X (replaced 2026-11-28).pdf`. */
-export function replacedFileName(name: string, isoDate: string): string {
-  const match = /^(.*?)(\.[a-z0-9]{1,5})?$/i.exec(name)!;
-  return `${match[1]} (replaced ${isoDate})${match[2] ?? ""}`;
-}
-
-export function isReplacedFileName(name: string): boolean {
-  return /\(replaced \d{4}-\d{2}-\d{2}\)(\.[a-z0-9]{1,5})?$/i.test(name);
-}
-
 export function driveFileIdFromLink(link: string): string | null {
   const value = String(link ?? "");
   if (!/^https:\/\/(drive|docs)\.google\.com\//i.test(value)) return null;

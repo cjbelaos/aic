@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { getDriveUploadClient, findOrCreateDriveFolder } from "@/lib/googleSheets";
-import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import {
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     // None of the follow-up steps undoes the saved scan.
     const warnings: string[] = [];
     if (usedToday) warnings.push(noDateWarning("DR"));
-    const replaceWarning = await markReplacedScan(drive, receipt.scannedFileLink);
+    const replaceWarning = await trashReplacedScan(drive, receipt.scannedFileLink);
     if (replaceWarning) warnings.push(replaceWarning);
     try {
       await completeDeliveryReceiptFromScan(drNumber, receipt.rowNumber, receipt.status, session.userId);

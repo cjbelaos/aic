@@ -161,7 +161,7 @@ async function main() {
       "@/lib/auth/session": auth,
       "@/lib/salesInvoiceSheets": sales,
       "@/lib/documentHandoverSheets": tracker,
-      "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", markReplacedScan: async () => undefined },
+      "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
       "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts"),
     });
     const form = new FormData();
