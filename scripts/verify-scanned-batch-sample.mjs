@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url);
 const source = fs.readFileSync("src/lib/scannedInvoiceBatch.ts", "utf8");
 const rules = { exports: {} };
 new Function("module", "exports", ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(rules, rules.exports);
-const { SERVICE_INVOICE_PROFILE, DELIVERY_RECEIPT_PROFILE, inkMask, pickInvoiceNumber } = rules.exports;
+const { SERVICE_INVOICE_PROFILE, DELIVERY_RECEIPT_PROFILE, inkMask, smoothedRedInkMask, MIN_CONFIDENCE, pickInvoiceNumber } = rules.exports;
 
 const [file, expectedArg, kind = "si"] = process.argv.slice(2);
 const profile = kind === "dr" ? DELIVERY_RECEIPT_PROFILE : SERVICE_INVOICE_PROFILE;
@@ -43,7 +43,12 @@ for (let n = 1; n <= pdf.numPages; n++) {
   const masked = createCanvas(w, h);
   masked.getContext("2d").putImageData(new ImageData(inkMask(profile, crop.data), w, h), 0, 0);
 
-  const { data } = await worker.recognize(masked.toBuffer("image/png"));
+  let { data } = await worker.recognize(masked.toBuffer("image/png"));
+  if (profile.ink === "red" && data.confidence < MIN_CONFIDENCE) {
+    masked.getContext("2d").putImageData(new ImageData(smoothedRedInkMask(crop.data, w, h), w, h), 0, 0);
+    const retry = (await worker.recognize(masked.toBuffer("image/png"))).data;
+    if (retry.confidence > data.confidence) data = retry;
+  }
   const read = pickInvoiceNumber(data.text);
   const want = expected[n - 1];
   if (want && read === want) correct++;

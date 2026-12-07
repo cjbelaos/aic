@@ -3,7 +3,7 @@ import { InvoiceBillingError } from "@/lib/serviceInvoiceBilling";
 import { resolveInvoiceDiscount, hydrateInvoiceDiscount, invoiceDiscountSnapshot } from "@/lib/serviceInvoiceDiscounts";
 import { parseInvoiceMetadata, paymentStatusFor } from "@/lib/serviceInvoiceTracking";
 import { NextResponse } from "next/server";
-import { requireAuthenticatedSession, isAdminUser } from "@/lib/auth/session";
+import { requireAuthenticatedSession, isAdminUser, isViewOnlyUser } from "@/lib/auth/session";
 import {
   updateServiceInvoice,
   updateServiceInvoiceCategory,
@@ -57,7 +57,7 @@ export async function GET(
     const linkedDrNumber = parseInt(String(invRow[11] ?? ""), 10);
     const directSalesOrderId = String(invRow[18] ?? "").trim();
     const references = Number.isFinite(linkedDrNumber)
-      ? await resolveDeliveryReceiptReferences(linkedDrNumber)
+      ? await resolveDeliveryReceiptReferences(linkedDrNumber, { persist: !isViewOnlyUser(session) })
       : directSalesOrderId && invRow[20] !== "TR_NUMBER"
         ? await getOrderDetail(directSalesOrderId).then((detail) => ({ poNo: detail.order.customerPONo || "", trNo: detail.order.salesOrderNo || "" }))
         : { poNo: String(invRow[16] ?? "").trim(), trNo: String(invRow[17] ?? "").trim() };

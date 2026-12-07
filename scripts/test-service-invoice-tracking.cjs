@@ -93,7 +93,7 @@ async function main() {
     '@/lib/auth/session':{requireAuthenticatedSession:async()=>session},
     '@/lib/googleSheets':{getSheetsClient:async()=>sheets,getDatabaseSpreadsheetId:async()=>'fixture',getDriveUploadClient:async()=>({files:{create:async({requestBody})=>{uploadedName=requestBody.name;return {data:{id:'newscan'}};}},permissions:{create:async()=>{}}})},
     '@/lib/scannedCopyFileName':load('src/lib/scannedCopyFileName.ts'),
-    '@/lib/scannedCopyDrive':{scanCustomerName:async(id)=>id,markReplacedScan:async()=>undefined,noDateWarning:(label)=>`no date ${label}`},
+    '@/lib/scannedCopyDrive':{scanCustomerName:async(id)=>id,trashReplacedScan:async()=>undefined,noDateWarning:(label)=>`no date ${label}`},
     '@/lib/serviceInvoiceSheets':{recordServiceInvoiceScan:async(no,link,actor)=>{scanSaved={no,link,actor};}},
     '@/lib/documentHandoverSheets':{trackerWarningAfterScan:async(input)=>{trackerStep=input;return undefined;}},
     '@/lib/companySheets':{getCompanies:async()=>[]},

@@ -18,6 +18,16 @@ assert.equal(rules.isRedInk(140, 50, 50), false);
 assert.equal(rules.isRedInk(200, 130, 50), false);
 assert.deepEqual([...rules.redInkMask(Uint8ClampedArray.from([200, 50, 50, 255, 20, 20, 20, 255]))], [0, 0, 0, 255, 255, 255, 255, 255]);
 
+// Smoothed mask: a pale-red speckle still counts, red widens by one pixel (closing holes), black ink never counts.
+{
+  const W = 3, H = 1;
+  const px = (r, g, b) => [r, g, b, 255];
+  const mask = rules.smoothedRedInkMask(Uint8ClampedArray.from([...px(255, 255, 255), ...px(140, 60, 60), ...px(255, 255, 255)]), W, H);
+  assert.deepEqual([...mask].filter((_, i) => i % 4 === 0), [0, 0, 0]);
+  const dark = rules.smoothedRedInkMask(Uint8ClampedArray.from([...px(20, 20, 20), ...px(255, 255, 255), ...px(255, 255, 255)]), W, H);
+  assert.deepEqual([...dark].filter((_, i) => i % 4 === 0), [255, 255, 255]);
+}
+
 // The longest 3–6 digit run is the invoice number.
 assert.equal(rules.pickInvoiceNumber('1599\n'), '1599');
 assert.equal(rules.pickInvoiceNumber('N 12 1816 x'), '1816');

@@ -55,7 +55,7 @@ async function main() {
 
   const headerText = fs.readFileSync("src/lib/invoiceRepository.ts", "utf8").match(/const SERVICE_INVOICES_HEADERS = \[([\s\S]*?)\] as const/)[1];
   const headers = [...headerText.matchAll(/"([^"]+)"/g)].map(match => match[1]);
-  const db = { ServiceInvoices: [headers], SalesInvoices: [headers], ServiceInvoiceItems: [[]], SalesInvoiceItems: [[]] };
+  const db = { ServiceInvoices: [headers], SalesInvoices: [headers], ServiceInvoiceItems: [[]], SalesInvoiceItems: [[]], DocumentHandover: [[]] };
   const handovers = [];
   const col = name => [...name].reduce((v,c) => v * 26 + c.charCodeAt(0) - 64, 0) - 1;
   function parse(range) {
@@ -131,6 +131,53 @@ async function main() {
     assert.equal(invoiceTotals(serviceList[0]).lessWithholdingTax, 250);
     assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 125);
     assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 13875);
+
+    db.DocumentHandover.push(
+      ["service-1", "service_invoice", "1001", "Fixture Customer", "", "", "", "", "", "handed_over"],
+      ["sales-1", "sales_invoice", "1001", "Fixture Customer", "", "", "", "", "", "handed_over"],
+    );
+    const actor = { userId: "admin", fullName: "Admin User" };
+    const auth = { requireAuthenticatedSession: async () => actor, isAdminUser: () => true };
+    const uploadFolders = [];
+    const google = {
+      getSheetsClient: async () => sheets,
+      getDatabaseSpreadsheetId: async () => "in-memory",
+      getDriveUploadClient: async () => ({
+        files: { create: async ({ requestBody }) => {
+          uploadFolders.push(...requestBody.parents);
+          return { data: { id: "sales-scan" } };
+        } },
+        permissions: { create: async () => {} },
+      }),
+    };
+    const tracker = load("src/lib/documentHandoverSheets.ts", {
+      "@/lib/googleSheets": google,
+      "@/lib/auth/session": auth,
+      "@/lib/documentHandoverWorkflow": { isAfterSalesDocumentReceiver: () => true, canReceiveAndVerifyDocuments: () => false },
+      "@/lib/documentScanReturn": load("src/lib/documentScanReturn.ts"),
+    });
+    const { POST } = load("src/app/api/sales-invoices/upload-scanned/route.ts", {
+      "@/lib/googleSheets": google,
+      "@/lib/auth/session": auth,
+      "@/lib/salesInvoiceSheets": sales,
+      "@/lib/documentHandoverSheets": tracker,
+      "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
+      "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts"),
+    });
+    const form = new FormData();
+    form.set("invoiceNo", "1001");
+    form.set("file", new File(["scan"], "scan.pdf", { type: "application/pdf" }));
+    const response = await POST(new Request("http://test/api/sales-invoices/upload-scanned", { method: "POST", body: form }));
+    assert.equal(response.status, 200);
+    const scan = await response.json();
+    assert.equal(scan.fileLink, "https://drive.google.com/file/d/sales-scan/view");
+    assert.equal(scan.trackerWarning, undefined);
+    assert.deepEqual(uploadFolders, ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"]);
+    assert.equal(JSON.parse(db.SalesInvoices[1][19]).scannedFileLink, scan.fileLink);
+    assert.equal(db.DocumentHandover[1][9], "handed_over", "Same-number Service Invoice is unaffected");
+    assert.equal(db.DocumentHandover[2][9], "returned", "Sales Invoice scan returns its tracker entry");
+    assert.equal(db.DocumentHandover[2][15], actor.userId);
+    assert.equal(db.DocumentHandover[2][18], actor.userId);
   } finally { console.error = originalError; }
   console.log("PASS VAT/withholding, empty print fields, categories, manual-line discounts, PIC validation, independent numbering/payment/scan storage, DR/PIC separation, linked category edits, and legacy recalculation.");
 }

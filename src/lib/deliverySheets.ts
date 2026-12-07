@@ -315,8 +315,9 @@ export async function getDeliveryReceipts(): Promise<DeliveryReceiptSummary[]> {
 /**
  * Resolves the current document references for a Delivery Receipt. A Sales
  * Order remains the source of truth for its Customer PO Number after creation.
+ * Changed values are saved back to the receipt unless `persist` is false.
  */
-export async function resolveDeliveryReceiptReferences(drNumber: number): Promise<{ poNo: string; trNo: string; salesOrderId?: string; noChargeReason?: string }> {
+export async function resolveDeliveryReceiptReferences(drNumber: number, { persist = true }: { persist?: boolean } = {}): Promise<{ poNo: string; trNo: string; salesOrderId?: string; noChargeReason?: string }> {
   const pg = isPostgresBackend();
   const row = await findRecordRow(DELIVERY_RECEIPTS_SHEET, "AA", (id) => parseInt(id, 10) === drNumber);
   if (!row) throw new Error(`Delivery Receipt #${drNumber} not found.`);
@@ -330,9 +331,9 @@ export async function resolveDeliveryReceiptReferences(drNumber: number): Promis
   const order = await getOrderDetail(salesOrderId);
   const poNo = order.order.customerPONo || "";
   const trNo = order.order.salesOrderNo || storedTrNo;
-  // The Sheets path also repairs the DR's stored copy. On PostgreSQL this stays a pure read;
+  // The Sheets path also repairs the DR's stored copy (unless the caller only reads). On PostgreSQL this stays a pure read;
   // the invoice save port decides whether the stored copy still needs it.
-  if (!pg && (storedPoNo !== poNo || storedTrNo !== trNo)) {
+  if (!pg && persist && (storedPoNo !== poNo || storedTrNo !== trNo)) {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
     const rowNumber = await findDrRow(sheets, spreadsheetId, drNumber);

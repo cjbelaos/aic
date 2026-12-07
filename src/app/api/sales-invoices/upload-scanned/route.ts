@@ -1,27 +1,32 @@
 import { recordServiceInvoiceScan } from "@/lib/salesInvoiceSheets";
+import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
-import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
+import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
 import { getDriveUploadClient } from "@/lib/googleSheets";
 import { findRecordRow } from "@/lib/recordRow";
 import { isPostgresBackend } from "@/lib/db/postgres";
 
-const SERVICE_INVOICE_DRIVE_FOLDER_ID = "1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY";
-const SERVICE_INVOICES_SHEET = "SalesInvoices";
+const SALES_INVOICE_DRIVE_FOLDER_ID = "1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY";
+const SALES_INVOICES_SHEET = "SalesInvoices";
 
 /**
- * POST /api/service-invoices/upload-scanned
+ * POST /api/sales-invoices/upload-scanned
  * Uploads a scanned Sales Invoice (image or PDF) to Google Drive and stores
- * its link in the ServiceInvoices sheet (column J) for the given invoice number.
+ * its link in the SalesInvoices sheet for the given invoice number.
  *
  * Body: multipart/form-data with fields `file` (required) and `invoiceNo`.
- * Returns: { success, fileLink, fileName, fileId }
+ * Returns: { success, fileLink, fileName, fileId, trackerWarning?, statusWarning? }
  */
 export async function POST(req: NextRequest) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  if (!(await canUploadScans(session))) {
+    return NextResponse.json({ error: SCAN_UPLOAD_FORBIDDEN_MESSAGE }, { status: 403 });
+  }
 
   let formData: FormData;
   try {
@@ -59,14 +64,14 @@ export async function POST(req: NextRequest) {
   }
 
   // PostgreSQL runs on staging: scans go only to a folder configured for it, never the production folder.
-  const scanFolderId = isPostgresBackend() ? process.env.SALES_INVOICE_SCAN_DRIVE_FOLDER_ID?.trim() : SERVICE_INVOICE_DRIVE_FOLDER_ID;
+  const scanFolderId = isPostgresBackend() ? process.env.SALES_INVOICE_SCAN_DRIVE_FOLDER_ID?.trim() : SALES_INVOICE_DRIVE_FOLDER_ID;
   if (!scanFolderId) {
     return NextResponse.json({ error: "Scanned copies can't be uploaded here yet: no Drive folder is configured for this environment (SALES_INVOICE_SCAN_DRIVE_FOLDER_ID)." }, { status: 400 });
   }
 
   try {
     // 1. Verify the invoice exists before uploading. The file is named from it: B = Date, C = customer, J = legacy link, T = metadata.
-    const invoiceRow = await findRecordRow(SERVICE_INVOICES_SHEET, "T", (id) => id === invoiceNo);
+    const invoiceRow = await findRecordRow(SALES_INVOICES_SHEET, "T", (id) => id === invoiceNo);
     if (!invoiceRow) {
       return NextResponse.json(
         { error: `Invoice "${invoiceNo}" not found.` },
@@ -129,15 +134,23 @@ export async function POST(req: NextRequest) {
     if (usedToday) warnings.push(noDateWarning("Sales Invoice"));
     // Older scans are known only by the SI-SCANNED_ name on the J link; J may also be a generated PDF.
     const replaceWarning = previousScan
-      ? await markReplacedScan(drive, previousScan)
-      : await markReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
+      ? await trashReplacedScan(drive, previousScan)
+      : await trashReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
+
+    const trackerWarning = await trackerWarningAfterScan({
+      documentType: "sales_invoice",
+      documentNumber: invoiceNo,
+      actor: session,
+      resolveCustomerName: async () => customerName,
+    });
 
     return NextResponse.json({
       success: true,
       fileId,
       fileLink,
       fileName,
+      trackerWarning,
       statusWarning: warnings.join(" ") || undefined,
     });
   } catch (error) {

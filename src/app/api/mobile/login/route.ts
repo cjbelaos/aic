@@ -3,6 +3,8 @@ import { getUserByUsername, updateLastLogin, toPublicUser } from "@/lib/userShee
 import { hashPassword } from "@/lib/password";
 import { signMobileToken } from "@/lib/jwt";
 import { isAccessAllowed } from "@/lib/auth/session";
+import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
+import { isSuperAdminUserId } from "@/lib/auth/superAdmin";
 
 /**
  * POST /api/mobile/login
@@ -49,6 +51,12 @@ export async function POST(request: Request) {
     if (!isAccessAllowed(user.userId)) {
       return NextResponse.json(
         { error: "This environment is restricted. Your account doesn't have access." },
+        { status: 403 },
+      );
+    }
+    if (user.userRoleId === ACCOUNTING_ROLE_ID && !isSuperAdminUserId(user.userId)) {
+      return NextResponse.json(
+        { error: "This account is view only and cannot use the mobile app." },
         { status: 403 },
       );
     }

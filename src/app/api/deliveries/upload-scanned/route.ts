@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { inTransaction, isPostgresBackend } from "@/lib/db/postgres";
+import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
 import { getDriveUploadClient, findOrCreateDriveFolder } from "@/lib/googleSheets";
-import { markReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import {
@@ -28,6 +29,9 @@ const ALLOWED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp
 export async function POST(req: NextRequest) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  if (!(await canUploadScans(session))) {
+    return NextResponse.json({ error: SCAN_UPLOAD_FORBIDDEN_MESSAGE }, { status: 403 });
+  }
 
   let formData: FormData;
   try {
@@ -99,7 +103,7 @@ export async function POST(req: NextRequest) {
     // the two tolerated steps are savepoints, so their failure leaves the recorded scan intact.
     const warnings: string[] = [];
     if (usedToday) warnings.push(noDateWarning("DR"));
-    const replaceWarning = await markReplacedScan(drive, receipt.scannedFileLink);
+    const replaceWarning = await trashReplacedScan(drive, receipt.scannedFileLink);
     if (replaceWarning) warnings.push(replaceWarning);
     const recordScan = async () => {
       await recordDeliveryReceiptScan(receipt.rowNumber, fileLink, session.userId);

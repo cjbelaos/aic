@@ -1,3 +1,4 @@
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { NextResponse } from "next/server";
 import {
   getSheetsClient,
@@ -124,6 +125,9 @@ export async function GET() {
       { status: 404 },
     );
   }
+
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
 
   try {
     const sheets = await getSheetsClient();

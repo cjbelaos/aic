@@ -26,27 +26,19 @@ assert.match(salesOrderDeliveryLineError([{ salesOrderItemId: "s", quantity: 1 }
 assert.match(salesOrderDeliveryLineError([{ salesOrderItemId: "missing", quantity: 1 }], [product("a")]) ?? "", /not on the selected Sales Order/);
 
 // ── Parts without a Sales Order line ──
-// Product-only order: still rejected, and the message says why.
-assert.match(salesOrderDeliveryLineError([part], [product("a")]) ?? "", /Line 1: TOP-STRAINER[\s\S]*no service line/);
-// AIC-SO-2026-1460 shape: every failing line is listed by name, with the order number;
-// the valid linked line is not.
+// Extra items not on the order are allowed (no BOM yet), even on a product-only order.
+assert.equal(salesOrderDeliveryLineError([part], [product("a")]), null);
+// AIC-SO-2026-1460 shape: unlinked extra items pass; only the linked line is validated.
 {
-  const message = salesOrderDeliveryLineError(
-    [
-      { productId: "PROD-000071", productCode: "SU-BLOO20-0071", description: "BLOODLINES - SURGITECH", quantity: 6 },
-      { productId: "PROD-000537", productCode: "SE-PERI24-0540", description: "CHEMICAL FILLING SYSTEM CONVERSION\n-INSTALLATION OF NEW PERISTALTIC PUMP", quantity: 1 },
-      { salesOrderItemId: "a", productId: "P-a", description: "DIALYZER COUPLING", quantity: 3 },
-      { productId: "PROD-000045", description: "SEMI AUTO REPROCESSING SOLENOID VALVE 220V", quantity: 6 },
-    ],
-    [product("a")],
-    "AIC-SO-2026-1460",
-  ) ?? "";
+  const lines = [
+    { productId: "PROD-000071", description: "BLOODLINES - SURGITECH", quantity: 6 },
+    { salesOrderItemId: "gone", productId: "P-x", description: "REMOVED LINE", quantity: 1 },
+    { salesOrderItemId: "a", productId: "P-a", description: "DIALYZER COUPLING", quantity: 3 },
+  ];
+  const message = salesOrderDeliveryLineError(lines, [product("a")], "AIC-SO-2026-1460") ?? "";
   assert.match(message, /not on Sales Order AIC-SO-2026-1460/);
-  assert.match(message, /Line 1: BLOODLINES - SURGITECH\n/);
-  assert.match(message, /Line 2: CHEMICAL FILLING SYSTEM CONVERSION\n/);
-  assert.match(message, /Line 4: SEMI AUTO REPROCESSING SOLENOID VALVE 220V\n/);
-  assert.doesNotMatch(message, /Line 3/);
-  assert.match(message, /Remove these lines, or add them to the Sales Order first\./);
+  assert.match(message, /Line 2: REMOVED LINE/);
+  assert.doesNotMatch(message, /Line 1|Line 3/);
 }
 // AIC-SO-2026-1470 shape: removed product line + two active service lines → parts allowed.
 assert.equal(salesOrderDeliveryLineError(
@@ -54,7 +46,7 @@ assert.equal(salesOrderDeliveryLineError(
   [product("old", { lineStatus: "INACTIVE" }), service("s1"), service("s2")],
 ), null);
 // Only inactive service lines → not a service order any more.
-assert.match(salesOrderDeliveryLineError([part], [service("s1", "INACTIVE")]) ?? "", /no service line/);
+assert.equal(salesOrderDeliveryLineError([part], [service("s1", "INACTIVE")]), null);
 // Mixed DR on a service order: linked product line still fully validated, parts allowed.
 assert.equal(salesOrderDeliveryLineError([{ salesOrderItemId: "a", productId: "P-a", quantity: 2 }, part], [product("a"), service("s1")]), null);
 assert.match(salesOrderDeliveryLineError([part, { salesOrderItemId: "a", productId: "P-a", quantity: 9 }], [product("a"), service("s1")]) ?? "", /Line 2: .*only 3 left/);

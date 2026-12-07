@@ -64,12 +64,15 @@ import {
 import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { liquidationService } from "@/lib/services/liquidation.service";
-import { getVatReferenceError, getVatVendorError, withReceiptReferenceDates } from "@/lib/liquidation-validation";
+import { NON_VAT_REASONS, getNonVatReasonError, getReferenceRequiredError, getVatChoiceError, getVatReferenceError, getVatVendorError, initialVatChoice, withReceiptReferenceDates, type VatChoice } from "@/lib/liquidation-validation";
+import { Checkbox } from "@/components/ui/checkbox";
 import { miscellaneousService } from "@/lib/services/miscellaneous.service";
 import { userService } from "@/lib/services/user.service";
 import { ftiService } from "@/lib/services/fti.service";
 import type { FTIRequestSummary } from "@/types/fti";
 import LiquidationPreviewModal from "@/components/liquidation-preview-modal";
+import ReceiptReviewPanel from "@/components/receipt-review-panel";
+import { toReviewReceipt } from "@/lib/receipt-review";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
@@ -292,6 +295,7 @@ export function LiquidationForm({
   const [resolvedFullName, setResolvedFullName] = useState("");
 
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
   const [previewFtiComparison, setPreviewFtiComparison] =
     useState<LiquidationFtiComparison | null>(null);
 
@@ -351,7 +355,15 @@ export function LiquidationForm({
   const [draftDescription, setDraftDescription] = useState("");
   const [draftGross, setDraftGross] = useState("");
   const [draftEwt, setDraftEwt] = useState("");
-  const [draftApplyVat, setDraftApplyVat] = useState(false);
+  const [draftVatChoice, setDraftVatChoice] = useState<VatChoice>("");
+  const [draftNoNumber, setDraftNoNumber] = useState(false);
+  const draftApplyVat = draftVatChoice === "VAT";
+  /** A preset reason, "OTHER" (typed below), or "" while not chosen. */
+  const [draftReasonChoice, setDraftReasonChoice] = useState("");
+  const [draftReasonText, setDraftReasonText] = useState("");
+  const draftNonVatReason = draftVatChoice !== "NON_VAT" ? undefined
+    : draftReasonChoice === "OTHER" ? `Other: ${draftReasonText.trim()}`.trim()
+      : draftReasonChoice || undefined;
 
   const [draftSiNo, setDraftSiNo] = useState("");
   const [draftDrNo, setDraftDrNo] = useState("");
@@ -416,12 +428,18 @@ export function LiquidationForm({
 
   const displayCategories = categories.filter((cat) => categoryTotals[cat] > 0);
   const sortedItems = [...items].sort((a, b) => a.date.localeCompare(b.date));
+  const reviewReceipts = sortedItems.map((item, i) => toReviewReceipt(item, String(i)));
 
   const formatCurrency = (value: number) =>
     new Intl.NumberFormat("en-PH", {
       style: "currency",
       currency: "PHP",
     }).format(value);
+
+  const hasDraftNumber = [draftSiNo, draftOrNo, draftDrNo, draftCrNo, draftBsNo, draftCheckNo, draftCvNo, draftRefNo]
+    .some((value) => value.trim());
+  const canTickNoNumber = !draftApplyVat && !hasDraftNumber;
+  const noReceiptNumber = canTickNoNumber && draftNoNumber;
 
   const draftGrossNum = parseFloat(draftGross);
   const draftEwtNum = parseFloat(draftEwt);
@@ -578,7 +596,10 @@ export function LiquidationForm({
     setDraftDescription("");
     setDraftGross("");
     setDraftEwt("");
-    setDraftApplyVat(false);
+    setDraftVatChoice("");
+    setDraftReasonChoice("");
+    setDraftReasonText("");
+    setDraftNoNumber(false);
     setDraftSiNo("");
     setDraftDrNo("");
     setDraftCrNo("");
@@ -646,6 +667,12 @@ export function LiquidationForm({
       return;
     }
 
+    const vatChoiceError = getVatChoiceError(draftVatChoice);
+    if (vatChoiceError) {
+      toast.error(vatChoiceError);
+      return;
+    }
+
     const vat = draftApplyVat
       ? Math.round((gross / 1.12) * 0.12 * 100) / 100
       : 0;
@@ -680,6 +707,38 @@ export function LiquidationForm({
     }]);
     if (vatReferenceError) {
       toast.error(vatReferenceError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
+      return;
+    }
+    const referenceError = getReferenceRequiredError([{
+      date: draftDate,
+      description: draftDescription,
+      category: draftCategory,
+      amount: gross,
+      vat: draftApplyVat ? 1 : 0,
+      noReceiptNumber,
+      siNumber: draftSiNo,
+      orNumber: draftOrNo,
+      drNumber: draftDrNo,
+      crNumber: draftCrNo,
+      bsNumber: draftBsNo,
+      checkNo: draftCheckNo,
+      cvNo: draftCvNo,
+      refNo: draftRefNo,
+    }]);
+    if (referenceError) {
+      toast.error(referenceError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
+      return;
+    }
+    const reasonError = getNonVatReasonError([{
+      date: draftDate,
+      description: draftDescription,
+      category: draftCategory,
+      amount: gross,
+      vat,
+      nonVatReason: draftNonVatReason,
+    }]);
+    if (reasonError) {
+      toast.error(reasonError.replace("Receipt item 1:", `Receipt item ${(editingIndex ?? items.length) + 1}:`));
       return;
     }
     const ewt = draftEwtValue;
@@ -734,6 +793,8 @@ export function LiquidationForm({
       receiptImageUrl: finalReceiptUrl || undefined,
       receiptPreviewUrl: finalReceiptPreviewUrl || undefined,
       receiptIsImage: finalReceiptUrl ? draftReceiptIsImage : undefined,
+      noReceiptNumber: noReceiptNumber || undefined,
+      nonVatReason: draftNonVatReason,
     });
 
     setUploading(true);
@@ -813,7 +874,13 @@ export function LiquidationForm({
     setDraftDescription(it.description);
     setDraftGross(it.grossAmount != null ? String(it.grossAmount) : "");
     setDraftEwt(it.ewt != null ? String(it.ewt) : "");
-    setDraftApplyVat(it.vat != null && it.vat > 0);
+    setDraftVatChoice(initialVatChoice(it));
+    const storedReason = it.nonVatReason || "";
+    const otherReason = storedReason.startsWith("Other:");
+    setDraftReasonChoice(otherReason ? "OTHER"
+      : NON_VAT_REASONS.some((reason) => reason === storedReason) ? storedReason : "");
+    setDraftReasonText(otherReason ? storedReason.slice("Other:".length).trim() : "");
+    setDraftNoNumber(Boolean(it.noReceiptNumber));
     setDraftSiNo(it.siNumber || "");
     setDraftDrNo(it.drNumber || "");
     setDraftCrNo(it.crNumber || "");
@@ -1025,6 +1092,12 @@ export function LiquidationForm({
 
   return (
     <div className="min-w-0 max-w-full space-y-4">
+      {editingLiquidation?.status.toUpperCase() === "REQUESTED_FOR_CHANGE" && editingLiquidation.approvalComment && (
+        <div role="status" className="break-words rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">Change requested by the approver</p>
+          <p>{editingLiquidation.approvalComment}</p>
+        </div>
+      )}
       {/* ── Liquidation Type ── */}
       <Card>
         <CardHeader className="pb-3">
@@ -1303,32 +1376,71 @@ export function LiquidationForm({
             />
           </div>
 
-          {/* ── VAT trigger ── */}
+          {/* ── VAT choice (required, nothing preselected) ── */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border bg-muted/40 p-3">
             <div className="space-y-0.5">
               <p className="text-sm font-semibold">
-                {draftApplyVat
-                  ? "VAT 12% applied to this receipt"
-                  : "Non-VAT / VAT not applied"}
+                Is this receipt VAT or Non-VAT? <span className="text-destructive">*</span>
               </p>
               <p className="text-xs text-muted-foreground">
-                Press the button only for VATable receipts. VAT = Gross ÷ 1.12 ×
-                12%; Net = Gross − VAT − EWT.
+                Check the receipt. VAT = Gross ÷ 1.12 × 12%; Net = Gross − VAT − EWT.
               </p>
             </div>
-            <Button
-              type="button"
-              variant={draftApplyVat ? "default" : "outline"}
-              size="sm"
-              className={
-                draftApplyVat ? "bg-blue-600 hover:bg-blue-700 text-white" : ""
-              }
-              onClick={() => setDraftApplyVat((prev) => !prev)}
-            >
-              <Calculator className="mr-2 h-4 w-4" />
-              {draftApplyVat ? "Remove VAT" : "Apply VAT 12%"}
-            </Button>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="VAT type">
+              {([["VAT", "VAT 12%"], ["NON_VAT", "Non-VAT"]] as const).map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={draftVatChoice === value ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={draftVatChoice === value}
+                  className={draftVatChoice === value ? "bg-blue-600 hover:bg-blue-700 text-white" : ""}
+                  onClick={() => {
+                    setDraftVatChoice(value);
+                    if (value === "VAT") {
+                      setDraftNoNumber(false);
+                      setDraftReasonChoice("");
+                      setDraftReasonText("");
+                    }
+                  }}
+                >
+                  {value === "VAT" && <Calculator className="mr-2 h-4 w-4" />}
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
+
+          {draftVatChoice === "NON_VAT" && (
+            <div className="space-y-2 rounded-xl border bg-muted/40 p-3">
+              <Label htmlFor="non-vat-reason">
+                Why is this Non-VAT? <span className="text-destructive">*</span>
+              </Label>
+              <Select value={draftReasonChoice} onValueChange={setDraftReasonChoice}>
+                <SelectTrigger id="non-vat-reason" className="h-11 w-full text-base">
+                  <SelectValue placeholder="Select a reason" />
+                </SelectTrigger>
+                <SelectContent>
+                  {NON_VAT_REASONS.map((reason) => (
+                    <SelectItem key={reason} value={reason}>{reason}</SelectItem>
+                  ))}
+                  <SelectItem value="OTHER">Other</SelectItem>
+                </SelectContent>
+              </Select>
+              {draftReasonChoice === "OTHER" && (
+                <Input
+                  aria-label="Other Non-VAT reason"
+                  placeholder="Type the reason"
+                  value={draftReasonText}
+                  onChange={(e) => setDraftReasonText(e.target.value)}
+                  className="h-11 text-base"
+                />
+              )}
+              <p className="text-xs text-muted-foreground">
+                A manager checks each Non-VAT receipt before the liquidation is approved.
+              </p>
+            </div>
+          )}
 
           {/* ── FOOLPROOF DOCUMENT REFERENCES SECTION ── */}
           <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
@@ -1339,8 +1451,8 @@ export function LiquidationForm({
                 </Label>
                 <p className="text-[11px] text-muted-foreground">
                   {draftApplyVat
-                    ? "At least one document reference is required before submitting because VAT is applied."
-                    : "Fill in the reference field that matches your receipt or document."}
+                    ? "At least one document reference is required because VAT is applied."
+                    : "Enter the number on your receipt, or tick that it has none."}
                 </p>
               </div>
 
@@ -1376,7 +1488,7 @@ export function LiquidationForm({
                       <strong>CR:</strong> Collection Receipt
                     </p>
                     <p>
-                      <strong>BS:</strong> Billing Statement
+                      <strong>BI:</strong> Billing Invoice
                     </p>
                     <p>
                       <strong>Check / CV:</strong> Payment Voucher & Check
@@ -1390,6 +1502,15 @@ export function LiquidationForm({
                 </Tooltip>
               </TooltipProvider>
             </div>
+
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={noReceiptNumber}
+                disabled={!canTickNoNumber}
+                onCheckedChange={(checked) => setDraftNoNumber(checked === true)}
+              />
+              Receipt has no number
+            </label>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {/* 6. SI Number */}
@@ -1444,17 +1565,17 @@ export function LiquidationForm({
                 guideDescription="Look for 'C.R. #', 'CR NO.', or 'COLLECTION RECEIPT'."
               />
 
-              {/* 10. BS Number */}
+              {/* 10. BI Number (stored as bsNumber) */}
               <FieldWithGuide
-                label="BS Number"
-                subLabel="Billing Statement"
+                label="BI Number"
+                subLabel="Billing Invoice"
                 value={draftBsNo}
                 onChange={setDraftBsNo}
-                placeholder="E.G. BS-0001"
+                placeholder="E.G. BI-0001"
                 uppercase
                 guideImagePath="/guides/bs-number.png"
-                guideTitle="10. Billing Statement Number (B.S. #)"
-                guideDescription="Look for 'STATEMENT NO.', 'BILLING NO.', or 'B.S. #'."
+                guideTitle="10. Billing Invoice Number (B.I. #)"
+                guideDescription="Look for 'BILLING INVOICE NO.', 'BILLING NO.', or 'B.I. #'."
               />
 
               {/* 11. Check No */}
@@ -1659,7 +1780,7 @@ export function LiquidationForm({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {sortedItems.map((item) => {
+                    {sortedItems.map((item, sortedIndex) => {
                       const originalIndex = items.indexOf(item);
                       const isImage =
                         item.receiptIsImage ??
@@ -1668,7 +1789,19 @@ export function LiquidationForm({
                           : true);
                       const itemGross = item.grossAmount ?? item.amount ?? 0;
                       return (
-                        <TableRow key={`${item.date}-${originalIndex}`}>
+                        <TableRow
+                          key={`${item.date}-${originalIndex}`}
+                          className="cursor-pointer"
+                          tabIndex={0}
+                          aria-label={`Review receipt: ${item.description}`}
+                          onClick={() => setReviewIndex(sortedIndex)}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              setReviewIndex(sortedIndex);
+                            }
+                          }}
+                        >
                           <TableCell className="whitespace-nowrap font-medium">
                             {item.date}
                           </TableCell>
@@ -1690,11 +1823,13 @@ export function LiquidationForm({
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <a
-                                href={item.receiptImageUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label="Open receipt"
+                              <button
+                                type="button"
+                                aria-label="Review receipt"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReviewIndex(sortedIndex);
+                                }}
                               >
                                 {isImage ? (
                                   // eslint-disable-next-line @next/next/no-img-element
@@ -1711,7 +1846,7 @@ export function LiquidationForm({
                                     <FileText className="h-5 w-5 text-muted-foreground" />
                                   </div>
                                 )}
-                              </a>
+                              </button>
                             ) : (
                               <span className="text-xs text-muted-foreground">
                                 —
@@ -1719,7 +1854,10 @@ export function LiquidationForm({
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            <div className="flex items-center justify-end gap-1">
+                            <div
+                              className="flex items-center justify-end gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -1821,6 +1959,13 @@ export function LiquidationForm({
           )}
         </CardContent>
       </Card>
+
+      <ReceiptReviewPanel
+        receipts={reviewReceipts}
+        index={reviewIndex}
+        onIndexChange={setReviewIndex}
+        onClose={() => setReviewIndex(null)}
+      />
 
       {/* ── Preview modal + off-screen printable document ── */}
       <LiquidationPreviewModal

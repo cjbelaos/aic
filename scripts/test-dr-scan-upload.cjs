@@ -25,7 +25,7 @@ function route(receipt, calls, { completeFails = false, columnsFail = false, old
         files: {
           create: async (req) => { calls.uploadParents = req.requestBody.parents; calls.uploadName = req.requestBody.name; return { data: { id: 'scan1' } }; },
           get: async ({ fileId }) => { calls.oldScanRead = fileId; return { data: { name: oldScanName, trashed: false } }; },
-          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.renamed = { fileId, name: requestBody.name }; },
+          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.trashed = { fileId, trashed: requestBody.trashed }; },
         },
         permissions: { create: async () => {} },
       }),
@@ -76,25 +76,24 @@ async function main() {
   assert.equal(calls.tracker.documentNumber, '4030');
   assert.equal(calls.tracker.actor, session);
   assert.equal(calls.customer, 'Honorable Dungca');
-  // Named from the DR's DeliveryDate, number and customer; nothing to mark as replaced.
+  // Named from the DR's DeliveryDate, number and customer; nothing to trash.
   assert.equal(calls.uploadName, 'DR-11-10-2026-4030-Honorable Dungca.pdf');
   assert.equal(body.fileName, 'DR-11-10-2026-4030-Honorable Dungca.pdf');
-  assert.equal(calls.renamed, undefined);
+  assert.equal(calls.trashed, undefined);
   assert.equal(body.statusWarning, undefined);
 
-  // Replacing a scan renames the old Drive file with a dated suffix.
+  // Replacing a scan moves the old Drive file to the trash.
   const replacing = {};
   const replaced = await (await route({ ...receipt, scannedFileLink: 'https://drive.google.com/file/d/old1/view' }, replacing).POST(request('4030'))).json();
   assert.equal(replaced.success, true);
-  assert.equal(replacing.renamed.fileId, 'old1');
-  assert.match(replacing.renamed.name, /^DR-SCANNED_4030_1_scan \(replaced \d{4}-\d{2}-\d{2}\)\.pdf$/);
+  assert.deepEqual(replacing.trashed, { fileId: 'old1', trashed: true });
 
-  // An old file that can't be renamed still saves the new scan, with a warning.
+  // An old file that can't be trashed still saves the new scan, with a warning.
   const stuck = {};
   const stuckBody = await (await route({ ...receipt, scannedFileLink: 'https://drive.google.com/file/d/old1/view' }, stuck, { renameFails: true }).POST(request('4030'))).json();
   assert.equal(stuckBody.success, true);
   assert.ok(stuck.recorded);
-  assert.match(stuckBody.statusWarning, /could not be marked as replaced/);
+  assert.match(stuckBody.statusWarning, /could not be moved to the trash/);
 
   // A DR without a DeliveryDate is named with today's date and says so.
   const undated = {};

@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { ACCOUNTING_HOME, isAllowedForAccounting } from "@/lib/auth/accountingAccess";
+import { isViewOnlyUser, parseSessionToken, SESSION_COOKIE } from "@/lib/auth/session";
 
 /**
  * Site-wide gate for non-production deployments (staging). When SITE_BASIC_AUTH
@@ -23,10 +25,28 @@ function isCronRequest(request: NextRequest): boolean {
   return supplied.length === wanted.length && timingSafeEqual(supplied, wanted);
 }
 
+/** Next internals and files with an extension (assets) are never part of the view-only rules. */
+function isAssetPath(pathname: string): boolean {
+  return pathname.startsWith("/_next") || /\.[^/]*$/.test(pathname);
+}
+
+/** Keeps the view-only role to its approved reads. Everyone else passes through. */
+function viewOnlyGate(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (isAssetPath(pathname)) return NextResponse.next();
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = token ? parseSessionToken(token) : null;
+  if (!session || !isViewOnlyUser(session)) return NextResponse.next();
+  if (isAllowedForAccounting(request.method, pathname)) return NextResponse.next();
+  if (request.method === "GET" && !pathname.startsWith("/api/")) {
+    return NextResponse.redirect(new URL(ACCOUNTING_HOME, request.url));
+  }
+  return NextResponse.json({ error: "Your account is view only." }, { status: 403 });
+}
+
 export function proxy(request: NextRequest) {
   const expected = process.env.SITE_BASIC_AUTH;
-  if (!expected) return NextResponse.next();
-  if (credentialsMatch(request.headers.get("authorization"), expected)) return NextResponse.next();
+  if (!expected || credentialsMatch(request.headers.get("authorization"), expected)) return viewOnlyGate(request);
   if (isCronRequest(request)) return NextResponse.next(); // the route checks the secret again
   return new NextResponse("Authentication required.", {
     status: 401,

@@ -51,10 +51,13 @@ import { miscellaneousService } from "@/lib/services/miscellaneous.service";
 import { userService } from "@/lib/services/user.service";
 import { LiquidationForm } from "@/components/liquidation-form";
 import LiquidationPreviewModal from "@/components/liquidation-preview-modal";
+import ReceiptReviewPanel from "@/components/receipt-review-panel";
+import { toReviewReceipt } from "@/lib/receipt-review";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
 import type { LiquidationFull } from "@/types/liquidation";
+import { LiquidationReferenceDialog } from "@/components/liquidation-reference-dialog";
 import { LiquidationReturnDialog } from "@/components/liquidation-return-dialog";
 import { getLiquidationReturnAmount, getLiquidationReturnStatus, RETURN_STATUS_LABELS } from "@/lib/liquidation-returns";
 
@@ -126,6 +129,7 @@ export function LiquidationList() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [returnFilter, setReturnFilter] = useState("ALL");
   const [returnTarget, setReturnTarget] = useState<LiquidationFull | null>(null);
+  const [referenceTarget, setReferenceTarget] = useState<LiquidationFull | null>(null);
 
   const [previewLiquidation, setPreviewLiquidation] =
     useState<LiquidationFull | null>(null);
@@ -136,6 +140,11 @@ export function LiquidationList() {
   const [itemsModalOpen, setItemsModalOpen] = useState(false);
   const [selectedLiquidation, setSelectedLiquidation] =
     useState<LiquidationFull | null>(null);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
+  const reviewReceipts = useMemo(
+    () => (selectedLiquidation?.items ?? []).map((it) => toReviewReceipt(it, it.receiptItemId)),
+    [selectedLiquidation],
+  );
 
   const [miscLookup, setMiscLookup] = useState<Map<string, string>>(new Map());
   const [mappedRequesterIds, setMappedRequesterIds] = useState<Set<string>>(
@@ -258,9 +267,30 @@ export function LiquidationList() {
       );
     } catch (err) {
       console.error("Approval action failed:", err);
-      toast.error("Failed to update liquidation status.");
+      toast.error(err instanceof Error ? err.message : "Failed to update liquidation status.");
     } finally {
       setApprovingId(null);
+    }
+  };
+
+  /** Applied locally so quick one-by-one confirmations never refetch the list. */
+  const applyNonVatConfirmation = (liquidationId: string, receiptItemId: string, by: string, at: string) => {
+    const apply = (liquidation: LiquidationFull): LiquidationFull =>
+      liquidation.liquidationId !== liquidationId ? liquidation : {
+        ...liquidation,
+        items: liquidation.items.map((item) => item.receiptItemId === receiptItemId
+          ? { ...item, nonVatConfirmedBy: by, nonVatConfirmedAt: at } : item),
+      };
+    setLiquidations((previous) => previous.map(apply));
+    setPreviewLiquidation((previous) => previous && apply(previous));
+  };
+
+  const handleSentBack = async () => {
+    setPreviewLiquidation(null);
+    try {
+      await refreshList();
+    } catch {
+      toast.error("Sent back, but the list could not refresh. Reload to see the latest status.");
     }
   };
 
@@ -642,6 +672,11 @@ export function LiquidationList() {
                 <Eye className="h-4 w-4" />
               </Button>
             )}
+            {liquidation.canEditReferences && (
+              <Button variant="outline" size="sm" onClick={() => setReferenceTarget(liquidation)}>
+                Edit references
+              </Button>
+            )}
             {canEditLiquidation(liquidation) && (
               <Button
                 variant="ghost"
@@ -739,6 +774,13 @@ export function LiquidationList() {
           refreshList().catch(() => toast.error("Return saved, but the list could not refresh. Reload to see the latest details."));
         }} />}
 
+      {referenceTarget && <LiquidationReferenceDialog key={referenceTarget.liquidationId} liquidation={referenceTarget}
+        onClose={() => setReferenceTarget(null)} onSaved={() => {
+          setReferenceTarget(null);
+          toast.success("References saved.");
+          refreshList().catch(() => toast.error("Saved, but the list could not refresh. Reload to see the latest details."));
+        }} />}
+
       {/* Items Modal - Table View */}
       <Dialog open={itemsModalOpen} onOpenChange={setItemsModalOpen}>
         <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col">
@@ -802,8 +844,20 @@ export function LiquidationList() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {selectedLiquidation?.items.map((item) => (
-                        <TableRow key={item.receiptItemId}>
+                      {selectedLiquidation?.items.map((item, itemIndex) => (
+                        <TableRow
+                          key={item.receiptItemId}
+                          className="cursor-pointer"
+                          tabIndex={0}
+                          aria-label={`Review receipt: ${item.description}`}
+                          onClick={() => setReviewIndex(itemIndex)}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              setReviewIndex(itemIndex);
+                            }
+                          }}
+                        >
                           <TableCell className="text-xs whitespace-nowrap">
                             {item.date}
                           </TableCell>
@@ -839,14 +893,9 @@ export function LiquidationList() {
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <a
-                                href={item.receiptImageUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] text-blue-600 underline"
-                              >
+                              <span className="text-[10px] text-blue-600 underline">
                                 View
-                              </a>
+                              </span>
                             ) : (
                               <span className="text-[10px] text-muted-foreground">
                                 —
@@ -863,6 +912,13 @@ export function LiquidationList() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ReceiptReviewPanel
+        receipts={reviewReceipts}
+        index={reviewIndex}
+        onIndexChange={setReviewIndex}
+        onClose={() => setReviewIndex(null)}
+      />
 
       {/* ── Preview modal ── */}
       {previewLiquidation && (
@@ -942,6 +998,13 @@ export function LiquidationList() {
                       ),
                     actionInProgress:
                       approvingId === previewLiquidation.liquidationId,
+                    nonVat: {
+                      receipts: previewLiquidation.items,
+                      canConfirm: Boolean(previewLiquidation.canConfirmNonVat),
+                      onChanged: (receiptItemId, by, at) =>
+                        applyNonVatConfirmation(previewLiquidation.liquidationId, receiptItemId, by, at),
+                      onSentBack: handleSentBack,
+                    },
                   }
                 : undefined
             }

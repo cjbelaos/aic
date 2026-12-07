@@ -47,12 +47,6 @@ assert.deepEqual(
   { name: 'SI-11-28-2026-77-COMP-131.pdf', usedToday: true },
 );
 
-// Replaced scans keep their name with a dated suffix before the extension.
-assert.equal(n.replacedFileName('DR-11-27-2026-4110-X.pdf', '2026-11-28'), 'DR-11-27-2026-4110-X (replaced 2026-11-28).pdf');
-assert.equal(n.replacedFileName('legacy', '2026-11-28'), 'legacy (replaced 2026-11-28)');
-assert.equal(n.isReplacedFileName('X (replaced 2026-11-28).pdf'), true);
-assert.equal(n.isReplacedFileName('X.pdf'), false);
-
 // Drive links.
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/file/d/abc_DEF-123/view'), 'abc_DEF-123');
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/open?id=xyz789'), 'xyz789');

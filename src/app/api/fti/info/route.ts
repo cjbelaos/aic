@@ -8,15 +8,16 @@ import {
   getKmPerLiter,
 } from "@/lib/ftiSheets";
 import { getLocationAddresses } from "@/lib/locationAddressSheets";
-import { getSession } from "@/lib/auth/session";
+import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { getUsers } from "@/lib/userSheets";
 import { getGlobalFuelPrice } from "@/lib/ftiFuelPrice";
 import { canManageFuelPrice as canSessionManageFuelPrice } from "@/lib/technicianEarningsAccess";
 
 export async function GET() {
-  try {
-    const session = await getSession();
+  const session = await requireAuthenticatedSession();
+  if (session instanceof Response) return session;
 
+  try {
     const [
       techList,
       miscellaneous,

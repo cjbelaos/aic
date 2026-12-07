@@ -1,5 +1,5 @@
 import axios from "axios";
-import type { Liquidation, LiquidationFull, ReceiptItemInput } from "@/types/liquidation";
+import type { Liquidation, LiquidationFull, ReceiptItemInput, ReferenceEdit } from "@/types/liquidation";
 
 const api = axios.create({
   baseURL: "/api",
@@ -152,6 +152,27 @@ export const liquidationService = {
         liquidationId,
         items,
       })
+    ).data;
+  },
+  async editReferences(liquidationId: string, edits: ReferenceEdit[]) {
+    return (
+      await api.post("/liquidations", {
+        action: "edit-references",
+        liquidationId,
+        edits,
+      })
+    ).data;
+  },
+  async confirmNonVat(liquidationId: string, receiptItemId: string) {
+    return (
+      await api.post<{ success: boolean; confirmedBy: string; confirmedAt: string }>(
+        "/liquidations", { action: "confirm-non-vat", liquidationId, receiptItemId },
+      )
+    ).data;
+  },
+  async sendBackNonVat(liquidationId: string, receiptItemId: string, comment: string) {
+    return (
+      await api.post("/liquidations", { action: "send-back-non-vat", liquidationId, receiptItemId, comment })
     ).data;
   },
   async submit(liquidationId: string) {

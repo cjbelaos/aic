@@ -84,6 +84,7 @@ import { isCountedDrStatus } from "@/lib/inventory/domain";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
 import { DeliveryItemSerialTags, DeliveryItemSummary } from "@/components/delivery-item-summary";
 import { EditDrSerialsDialog } from "@/components/edit-dr-serials-dialog";
+import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
 import { BulkScanUploadDialog } from "@/components/bulk-scan-upload-dialog";
 import { DELIVERY_RECEIPT_PROFILE, type BatchInvoiceInfo } from "@/lib/scannedInvoiceBatch";
 
@@ -271,6 +272,7 @@ export default function DeliveryReleasePage() {
   }, [fetchList]);
 
   /* Signed, scanned DRs: one at a time from a row, or in bulk. */
+  const canUploadScans = useCanUploadScans();
   const [bulkScanOpen, setBulkScanOpen] = useState(false);
   const [scanUploadTarget, setScanUploadTarget] = useState<number | null>(null);
   /** Set only once a file is chosen; closing the picker leaves the buttons usable. */
@@ -1004,7 +1006,7 @@ export default function DeliveryReleasePage() {
                   <ExternalLink className="h-4 w-4" />
                 </Button>
               )}
-              {row.original.drNumber > 0 && row.original.status !== "draft" && (
+              {canUploadScans && row.original.drNumber > 0 && row.original.status !== "draft" && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -1070,7 +1072,7 @@ export default function DeliveryReleasePage() {
         },
       },
     ],
-    [previewingDr, siLookup, lineRequiresSerial, productNameByCode, scanUploading],
+    [previewingDr, siLookup, lineRequiresSerial, productNameByCode, scanUploading, canUploadScans],
   );
 
   const handleCreateSR = (drNumber: number, companyName: string) => {
@@ -1598,7 +1600,7 @@ export default function DeliveryReleasePage() {
         onSaved={fetchList}
       />
       <div className="space-y-6 min-w-0">
-        <DocumentRegisterHeader eyebrow="Delivery management" title="Delivery receipts" description="Review deliveries and manage documents." loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button><Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />New delivery receipt</Button></div>} cards={["all", "created", "draft", "pending"].map(status => ({ label: status === "all" ? "Total" : status === "draft" ? "Draft" : status === "pending" ? "Pending approval" : "Created", count: filteredReceipts.filter(receipt => status === "all" || registerBucket(receipt.status) === status).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
+        <DocumentRegisterHeader eyebrow="Delivery management" title="Delivery receipts" description="Review deliveries and manage documents." loading={loading} actions={<div className="flex flex-wrap gap-2">{canUploadScans && <Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button>}<Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />New delivery receipt</Button></div>} cards={["all", "created", "draft", "pending"].map(status => ({ label: status === "all" ? "Total" : status === "draft" ? "Draft" : status === "pending" ? "Pending approval" : "Created", count: filteredReceipts.filter(receipt => status === "all" || registerBucket(receipt.status) === status).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
         <EntityTable
           mobileLayout={{ primary: ["drNumber", "companyName", "reference", "status", "date", "itemCount"], labels: { scannedCopy: "Scanned copy", drNumber: "DR number", companyName: "Customer", reference: "Sales Order / TR No.", status: "Status", date: "Delivery date", itemCount: "Items", linkedSRs: "Linked SRs", deliveredBy: "Delivered by", lastUpdated: "Last updated", actions: "Actions" } }}
           title="Delivery Receipts"

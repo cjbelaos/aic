@@ -10,6 +10,9 @@ function load(file, mocks = {}) {
   new Function('require', 'module', 'exports', code)(id => id in mocks ? mocks[id] : require(id), mod, mod.exports);
   return mod.exports;
 }
+const referenceEdit = () => load('src/lib/liquidation-reference-edit.ts', {
+  '@/lib/liquidation-validation': load('src/lib/liquidation-validation.ts'),
+});
 async function main() {
   const rules = load('src/lib/liquidation-returns.ts');
   const approved = { liquidationId: 'liq', controlNo: '', userId: 'owner', status: 'APPROVED', totalAmountRequested: 1000, totalAmount: 600 };
@@ -33,7 +36,9 @@ async function main() {
   assert.throws(() => rules.assertCanRecordReturn({ ...approved, totalAmount: 1000 }, 'owner'), /amount/i);
   assert.doesNotThrow(() => rules.assertCanRecordReturn(approved, 'owner'));
   console.log('Liquidation return rules passed.');
-  const access = load('src/lib/liquidation-return-access.ts', {
+  const access = load('src/lib/liquidation-return-access.ts', { '@/lib/liquidation-reference-edit': referenceEdit(),
+    '@/lib/liquidation-non-vat': load('src/lib/liquidation-non-vat.ts', { '@/lib/positionUtils': load('src/lib/positionUtils.ts') }),
+    '@/lib/auth/superAdmin': { isSuperAdmin: () => false },
     '@/lib/auth/session': { isAdminUser: s => s.userRoleId === 1 },
     '@/lib/positionSheets': { getPositions: async () => [{ positionId: 5, positionTitle: 'Chief Financial Officer' }] },
     '@/lib/userApproverSheets': { getUserApprovers: async () => [{ requesterUserId: 'owner', approverUserId: 'mapped' }] },
@@ -188,7 +193,7 @@ async function main() {
   await assert.rejects(() => receipts.deleteReceiptFile('old'), /cannot be deleted/);
   console.log('Return API permissions, evidence retention, validation and bypass protection passed.');
 
-  const listing = load('src/app/api/liquidations/route.ts', {
+  const listing = load('src/app/api/liquidations/route.ts', { '@/lib/liquidation-reference-edit': referenceEdit(),
     'next/server': require('next/server'), '@/lib/auth/session': auth,
     '@/lib/liquidationSheets': { getAllLiquidations: async () => [{ ...current, approvedByUserId: 'assigned' }, { ...approved, liquidationId: 'pending', status: 'SUBMITTED' }], getAllReceiptItems: async () => [] },
     '@/lib/liquidationReturnSheets': { enrichLiquidationAdvances: async records => records },
@@ -207,7 +212,7 @@ async function main() {
   console.log('CFO and BOD list visibility passed.');
 
   rows[1][4] = 'APPROVED';
-  const sheetLib = load('src/lib/liquidationSheets.ts', {
+  const sheetLib = load('src/lib/liquidationSheets.ts', { '@/lib/liquidation-reference-edit': referenceEdit(),
     '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'db' },
     '@/lib/liquidation-validation': load('src/lib/liquidation-validation.ts'),
   });

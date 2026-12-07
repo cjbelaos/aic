@@ -63,6 +63,7 @@ const EMPTY_FORM: UserFormState = {
 const ROLE_LABELS: Record<number, string> = {
   1: "Admin",
   2: "User",
+  3: "Accounting (View Only)",
 };
 
 export default function UsersPage() {
@@ -462,6 +463,7 @@ export default function UsersPage() {
                     <SelectContent>
                       <SelectItem value="1">Admin</SelectItem>
                       <SelectItem value="2">User</SelectItem>
+                      <SelectItem value="3">Accounting (View Only)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
