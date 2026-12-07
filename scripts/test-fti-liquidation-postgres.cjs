@@ -407,7 +407,7 @@ run('fti-liquidation-postgres', [
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 200 });
     const result = await liquidations.addReceiptItems(draft.liquidationId, [{
-      date: '2026-11-28', description: 'test meal', category: 'TEST', amount: 123.45, grossAmount: 125.5,
+      date: '2026-11-28', description: 'test meal', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 123.45, grossAmount: 125.5,
       supplierName: 'Test Supplier', address: 'Test Address',
     }], user.user_id);
     assert.equal(result.added.length, 1);
@@ -423,17 +423,17 @@ run('fti-liquidation-postgres', [
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '', totalAmountRequested: 200 });
     const old = await liquidations.addReceiptItems(draft.liquidationId, [{
-      date: '2026-11-28', description: 'old', category: 'TEST', amount: 20,
+      date: '2026-11-28', description: 'old', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 20,
       supplierName: 'Test Supplier', address: 'Test Address',
     }], user.user_id);
     await assert.rejects(liquidations.replaceReceiptItems(draft.liquidationId, [{
-      date: '2026-11-28', description: 'invalid', category: '', amount: 999,
+      date: '2026-11-28', description: 'invalid', siNumber: 'T-2', nonVatReason: 'Other: test', category: '', amount: 999,
       supplierName: 'Test Supplier', address: 'Test Address',
     }], user.user_id), /Category is required/);
     const [preserved] = await db.txQuery('select count(*)::int count from aic.receipt_items where receipt_item_id = $1', [old.added[0].receiptItemId]);
     assert.equal(preserved.count, 1);
     await liquidations.replaceReceiptItems(draft.liquidationId, [{
-      date: '2026-11-29', description: 'new', category: 'TEST', amount: 55.25,
+      date: '2026-11-29', description: 'new', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 55.25,
       supplierName: 'Test Supplier', address: 'Test Address',
     }], user.user_id);
     const [receipt] = await db.txQuery('select count(*)::int count, max(amount) amount from aic.receipt_items where liquidation_id = $1', [draft.liquidationId]);
@@ -491,7 +491,7 @@ run('fti-liquidation-postgres', [
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '' });
     await assert.rejects(liquidations.deleteLiquidation(draft.liquidationId, 'other-user'), /own liquidations/);
-    await liquidations.addReceiptItems(draft.liquidationId, [{ date: '2026-11-28', description: 'test', category: 'TEST', amount: 1, supplierName: 'Test Supplier', address: 'Test Address' }], user.user_id);
+    await liquidations.addReceiptItems(draft.liquidationId, [{ date: '2026-11-28', description: 'test', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 1, supplierName: 'Test Supplier', address: 'Test Address' }], user.user_id);
     await assert.rejects(liquidations.deleteLiquidation(draft.liquidationId, user.user_id), /in use/);
     const [preserved] = await db.txQuery('select count(*)::int count from aic.liquidations where liquidation_id = $1', [draft.liquidationId]);
     assert.equal(preserved.count, 1);
