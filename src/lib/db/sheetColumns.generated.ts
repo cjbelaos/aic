@@ -3480,6 +3480,113 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       }
     }
   },
+  "ProductRenames": {
+    "table": "aic.product_renames",
+    "pk": "rename_id",
+    "headers": [
+      "RenameId",
+      "Actor",
+      "StartedAt",
+      "FinishedAt",
+      "Status",
+      "ProductCount",
+      "Error"
+    ],
+    "columns": {
+      "RenameId": "coalesce(rename_id::text, '')",
+      "Actor": "coalesce(actor::text, '')",
+      "StartedAt": "coalesce(to_char(started_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "FinishedAt": "coalesce(to_char(finished_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "Status": "coalesce(status::text, '')",
+      "ProductCount": "coalesce(product_count::text, '')",
+      "Error": "coalesce(error::text, '')"
+    },
+    "targets": {
+      "RenameId": {
+        "column": "rename_id",
+        "type": "text"
+      },
+      "Actor": {
+        "column": "actor",
+        "type": "text"
+      },
+      "StartedAt": {
+        "column": "started_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "FinishedAt": {
+        "column": "finished_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "Status": {
+        "column": "status",
+        "type": "text"
+      },
+      "ProductCount": {
+        "column": "product_count",
+        "type": "integer"
+      },
+      "Error": {
+        "column": "error",
+        "type": "text"
+      }
+    }
+  },
+  "ProductRenameRows": {
+    "table": "aic.product_rename_rows",
+    "pk": null,
+    "headers": [
+      "RenameId",
+      "Sheet",
+      "RowNumber",
+      "Column",
+      "OldValue",
+      "NewValue",
+      "AppliedAt"
+    ],
+    "columns": {
+      "RenameId": "coalesce(rename_id::text, '')",
+      "Sheet": "coalesce(sheet_name::text, '')",
+      "RowNumber": "coalesce(row_number::text, '')",
+      "Column": "coalesce(column_name::text, '')",
+      "OldValue": "coalesce(old_value::text, '')",
+      "NewValue": "coalesce(new_value::text, '')",
+      "AppliedAt": "coalesce(to_char(applied_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
+    },
+    "targets": {
+      "RenameId": {
+        "column": "rename_id",
+        "type": "text"
+      },
+      "Sheet": {
+        "column": "sheet_name",
+        "type": "text"
+      },
+      "RowNumber": {
+        "column": "row_number",
+        "type": "integer"
+      },
+      "Column": {
+        "column": "column_name",
+        "type": "text"
+      },
+      "OldValue": {
+        "column": "old_value",
+        "type": "text"
+      },
+      "NewValue": {
+        "column": "new_value",
+        "type": "text"
+      },
+      "AppliedAt": {
+        "column": "applied_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      }
+    }
+  },
   "SalesOrderDocuments": {
     "table": "aic.sales_order_documents",
     "pk": "document_id",
@@ -6342,7 +6449,12 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       "CreatedBy",
       "CreatedAt",
       "UpdatedBy",
-      "UpdatedAt"
+      "UpdatedAt",
+      "FTIControlNo",
+      "NoReceiptNumber",
+      "NonVatReason",
+      "NonVatConfirmedBy",
+      "NonVatConfirmedAt"
     ],
     "columns": {
       "ReceiptItemId": "coalesce(receipt_item_id::text, '')",

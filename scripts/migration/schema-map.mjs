@@ -114,6 +114,11 @@ export const TABLES = [
     cols: "ReplacementId:t FromProductId:t ToProductId:t Actor:t StartedAt:ts FinishedAt:ts Status:t Error:t" },
   { tab: "ProductReplacementRows", table: "product_replacement_rows", pk: null, optionalTab: true,
     cols: "ReplacementId:t Sheet=sheet_name:t RowNumber:i Column=column_name:t OldValue:t NewValue:t AppliedAt:ts" },
+  // ── product rename audit (bulk product rename; Sheets tabs ProductRenames and ProductRenameRows) ───
+  { tab: "ProductRenames", table: "product_renames", pk: "rename_id", optionalTab: true,
+    cols: "RenameId:t Actor:t StartedAt:ts FinishedAt:ts Status:t ProductCount:i Error:t" },
+  { tab: "ProductRenameRows", table: "product_rename_rows", pk: null, optionalTab: true,
+    cols: "RenameId:t Sheet=sheet_name:t RowNumber:i Column=column_name:t OldValue:t NewValue:t AppliedAt:ts" },
   { tab: "SalesOrderDocuments", table: "sales_order_documents", pk: "document_id",
     cols: "DocumentId:t SalesOrderId:t DocumentType:t ExternalDocumentNo:t DriveFileId:t ExternalUrl:t FileName:t MimeType:t OrderVersion:i GenerationStatus:t ErrorCode:t CreatedAt:ca CreatedBy:cb" },
   { tab: "SalesOrderFulfillments", table: "sales_order_fulfillments", pk: "fulfillment_id",
