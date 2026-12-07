@@ -395,15 +395,14 @@ export async function resolveDeliveryReceiptDeliveredBy(drNumber: number): Promi
   deliveredByName?: string;
   identityError?: string;
 }> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const response = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: `${DELIVERY_RECEIPTS_SHEET}!A2:S`,
-  });
-  const row = (response.data.values || []).find(
-    (entry) => parseInt(String(entry[0] ?? "").trim(), 10) === drNumber,
-  );
+  const row = isPostgresBackend()
+    ? await findRecordRow(DELIVERY_RECEIPTS_SHEET, "S", (id) => parseInt(id, 10) === drNumber)
+    : await (async () => {
+        const sheets = await getSheetsClient();
+        const spreadsheetId = await getDatabaseSpreadsheetId();
+        const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${DELIVERY_RECEIPTS_SHEET}!A2:S` });
+        return (response.data.values || []).find((entry) => parseInt(String(entry[0] ?? "").trim(), 10) === drNumber);
+      })();
   if (!row || String(row[10] ?? "").trim() === "deleted") {
     throw new Error(`Linked Delivery Receipt #${drNumber} was not found.`);
   }

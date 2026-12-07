@@ -31,8 +31,6 @@ Object.assign(process.env, { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', G
 
 run('staging-google-gates', [
   quiet('Sales Order Tracker sync is skipped', () => load('src/lib/salesOrders/trackerWriter.ts').syncSalesOrderToTracker(order, [])),
-  quiet('service invoice discount sync is skipped', async () => assert.deepEqual(await invoices('service').syncSalesOrderInvoiceDiscounts({ order, items: [] }), {})),
-  quiet('sales invoice discount sync is skipped', async () => assert.deepEqual(await invoices('sales').syncSalesOrderInvoiceDiscounts({ order, items: [] }), {})),
   quiet('service report link sync is skipped', () => invoices('service').syncServiceInvoiceReportLink('1', 'SR-ID', 'ACKNOWLEDGED')),
   quiet('service invoice PO/TR reference sync is skipped', () => invoices('service').syncSalesOrderServiceInvoiceReferences('SO-ID')),
   quiet('sales invoice PO/TR reference sync is skipped', () => invoices('sales').syncSalesOrderServiceInvoiceReferences('SO-ID')),

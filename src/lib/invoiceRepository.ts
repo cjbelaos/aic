@@ -1,6 +1,8 @@
 import { invoicePrintItems, serviceOwnerCompanyId, type ServiceInvoiceContext } from "./serviceInvoicePresentation";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { findRecordRow } from "@/lib/recordRow";
 import { commitDocumentWithHandover } from "@/lib/documentHandoverCommit";
 import { allocateInvoiceDiscounts, resolveInvoiceDiscount, hydrateInvoiceDiscount, invoiceDiscountSnapshot, invoiceTotals, type InvoiceDiscountData } from "./serviceInvoiceDiscounts";
 import { assertInvoiceFitsOrder, billingTypeForKind, effectiveBillingType, BILLED_INVOICE_STATUSES, SalesOrderBillingError, type InvoiceKind } from "./salesOrders/billing";
@@ -120,6 +122,59 @@ const SERVICE_INVOICE_ITEMS_SHEET = invoiceKind === "sales" ? "SalesInvoiceItems
 const SERVICE_INVOICE_ITEMS_RANGE = `${SERVICE_INVOICE_ITEMS_SHEET}!A2:G`;
 const SERVICE_INVOICE_ITEMS_APPEND_RANGE = `${SERVICE_INVOICE_ITEMS_SHEET}!A2:A`;
 // A:InvoiceNo B:Description C:Qty D:UnitPrice E:Amount F:ProductId G:ProductCategoryId
+
+const INVOICE_TABLE = invoiceKind === "sales" ? "aic.sales_invoices" : "aic.service_invoices";
+const INVOICE_ITEMS_TABLE = invoiceKind === "sales" ? "aic.sales_invoice_items" : "aic.service_invoice_items";
+const takeInvoiceLock = () => txQuery("select pg_advisory_xact_lock(hashtext('aic:invoices'))");
+const blankToNull = (value: unknown) => (String(value ?? "").trim() === "" ? null : value);
+
+/** The 21 header cells (A:U) of one invoice, or undefined when there is none. */
+async function readInvoiceRow(invoiceNo: string): Promise<string[] | undefined> {
+  const wanted = invoiceNo.trim();
+  return findRecordRow(SERVICE_INVOICES_SHEET, "U", (id) => id === wanted);
+}
+
+/** PostgreSQL: replaces an invoice's lines (the item tables have no key, so delete and insert). */
+async function replaceInvoiceItems(invoiceNo: string, items: (string | number)[][]): Promise<void> {
+  await txQuery(`delete from ${INVOICE_ITEMS_TABLE} where invoice_no = $1`, [invoiceNo]);
+  if (!items.length) return;
+  const [{ next }] = await txQuery<{ next: number }>(`select coalesce(max(line_no), 0) + 1 as next from ${INVOICE_ITEMS_TABLE}`);
+  for (const [index, item] of items.entries()) {
+    await txQuery(
+      `insert into ${INVOICE_ITEMS_TABLE} (line_no, invoice_no, description, qty, unit_price, amount, product_id, product_category_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [next + index, invoiceNo, item[1], item[2], item[3], item[4], blankToNull(item[5]), blankToNull(item[6])],
+    );
+  }
+}
+
+/** PostgreSQL: adds a new invoice with its lines. A number that exists (in any status, deleted included) is refused. */
+async function insertInvoice(row: (string | number)[], items: (string | number)[][]): Promise<void> {
+  const invoiceNo = String(row[0]).trim();
+  const [taken] = await txQuery(`select 1 from ${INVOICE_TABLE} where invoice_no = $1`, [invoiceNo]);
+  if (taken) throw new Error(`Invoice No. "${invoiceNo}" already exists. Please check the number on the paper.`);
+  await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [row]);
+  await replaceInvoiceItems(invoiceNo, items);
+}
+
+/** Writes named header cells of an existing invoice, leaving every other column as it is. */
+async function writeInvoiceCells(invoiceNo: string, cells: Partial<Record<(typeof SERVICE_INVOICES_HEADERS)[number], string>>): Promise<void> {
+  const headers = Object.keys(cells) as (typeof SERVICE_INVOICES_HEADERS)[number][];
+  if (!headers.length) return;
+  if (isPostgresBackend()) {
+    const [exists] = await txQuery(`select 1 from ${INVOICE_TABLE} where invoice_no = $1`, [invoiceNo]);
+    if (!exists) throw new Error("Invoice not found.");
+    await upsertSheetRows(SERVICE_INVOICES_SHEET, ["InvoiceNo", ...headers], [[invoiceNo, ...headers.map((header) => cells[header])]]);
+    return;
+  }
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
+  if (rowNumber <= 1) throw new Error("Invoice not found.");
+  await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data: headers.map((header) => ({
+    range: `${SERVICE_INVOICES_SHEET}!${String.fromCharCode(65 + SERVICE_INVOICES_HEADERS.indexOf(header))}${rowNumber}`, values: [[cells[header] ?? ""]],
+  })) } });
+}
 
 async function readServiceInvoiceItemValues(sheets: Awaited<ReturnType<typeof getSheetsClient>>, spreadsheetId: string): Promise<string[][]> {
   try {
@@ -703,12 +758,29 @@ async function processServiceInvoice(
   copyExistingBilling = false,
   copiedServiceContext?: ServiceInvoiceContext,
 ): Promise<ServiceInvoiceResponse> {
+  if (!isPostgresBackend()) return processServiceInvoiceImpl(payload, userId, copyExistingBilling, copiedServiceContext);
+  // One transaction under the invoices lock: the number check, the Sales Order total check, the
+  // header, the lines, the handover and the discount allocation commit together or not at all.
+  return inTransaction(currentActor() ?? userId, async () => {
+    await takeInvoiceLock();
+    return processServiceInvoiceImpl(payload, userId, copyExistingBilling, copiedServiceContext);
+  });
+}
+
+async function processServiceInvoiceImpl(
+  payload: CreateServiceInvoicePayload,
+  userId: string,
+  copyExistingBilling: boolean,
+  copiedServiceContext?: ServiceInvoiceContext,
+): Promise<ServiceInvoiceResponse> {
+  const pg = isPostgresBackend();
   try {
     validateInvoiceItems(payload.items, payload.status === "draft");
     if (payload.status && !["draft", "created"].includes(payload.status)) throw new Error("Invalid invoice status for creation.");
     if (payload.status === "cancelled") throw new Error("Use Cancel and create corrected copy to cancel a Service Invoice.");
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    let sheets!: Awaited<ReturnType<typeof getSheetsClient>>;
+    let spreadsheetId = "";
+    if (!pg) { sheets = await getSheetsClient(); spreadsheetId = await getDatabaseSpreadsheetId(); }
 
     const isDraft = payload.status === "draft";
     let invoiceNo = String(payload.invoiceNo ?? "").trim();
@@ -721,7 +793,7 @@ async function processServiceInvoice(
       }
     }
 
-    if (!invoiceNo.startsWith("DRAFT-")) {
+    if (!pg && !invoiceNo.startsWith("DRAFT-")) {
       const allRows = await sheets.spreadsheets.values.get({
         spreadsheetId,
         range: `${SERVICE_INVOICES_SHEET}!A2:A`,
@@ -783,7 +855,7 @@ async function processServiceInvoice(
     if (invoicePrintItems(payload.items, serviceContext).length > TEMPLATE_ITEM_END_ROW - TEMPLATE_ITEM_START_ROW + 1) throw new InvoiceBillingError("Too many invoice lines, including the service location notation.");
     // A corrected copy re-saves lines the original invoice already carried, so they stay valid.
     const catalogReferences = await itemCatalogReferences(payload.items, copyExistingBilling ? new Set(payload.items.flatMap((item) => (item.productId ? [item.productId] : []))) : undefined);
-    if (catalogReferences.some((entry) => entry.productId)) await ensureServiceInvoiceItemCatalogHeaders(sheets, spreadsheetId);
+    if (!pg && catalogReferences.some((entry) => entry.productId)) await ensureServiceInvoiceItemCatalogHeaders(sheets, spreadsheetId);
     const headerRow = [
       invoiceNo,
       payload.date,
@@ -810,6 +882,36 @@ async function processServiceInvoice(
     if (headerRow.length !== SERVICE_INVOICES_HEADERS.length) {
       throw new Error("ServiceInvoices row width does not match the A:U schema.");
     }
+    const itemRows = payload.items.map((item, index) => [
+      invoiceNo,
+      normalizeDescription(item.description),
+      item.quantity,
+      item.unitPrice,
+      (item.quantity || 0) * (item.unitPrice || 0),
+      catalogReferences[index].productId,
+      catalogReferences[index].categoryId,
+    ]);
+    let trackerAssignmentOutcome: ServiceInvoiceResponse["trackerAssignmentOutcome"];
+    let trackerAssignmentWarning: string | undefined;
+    if (pg) {
+      // An outdated PO/TR copy on the linked DR is corrected with the save (resolveDeliveryReceiptReferences is read-only here).
+      if (payload.drNumber !== undefined && payload.drNumber !== null && references.salesOrderId) {
+        await txQuery(
+          `update aic.delivery_receipts set po_number = nullif($2, ''), sales_order_no = nullif($3, '')
+           where dr_number = $1 and (po_number is distinct from nullif($2, '') or sales_order_no is distinct from nullif($3, ''))`,
+          [payload.drNumber, references.poNo, references.trNo],
+        );
+      }
+      await insertInvoice(headerRow, itemRows);
+      if (invoiceKind === "service" && !isDraft) {
+        trackerAssignmentOutcome = await commitDocumentWithHandover(
+          { sheet: "ServiceInvoices", row: headerRow },
+          { documentType: "service_invoice", documentNumber: invoiceNo, customerName: companyName,
+            assignedToId: technicianId, assignedToName: technicianName, assignedBy: userId,
+            assignedByName: payload.preparedBy || userId },
+        );
+      }
+    } else {
     const headerResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
       range: `${SERVICE_INVOICES_SHEET}!A1:U1`,
@@ -818,8 +920,6 @@ async function processServiceInvoice(
     if (SERVICE_INVOICES_HEADERS.some((expected, index) => actualHeaders[index] !== expected)) {
       throw new Error("ServiceInvoices headers do not match the expected A:U columns. Invoice was not saved.");
     }
-    let trackerAssignmentOutcome: ServiceInvoiceResponse["trackerAssignmentOutcome"];
-    let trackerAssignmentWarning: string | undefined;
     let appendedRow: number;
     if (invoiceKind === "service" && !isDraft) {
       trackerAssignmentOutcome = await commitDocumentWithHandover(
@@ -847,15 +947,6 @@ async function processServiceInvoice(
       throw new Error(`ServiceInvoices row ${appendedRow} could not be verified in column A. Invoice items were not saved.`);
     }
 
-    const itemRows = payload.items.map((item, index) => [
-      invoiceNo,
-      normalizeDescription(item.description),
-      item.quantity,
-      item.unitPrice,
-      (item.quantity || 0) * (item.unitPrice || 0),
-      catalogReferences[index].productId,
-      catalogReferences[index].categoryId,
-    ]);
     if (itemRows.length > 0) {
       const itemsAppendResponse = await sheets.spreadsheets.values.append({
         spreadsheetId,
@@ -866,6 +957,7 @@ async function processServiceInvoice(
       });
       appendedRowNumber(itemsAppendResponse.data.updates?.updatedRange, SERVICE_INVOICE_ITEMS_SHEET, "G", itemRows.length);
     }
+    }
 
     if (references.salesOrderId) {
       const allocations = await syncSalesOrderInvoiceDiscounts(await getOrderDetail(references.salesOrderId));
@@ -874,7 +966,7 @@ async function processServiceInvoice(
     }
     if (invoiceKind === "sales" && !isDraft && deliveryPic.assignedPicUserId) {
       try {
-        const assignment = await ensureAutomaticDocumentHandover({
+        const assign = () => ensureAutomaticDocumentHandover({
           documentType: (invoiceKind === "sales" ? "sales_invoice" : "service_invoice"),
           documentNumber: invoiceNo,
           customerName: companyName,
@@ -884,6 +976,8 @@ async function processServiceInvoice(
           assignedByName: payload.preparedBy || userId,
           notes: "Automatically assigned from Service Invoice",
         });
+        // A failing handover rolls back only itself (savepoint); the invoice stays saved.
+        const assignment = pg ? await inTransaction(currentActor() ?? userId, assign) : await assign();
         trackerAssignmentOutcome = assignment.outcome;
         if (assignment.outcome === "already_returned") {
           trackerAssignmentWarning = "The existing Document Tracker assignment was returned and requires manual review.";
@@ -1681,14 +1775,13 @@ async function syncServiceInvoiceReportLink(
 
 /** Update only editable invoice snapshots when a Sales Order changes. */
 async function syncSalesOrderInvoiceDiscounts(source: { order: import("@/types/salesOrder").SalesOrder; items: import("@/types/salesOrder").SalesOrderItem[] }): Promise<Record<string, InvoiceDiscountData>> {
-  if (isPostgresBackend()) return {}; // ported with the invoice saves; until then no Google call
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const headers = await sheets.spreadsheets.values.get({ spreadsheetId, range: SERVICE_INVOICES_RANGE });
-  const rows = headers.data.values || [];
+  const pg = isPostgresBackend();
+  const sheets = pg ? undefined : await getSheetsClient();
+  const spreadsheetId = pg ? "" : await getDatabaseSpreadsheetId();
+  const rows: string[][] = pg ? await sheetRowsForRange(SERVICE_INVOICES_RANGE) : ((await sheets!.spreadsheets.values.get({ spreadsheetId, range: SERVICE_INVOICES_RANGE })).data.values || []) as string[][];
   const linked = rows.map((row, index) => ({ row, index })).filter(({ row }) => String(row[18]) === source.order.salesOrderId && ["draft", "created", "paid"].includes(String(row[8])));
   if (!linked.some(({ row }) => ["draft", "created"].includes(String(row[8])))) return {};
-  const allItems = await readServiceInvoiceItemValues(sheets, spreadsheetId);
+  const allItems = pg ? await sheetRowsForRange(SERVICE_INVOICE_ITEMS_RANGE) : await readServiceInvoiceItemValues(sheets!, spreadsheetId);
   const invoices = linked.map(({ row, index }) => {
     const metadata = parseInvoiceMetadata(row[19]);
     const items = allItems.filter(item => String(item[0]) === String(row[0])).map(item => ({ description: String(item[1]), quantity: Number(item[2]) || 0, unitPrice: Number(item[3]) || 0, productId: String(item[5] || "") || undefined }));
@@ -1697,12 +1790,20 @@ async function syncSalesOrderInvoiceDiscounts(source: { order: import("@/types/s
   });
   const allocations = allocateInvoiceDiscounts(source, invoices, invoiceKind);
   const result: Record<string, InvoiceDiscountData> = {};
+  const draftOrCreated = invoices.flatMap(({ row, metadata }, i) => (["draft", "created"].includes(String(row[8])) ? [{ invoiceNo: String(row[0]), metadata, discountData: allocations[i] }] : []));
+  if (pg) {
+    for (const { invoiceNo, metadata, discountData } of draftOrCreated) {
+      result[invoiceNo] = discountData;
+      await writeInvoiceCells(invoiceNo, { ManualCompletionData: JSON.stringify({ ...metadata, discountData }) });
+    }
+    return result;
+  }
   const data = invoices.flatMap(({ row, index, metadata }, i) => {
     if (!["draft", "created"].includes(String(row[8]))) return [];
     const discountData = allocations[i]; result[String(row[0])] = discountData;
     return [{ range: `${SERVICE_INVOICES_SHEET}!T${index + 2}`, values: [[JSON.stringify({ ...metadata, discountData })]] }];
   });
-  await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data } });
+  await sheets!.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data } });
   return result;
 }
 
@@ -1712,17 +1813,19 @@ return { readInvoiceItemRows, resolvePreparedByPosition, updateServiceInvoicePay
 /** Every billed invoice (SR and SI) linked to a Sales Order, with its VAT-inclusive total. */
 export interface SalesOrderLinkedInvoice { invoiceKind: InvoiceKind; invoiceNo: string; date: string; status: string; paymentStatus: InvoicePaymentStatus; drNumber: string; total: number }
 export async function readSalesOrderLinkedInvoices(salesOrderId: string): Promise<SalesOrderLinkedInvoice[]> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const pg = isPostgresBackend();
+  const sheets = pg ? undefined : await getSheetsClient();
+  const spreadsheetId = pg ? "" : await getDatabaseSpreadsheetId();
+  const read = async (range: string): Promise<string[][]> => pg ? sheetRowsForRange(range) : ((await sheets!.spreadsheets.values.get({ spreadsheetId, range })).data.values || []) as string[][];
   const kinds: Array<{ kind: InvoiceKind; headers: string; items: string }> = [
     { kind: "service", headers: "ServiceInvoices!A2:U", items: "ServiceInvoiceItems!A2:E" },
     { kind: "sales", headers: "SalesInvoices!A2:U", items: "SalesInvoiceItems!A2:E" },
   ];
   const result = await Promise.all(kinds.map(async ({ kind, headers, items }) => {
-    const rows = ((await sheets.spreadsheets.values.get({ spreadsheetId, range: headers })).data.values || [])
+    const rows = (await read(headers))
       .filter((row) => String(row[18] ?? "").trim() === salesOrderId && BILLED_INVOICE_STATUSES.includes(String(row[8] ?? "").trim()));
     if (!rows.length) return [];
-    const itemRows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: items })).data.values || [];
+    const itemRows = await read(items);
     return rows.map((row) => {
       const invoiceNo = String(row[0] ?? "").trim();
       const lines = itemRows.filter((item) => String(item[0] ?? "").trim() === invoiceNo).map((item) => ({ description: String(item[1] ?? ""), quantity: Number(item[2]) || 0, unitPrice: Number(item[3]) || 0 }));
