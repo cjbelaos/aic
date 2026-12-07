@@ -90,10 +90,16 @@ export default function LiquidationPreviewModal({
   const documentRef = useRef<HTMLDivElement>(null);
   const [reviewIndex, setReviewIndex] = useState<number | null>(null);
   const storedReceipts = approvalActions?.nonVat.receipts;
+  // Approvers check the stored receipts; everyone else checks the items shown in the document.
   const reviewReceipts = useMemo(
-    () => (storedReceipts ?? []).map((it) => toReviewReceipt(it, it.receiptItemId)),
-    [storedReceipts],
+    () => storedReceipts
+      ? storedReceipts.map((it) => toReviewReceipt(it, it.receiptItemId))
+      : items.map((it, i) => toReviewReceipt(it, String(i))),
+    [storedReceipts, items],
   );
+  const canCheckReceipts = approvalActions
+    ? reviewReceipts.length > 0
+    : reviewReceipts.some((r) => r.driveUrl || r.imageSrc);
   const approvalBlock = approvalActions ? getApprovalBlockError(approvalActions.nonVat.receipts) : null;
   // Scale only the preview wrapper; the document retains its print dimensions.
   const fitPreview = useCallback((container: HTMLDivElement | null) => {
@@ -216,7 +222,7 @@ export default function LiquidationPreviewModal({
         {(
           <DialogFooter className="flex flex-col items-stretch gap-3 pt-3 border-t">
             <div className="flex flex-wrap items-center justify-end gap-2 [&>button]:flex-1 sm:[&>button]:flex-none">
-              {approvalActions && reviewReceipts.length > 0 && (
+              {canCheckReceipts && (
                 <Button variant="outline" onClick={() => setReviewIndex(0)}>
                   <Eye className="mr-2 h-4 w-4" />
                   Check receipts ({reviewReceipts.length})
