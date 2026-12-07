@@ -130,7 +130,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
     if (!form || orderLoading) return;
     setBusy(true);
     try {
-      const saved = await request<ProformaInvoice>("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, issue }) });
+      const saved = await request<ProformaInvoice>("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, issue, requestId: crypto.randomUUID() }) });
       setForm({ ...form, expectedVersion: saved.version });
       if (saved.status === "ISSUED") {
         toast.success(editingInvoice?.status === "ISSUED" ? "Proforma updated in both sheets." : `Issued ${saved.invoiceNo}`);
@@ -142,7 +142,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
   const action = useCallback(async (invoice: ProformaInvoice, action: string) => {
     setBusy(true);
     try {
-      const updated = await request<ProformaInvoice>(`/${invoice.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, expectedVersion: invoice.version }) });
+      const updated = await request<ProformaInvoice>(`/${invoice.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, expectedVersion: invoice.version, requestId: crypto.randomUUID() }) });
       toast.success(action === "cancel" ? "Proforma cancelled." : "Proforma saved.");
       setPreview(previous => previous?.id === updated.id ? updated : previous); setCancelTarget(null); await load();
     } catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
@@ -218,7 +218,7 @@ function ProformaNotesEditor({ invoice, onSaved }: { invoice: ProformaInvoice; o
   async function save() {
     setSaving(true);
     try {
-      onSaved(await request<ProformaInvoice>(`/${invoice.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "notes", expectedVersion: invoice.version, notes }) }));
+      onSaved(await request<ProformaInvoice>(`/${invoice.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "notes", expectedVersion: invoice.version, requestId: crypto.randomUUID(), notes }) }));
       toast.success("Internal notes saved.");
     } catch (error) { toast.error(errorText(error)); } finally { setSaving(false); }
   }

@@ -7,7 +7,21 @@ const { randomUUID } = require('node:crypto');
 const { createHarness, usePostgresStaging, closePool, run } = require('./lib/ts-harness.cjs');
 
 if (!usePostgresStaging()) { console.log('SKIP proforma-postgres: no STAGING_APP_DATABASE_URL'); process.exit(0); }
-const h = createHarness({ 'next/headers': { cookies: async () => ({ get: () => undefined, set: () => {}, delete: () => {} }) } });
+const cookieJar = new Map();
+const drive = { created: [], touched: [], used: false };
+const fakeDrive = {
+  files: {
+    create: async (args) => { drive.created.push(args.requestBody); return { data: { id: `FILE-${drive.created.length}` } }; },
+    update: async () => { drive.touched.push('update'); return { data: {} }; },
+    list: async () => { drive.touched.push('list'); return { data: { files: [] } }; },
+  },
+};
+const refuse = () => { throw new Error('Test tried to use Google (getSheetsClient); tests must stay off live Sheets/Drive.'); };
+const h = createHarness({
+  'next/headers': { cookies: async () => ({ get: (n) => (cookieJar.has(n) ? { value: cookieJar.get(n) } : undefined), set: () => {}, delete: () => {} }) },
+  'next/server': { NextResponse: class { static json(body, init = {}) { return new Response(JSON.stringify(body), { status: init.status ?? 200, headers: { 'content-type': 'application/json' } }); } } },
+  '@/lib/googleSheets': { getSheetsClient: refuse, getDatabaseSpreadsheetId: refuse, escapeDriveQueryValue: (v) => v, getDriveUploadClient: async () => { drive.used = true; return fakeDrive; } },
+});
 const db = h.load('src/lib/db/postgres.ts');
 const service = h.load('src/lib/proforma/service.ts');
 const repository = h.load('src/lib/proforma/repository.ts');
@@ -50,6 +64,18 @@ async function loadFixture() {
   assert.ok(items.length, 'the Sales Order has no billable lines');
   fx = { userId: admin.user_id, order, items };
 }
+
+const uploadFile = (id, version, kind = 'pdf') => {
+  const form = new FormData();
+  form.set('file', new File([Buffer.from('%PDF-1.4 test')], 'x.pdf', { type: 'application/pdf' }));
+  form.set('kind', kind); form.set('version', String(version));
+  return h.load('src/app/api/proforma-invoices/[id]/files/route.ts').POST(new Request('http://t/', { method: 'POST', body: form }), { params: Promise.resolve({ id }) });
+};
+const withFolderVar = async (value, fn) => {
+  const previous = process.env.PROFORMA_DRIVE_FOLDER_ID;
+  if (value === undefined) delete process.env.PROFORMA_DRIVE_FOLDER_ID; else process.env.PROFORMA_DRIVE_FOLDER_ID = value;
+  try { return await fn(); } finally { if (previous === undefined) delete process.env.PROFORMA_DRIVE_FOLDER_ID; else process.env.PROFORMA_DRIVE_FOLDER_ID = previous; }
+};
 
 run('proforma-postgres', [
   ['setup', loadFixture],
@@ -136,5 +162,32 @@ run('proforma-postgres', [
     assert.equal(n, 1);
     const [{ dup }] = await q('select count(*)::int as dup from (select invoice_no from aic.proforma_invoices where invoice_no is not null group by 1 having count(*) > 1) d');
     assert.equal(dup, 0, 'no number may be used twice');
+  })],
+  ['file upload without PROFORMA_DRIVE_FOLDER_ID answers 400 and uploads nothing', inRolledBack(async () => {
+    cookieJar.set('aic_session', h.load('src/lib/auth/session.ts').createSessionToken({ userId: fx.userId, username: 'tester', email: '', userRoleId: 1, departmentId: 0, positionId: 0, fullName: 'Proforma Tester' }));
+    const draft = input();
+    await service.saveProforma(draft, user(), false);
+    const issued = await service.changeProforma(draft.id, 'issue', 1, user(), undefined, false);
+    drive.used = false; drive.created.length = 0; drive.touched.length = 0;
+    const res = await withFolderVar(undefined, () => uploadFile(draft.id, issued.version));
+    const json = await res.json();
+    assert.equal(res.status, 400, JSON.stringify(json));
+    assert.match(json.error, /PROFORMA_DRIVE_FOLDER_ID/);
+    assert.equal(drive.used, false, 'Drive was touched');
+    assert.equal(drive.created.length + drive.touched.length, 0);
+  })],
+  ['a second upload creates a new file and never calls files.update', inRolledBack(async () => {
+    const draft = input();
+    await service.saveProforma(draft, user(), false);
+    const issued = await service.changeProforma(draft.id, 'issue', 1, user(), undefined, false);
+    drive.created.length = 0; drive.touched.length = 0;
+    const first = await withFolderVar('FOLDER-TEST', () => uploadFile(draft.id, issued.version));
+    assert.equal(first.status, 200, JSON.stringify(await first.json()));
+    const second = await withFolderVar('FOLDER-TEST', () => uploadFile(draft.id, issued.version));
+    assert.equal(second.status, 200, JSON.stringify(await second.json()));
+    assert.equal(drive.created.length, 2, 'each upload adds a file');
+    assert.deepEqual(drive.touched, [], 'no list or update on staging');
+    assert.deepEqual(drive.created.map((file) => file.parents?.[0]), ['FOLDER-TEST', 'FOLDER-TEST']);
+    assert.match((await stored(draft.id)).pdf_link, /FILE-2/);
   })],
 ]).finally(closePool);

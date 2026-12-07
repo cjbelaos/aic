@@ -87,11 +87,10 @@ const DETAILS = [
   ['purchase-requests', 'PurchaseRequests', 'id'],
   ['contracts', 'Contracts', 'id'],
   ['fti/requests', 'FTIRequests', 'controlNo'],
+  ['proforma-invoices', 'ProformaInvoices', 'id'],
 ];
 
-const EXPECTED_REMAINING = new Set([
-  'proforma-invoices',
-]);
+const EXPECTED_REMAINING = new Set([]);
 const EXPECTED_AUTH_BOUNDARY = new Set([
   'reports/technician-earnings',
   'reports/monthly-summary',
