@@ -136,7 +136,7 @@ function cellValue(value: string): string | number {
 
 export async function applyCellEdits(edits: readonly CellEdit[]): Promise<void> {
   if (!edits.length) return;
-  if (isPostgresBackend()) return applyCellEditsPg(edits);
+  if (isPostgresBackend()) { await applyCellEditsPg(edits); return; }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.batchUpdate({

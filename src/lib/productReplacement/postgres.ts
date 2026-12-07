@@ -25,8 +25,13 @@ export async function readTabRowsPg(tab: string): Promise<string[][]> {
   return sheetRows(s.table, s.headers.map((header, i) => s.columns[header] ?? s.columns[`#${i}`] ?? "''"));
 }
 
-/** Applies the planned cell changes inside the open transaction. */
-export async function applyCellEditsPg(edits: readonly CellEdit[]): Promise<void> {
+/**
+ * Applies the planned cell changes inside the open transaction. A cell that no longer holds the planned old value
+ * (or whose row is gone) throws, so the whole replacement is undone. With `skipChanged` (bulk rename) such an edit is
+ * returned instead, and names are compared as the app stores them: trimmed, inner spaces collapsed, case ignored.
+ */
+export async function applyCellEditsPg(edits: readonly CellEdit[], options: { skipChanged?: boolean } = {}): Promise<CellEdit[]> {
+  const skipped: CellEdit[] = [];
   const keys = new Map<string, string[]>();
   for (const edit of edits) {
     const s = spec(edit.sheet);
@@ -39,13 +44,21 @@ export async function applyCellEditsPg(edits: readonly CellEdit[]): Promise<void
     if (AUDIT_COLUMNS.has(target.column)) continue;
     if (!keys.has(edit.sheet)) keys.set(edit.sheet, (await sheetRows(s.table, [`${keyOf(edit.sheet)}::text`])).map((row) => row[0]));
     const key = keys.get(edit.sheet)![edit.rowNumber - 2];
-    if (key === undefined) throw new Error(`${edit.sheet} row ${edit.rowNumber} no longer exists. Preview again.`);
+    if (key === undefined) {
+      if (options.skipChanged) { skipped.push(edit); continue; }
+      throw new Error(`${edit.sheet} row ${edit.rowNumber} no longer exists. Preview again.`);
+    }
+    const norm = (expression: string) => `upper(regexp_replace(btrim(${expression}), '\\s+', ' ', 'g'))`;
     const changed = await txQuery<{ k: string }>(
-      `update ${s.table} set ${quote(target.column)} = $1::${target.type} where ${keyOf(edit.sheet)}::text = $2 and (${read}) = $3 returning 1 as k`,
+      `update ${s.table} set ${quote(target.column)} = $1::${target.type} where ${keyOf(edit.sheet)}::text = $2 and ${options.skipChanged ? `${norm(`(${read})::text`)} = ${norm("$3::text")}` : `(${read}) = $3`} returning 1 as k`,
       [edit.newValue.trim() === "" ? null : edit.newValue, key, edit.oldValue],
     );
-    if (!changed.length) throw new Error(`${edit.sheet} row ${edit.rowNumber} changed since the preview. Preview again.`);
+    if (!changed.length) {
+      if (options.skipChanged) { skipped.push(edit); continue; }
+      throw new Error(`${edit.sheet} row ${edit.rowNumber} changed since the preview. Preview again.`);
+    }
   }
+  return skipped;
 }
 
 export async function deactivateProductPg(productId: string): Promise<void> {

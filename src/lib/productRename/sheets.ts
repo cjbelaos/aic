@@ -3,7 +3,9 @@
 // re-sync and the ProductRenames audit trail.
 
 import { randomUUID } from "node:crypto";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { applyCellEditsPg, readTabRowsPg } from "@/lib/productReplacement/postgres";
 import { parseDeliveryItemRow } from "@/lib/deliverySerials";
 import { loadBalances } from "@/lib/inventory/service";
 import { readProformas } from "@/lib/proforma/repository";
@@ -26,7 +28,16 @@ const RAW_RANGES = {
 } as const;
 type RawKey = keyof typeof RAW_RANGES;
 
+const RAW_TABS: Record<RawKey, string> = {
+  products: "Products", prItems: "PurchaseRequestItems", drItems: "DeliveryReceiptItems", quotationDetails: "QuotationDetails", poItems: "PurchaseOrderItems",
+};
+
 async function readRawTabs(): Promise<Record<RawKey, unknown[][]>> {
+  if (isPostgresBackend()) {
+    const keys = Object.keys(RAW_RANGES) as RawKey[];
+    const tables = await Promise.all(keys.map((key) => readTabRowsPg(RAW_TABS[key])));
+    return Object.fromEntries(keys.map((key, i) => [key, tables[i]])) as Record<RawKey, unknown[][]>;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const keys = Object.keys(RAW_RANGES) as RawKey[];
@@ -146,6 +157,7 @@ export async function readRenameSnapshot(): Promise<LoadedRenameSnapshot> {
  */
 export async function applyCellEdits(edits: readonly CellEdit[]): Promise<CellEdit[]> {
   if (!edits.length) return [];
+  if (isPostgresBackend()) return applyCellEditsPg(edits, { skipChanged: true });
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const ranges = edits.map((e) => `${e.sheet}!${e.column}${e.rowNumber}`);
@@ -208,6 +220,7 @@ export async function applySalesOrderRename(
 
 /** Re-projects one Sales Order onto the Sales Order Tracker after its lines were renamed. */
 export async function resyncSalesOrderTracker(salesOrderId: string): Promise<void> {
+  if (isPostgresBackend()) return; // the Sales Order Tracker is never written from PostgreSQL
   const detail = await readSalesOrderDetailSnapshot(salesOrderId);
   if (!detail.order) throw new Error(`Sales Order ${salesOrderId} was not found.`);
   await syncSalesOrderToTracker(detail.order, detail.items);
@@ -221,6 +234,7 @@ const AUDIT_HEADERS = ["RenameId", "Actor", "StartedAt", "FinishedAt", "Status",
 const AUDIT_ROWS_HEADERS = ["RenameId", "Sheet", "RowNumber", "Column", "OldValue", "NewValue", "AppliedAt"];
 
 export async function ensureRenameAuditTabs(): Promise<void> {
+  if (isPostgresBackend()) return; // the audit tables come from a migration
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const meta = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
@@ -235,6 +249,10 @@ export async function ensureRenameAuditTabs(): Promise<void> {
 }
 
 export async function appendRenameAuditStart(renameId: string, actor: string, startedAt: string, productCount: number): Promise<void> {
+  if (isPostgresBackend()) {
+    await txQuery("insert into aic.product_renames (rename_id, actor, started_at, status, product_count) values ($1, $2, $3, 'running', $4)", [renameId, actor, startedAt, productCount]);
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -245,6 +263,16 @@ export async function appendRenameAuditStart(renameId: string, actor: string, st
 
 export async function appendRenameAuditRows(renameId: string, edits: readonly CellEdit[], appliedAt: string): Promise<void> {
   if (!edits.length) return;
+  if (isPostgresBackend()) {
+    const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.product_rename_rows");
+    for (const [i, e] of edits.entries()) {
+      await txQuery(
+        "insert into aic.product_rename_rows (line_no, rename_id, sheet_name, row_number, column_name, old_value, new_value, applied_at) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [Number(next) + i, renameId, e.sheet, e.rowNumber, e.column, e.oldValue, e.newValue, appliedAt],
+      );
+    }
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   await sheets.spreadsheets.values.append({
@@ -254,6 +282,10 @@ export async function appendRenameAuditRows(renameId: string, edits: readonly Ce
 }
 
 export async function finishRenameAudit(renameId: string, status: "completed" | "partial", finishedAt: string, error = ""): Promise<void> {
+  if (isPostgresBackend()) {
+    await txQuery("update aic.product_renames set finished_at = $2, status = $3, error = nullif($4, '') where rename_id = $1", [renameId, finishedAt, status, error]);
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${AUDIT_TAB}!A2:A` })).data.values ?? [];
