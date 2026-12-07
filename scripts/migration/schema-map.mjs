@@ -184,7 +184,7 @@ export const TABLES = [
   { tab: "Liquidations", table: "liquidations", pk: "liquidation_id",
     cols: "LiquidationId:t ControlNo:t UserId:t TotalAmount:n Status:t ApprovedByUserId:t ApprovedByName:t ApprovedBySignatureUrl:t ApprovedDate:ts ApprovalComment:t TotalAmountRequested:n CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua ReturnDate:d ReturnEvidenceFileId:t ReturnEvidenceName:t ReturnUpdatedBy:t ReturnUpdatedAt:ts" },
   { tab: "ReceiptItems", table: "receipt_items", pk: "receipt_item_id",
-    cols: "ReceiptItemId:t LiquidationId:t Date=receipt_date:d Description:t MiscellaneousCode:t Amount:n ReceiptImageUrl:t SINumber=si_number:t SIDate=si_date:d DRNumber=dr_number:t DRDate=dr_date:d CRNumber=cr_number:t CRDate=cr_date:d BSNumber=bs_number:t BSDate=bs_date:d ORNumber=or_number:t ORDate=or_date:d OthersDate:d RefNo:t TIN:t SupplierName:t Address:t CheckNo:t CVNo=cv_no:t Particulars:t GrossAmount:n VAT=vat:n EWT=ewt:n CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
+    cols: "ReceiptItemId:t LiquidationId:t Date=receipt_date:d Description:t MiscellaneousCode:t Amount:n ReceiptImageUrl:t SINumber=si_number:t SIDate=si_date:d DRNumber=dr_number:t DRDate=dr_date:d CRNumber=cr_number:t CRDate=cr_date:d BSNumber=bs_number:t BSDate=bs_date:d ORNumber=or_number:t ORDate=or_date:d OthersDate:d RefNo:t TIN:t SupplierName:t Address:t CheckNo:t CVNo=cv_no:t Particulars:t GrossAmount:n VAT=vat:n EWT=ewt:n CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua FTIControlNo=fti_control_no:t NoReceiptNumber=no_receipt_number:b NonVatReason=non_vat_reason:t NonVatConfirmedBy=non_vat_confirmed_by:t NonVatConfirmedAt=non_vat_confirmed_at:ts" },
 
   // ── other operations ───────────────────────────────────────
   { tab: "DocumentHandover", table: "document_handovers", pk: "id",
@@ -283,4 +283,5 @@ export const SQL_TYPES = { t: "text", i: "integer", n: "numeric", d: "date", b: 
 
 // Tabs deliberately not imported (see docs/superpowers/migration/02-data-inventory.md).
 // Credential/template/lock tabs are never read at all (capture-snapshot.mjs EXCLUDED_TABS).
-export const SKIPPED_TABS = ["ScheduleCalendar"];
+// ReceiptItems_Accounting is a formula tab for accounting to copy; the app never reads or writes it.
+export const SKIPPED_TABS = ["ScheduleCalendar", "ReceiptItems_Accounting"];

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { CORRECTED_NON_VAT_REASON, getApprovalBlockError, getIncompleteReceiptError, getNonVatReasonError, getReferenceRequiredError, getVatReferenceError, getVatVendorError, hasDocumentReference, isAwaitingNonVatConfirmation, isNonVatConfirmed, withReceiptReferenceDates } from "@/lib/liquidation-validation";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
-import { currentActor, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
+import { currentActor, dbQuery, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { applyReferenceEdit } from "@/lib/liquidation-reference-edit";
 import type {
@@ -475,6 +475,11 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
   });
 }
 
+/** mapReceiptItemToRow prefixes text with an apostrophe so Google Sheets keeps it as text; PostgreSQL stores the text as typed. */
+function withoutSheetsTextPrefix<T>(cells: T[]): T[] {
+  return cells.map((cell) => (typeof cell === "string" && cell.startsWith("'") ? (cell.slice(1) as T) : cell));
+}
+
 function mapReceiptItemToRow(
   item: ReceiptItem,
   updatedBy = "System",
@@ -782,7 +787,7 @@ export async function addReceiptItems(
       const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
       const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
       await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers,
-        added.map((item) => mapReceiptItemToRow(item, who, now)));
+        added.map((item) => withoutSheetsTextPrefix(mapReceiptItemToRow(item, who, now))));
       const [{ total }] = await txQuery<{ total: string }>(
         "select coalesce(sum(coalesce(gross_amount, amount, 0)), 0)::text total from aic.receipt_items where liquidation_id = $1",
         [liquidationId],
@@ -883,10 +888,10 @@ export async function replaceReceiptItems(
       if (validItems.length) {
         const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
         const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
-        const rows = validItems.map((item) => mapReceiptItemToRow({
+        const rows = validItems.map((item) => withoutSheetsTextPrefix(mapReceiptItemToRow({
           ...item, receiptItemId: generateUUID(), liquidationId,
           receiptImageUrl: item.receiptImageUrl || "",
-        }, who, now, liquidation.createdBy || who, liquidation.createdAt || now));
+        }, who, now, liquidation.createdBy || who, liquidation.createdAt || now)));
         await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers, rows);
       }
       const [{ total }] = await txQuery<{ total: string }>(
@@ -1004,27 +1009,24 @@ export async function replaceReceiptItems(
   return refreshed;
 }
 
-/**
- * Corrects references, date and VAT on an APPROVED liquidation, updating rows in
- * place. Gross, EWT, liquidation totals and status are never written.
- */
-export async function updateReceiptReferences(
-  liquidationId: string,
-  edits: ReferenceEdit[],
-  updatedBy: string,
-): Promise<ReceiptItem[]> {
-  const liquidation = await readLiquidationForWrite(liquidationId);
-  if ((liquidation.status || "").toUpperCase() !== "APPROVED") {
-    throw new Error("References can only be edited here on approved liquidations.");
-  }
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  // Unfiltered read: array index + 2 must stay the sheet row number.
-  const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE_RECEIPT_ITEMS })).data.values || [];
-  const now = new Date().toISOString();
+type ReceiptSpan = [string, string, number, number]; // first column letter, last column letter, first index, last index
 
-  // Validate and build every change before writing anything.
-  const changes = edits.map((edit) => {
+/** The ReceiptItems cells a reference correction may write. Money cells only when VAT was switched, never from a re-parsed display value. */
+function receiptUpdateSpans({ vatSwitched, derivedGross }: { vatSwitched: boolean; derivedGross: boolean }): ReceiptSpan[] {
+  return [
+    ["C", "C", 2, 2],
+    ...(vatSwitched ? [["F", "F", 5, 5] as ReceiptSpan] : []),
+    ["H", "X", 7, 23],
+    ...(derivedGross ? [["Z", "Z", 25, 25] as ReceiptSpan] : []),
+    ...(vatSwitched ? [["AA", "AA", 26, 26] as ReceiptSpan] : []),
+    ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
+    ...(vatSwitched ? [["AI", "AK", 34, 36] as ReceiptSpan] : []),
+  ];
+}
+
+/** Validates and builds every change before anything is written. `rows` must be unfiltered (index + 2 is the row). */
+function buildReferenceChanges(rows: string[][], liquidationId: string, edits: ReferenceEdit[], updatedBy: string, now: string) {
+  return edits.map((edit) => {
     const index = rows.findIndex((row) => {
       const stored = parseReceiptRow(row);
       return stored.receiptItemId === edit.receiptItemId && stored.liquidationId === liquidationId;
@@ -1046,22 +1048,51 @@ export async function updateReceiptReferences(
       derivedGross: before.grossAmount === undefined && item.grossAmount !== undefined,
     };
   });
+}
+
+/**
+ * Corrects references, date and VAT on an APPROVED liquidation, updating rows in
+ * place. Gross, EWT, liquidation totals and status are never written.
+ */
+export async function updateReceiptReferences(
+  liquidationId: string,
+  edits: ReferenceEdit[],
+  updatedBy: string,
+): Promise<ReceiptItem[]> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? updatedBy, async () => {
+      const [parent] = await txQuery<{ status: string }>("select status from aic.liquidations where liquidation_id = $1 for update", [liquidationId]);
+      if (!parent) throw new Error(`Liquidation ${liquidationId} not found.`);
+      if ((parent.status || "").toUpperCase() !== "APPROVED") throw new Error("References can only be edited here on approved liquidations.");
+      const now = new Date().toISOString();
+      const changes = buildReferenceChanges(await sheetRowsForRange(RANGE_RECEIPT_ITEMS), liquidationId, edits, updatedBy, now);
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
+      const headers = SHEET_COLUMNS.ReceiptItems.headers;
+      for (const change of changes) {
+        const cells = withoutSheetsTextPrefix(mapReceiptItemToRow(change.item, updatedBy, now));
+        const indices = [0, ...receiptUpdateSpans(change).flatMap(([, , start, end]) => Array.from({ length: end - start + 1 }, (_, i) => start + i))];
+        await upsertSheetRows(RECEIPT_ITEMS_SHEET, indices.map((i) => headers[i]), [indices.map((i) => cells[i])]);
+      }
+      invalidateLiquidationCache();
+      return changes.map(({ item }) => item);
+    });
+  }
+  const liquidation = await readLiquidationForWrite(liquidationId);
+  if ((liquidation.status || "").toUpperCase() !== "APPROVED") {
+    throw new Error("References can only be edited here on approved liquidations.");
+  }
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const sheets = await getSheetsClient();
+  // Unfiltered read: array index + 2 must stay the sheet row number.
+  const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE_RECEIPT_ITEMS })).data.values || [];
+  const now = new Date().toISOString();
+
+  const changes = buildReferenceChanges(rows, liquidationId, edits, updatedBy, now);
 
   const data = changes.flatMap(({ rowNumber, item, vatSwitched, derivedGross }) => {
     const cells = mapReceiptItemToRow(item, updatedBy, now);
-    // [first column letter, last column letter, first index, last index]
-    // Money cells are rewritten only when VAT was switched, never from a re-parsed display value.
-    type Span = [string, string, number, number];
-    const spans: Span[] = [
-      ["C", "C", 2, 2],
-      ...(vatSwitched ? [["F", "F", 5, 5] as Span] : []),
-      ["H", "X", 7, 23],
-      ...(derivedGross ? [["Z", "Z", 25, 25] as Span] : []),
-      ...(vatSwitched ? [["AA", "AA", 26, 26] as Span] : []),
-      ["AE", "AF", 30, 31], ["AH", "AH", 33, 33],
-      ...(vatSwitched ? [["AI", "AK", 34, 36] as Span] : []),
-    ];
-    return spans.map(([from, to, start, end]) => ({
+    return receiptUpdateSpans({ vatSwitched, derivedGross }).map(([from, to, start, end]) => ({
       range: `${RECEIPT_ITEMS_SHEET}!${from}${rowNumber}${from === to ? "" : `:${to}${rowNumber}`}`,
       values: [cells.slice(start, end + 1)],
     }));
@@ -1087,13 +1118,25 @@ async function readReceiptsForDecision(liquidationId: string): Promise<ReceiptIt
 
 /** One receipt read for a confirm or send-back; array index + 2 is the sheet row. */
 async function readNonVatReceipt(liquidationId: string, receiptItemId: string) {
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const sheets = await getSheetsClient();
-  // One request for both: approvers click through many receipts against a per-minute read quota.
-  const result = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: [RANGE_LIQUIDATIONS, RANGE_RECEIPT_ITEMS] });
-  const [liquidations, rows] = (result.data.valueRanges || []).map((range) => range.values || []);
-  const liquidation = liquidations.slice(1).find((row) => (row[0] || "").toString().trim() === liquidationId);
-  if ((liquidation?.[4] || "").toString().trim().toUpperCase() !== "SUBMITTED") {
+  let status: string;
+  let rows: string[][];
+  let spreadsheetId = "";
+  let sheets: Awaited<ReturnType<typeof getSheetsClient>> | undefined;
+  if (isPostgresBackend()) {
+    const [liquidation] = await dbQuery<{ status: string | null }>("select status from aic.liquidations where liquidation_id = $1", [liquidationId]);
+    status = (liquidation?.status || "").toString().trim().toUpperCase();
+    rows = await sheetRowsForRange(RANGE_RECEIPT_ITEMS);
+  } else {
+    spreadsheetId = await getDatabaseSpreadsheetId();
+    sheets = await getSheetsClient();
+    // One request for both: approvers click through many receipts against a per-minute read quota.
+    const result = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: [RANGE_LIQUIDATIONS, RANGE_RECEIPT_ITEMS] });
+    const [liquidations, receiptRows] = (result.data.valueRanges || []).map((range) => range.values || []);
+    const liquidation = liquidations.slice(1).find((row) => (row[0] || "").toString().trim() === liquidationId);
+    status = (liquidation?.[4] || "").toString().trim().toUpperCase();
+    rows = receiptRows;
+  }
+  if (status !== "SUBMITTED") {
     throw new Error("Non-VAT receipts can only be decided on submitted liquidations.");
   }
   const items = rows.map((row) => parseReceiptRow(row));
@@ -1110,7 +1153,27 @@ export async function confirmNonVatReceipt(
   receiptItemId: string,
   userId: string,
 ): Promise<{ confirmedBy: string; confirmedAt: string }> {
+  if (isPostgresBackend()) {
+    return inTransaction(currentActor() ?? userId, async () => {
+      // The row lock makes two approvers clicking together confirm once; the second sees the first's decision.
+      await txQuery("select 1 from aic.receipt_items where receipt_item_id = $1 for update", [receiptItemId]);
+      const { item } = await readNonVatReceipt(liquidationId, receiptItemId);
+      const incomplete = getIncompleteReceiptError([item]);
+      if (incomplete) {
+        throw new Error(`This receipt cannot be confirmed, only sent back. ${incomplete.replace(/^Receipt item 1: /, "")}`);
+      }
+      if (isNonVatConfirmed(item)) {
+        return { confirmedBy: item.nonVatConfirmedBy as string, confirmedAt: item.nonVatConfirmedAt as string };
+      }
+      const confirmedAt = new Date().toISOString();
+      const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
+      await upsertSheetRows(RECEIPT_ITEMS_SHEET, ["ReceiptItemId", "NonVatConfirmedBy", "NonVatConfirmedAt"], [[receiptItemId, userId, confirmedAt]]);
+      cache.delete("liq:receiptItems"); // Liquidations did not change.
+      return { confirmedBy: userId, confirmedAt };
+    });
+  }
   const { item, rowNumber, spreadsheetId, sheets } = await readNonVatReceipt(liquidationId, receiptItemId);
+  if (!sheets) throw new Error("Google Sheets is not available.");
   const incomplete = getIncompleteReceiptError([item]);
   if (incomplete) {
     throw new Error(`This receipt cannot be confirmed, only sent back. ${incomplete.replace(/^Receipt item 1: /, "")}`);
@@ -1463,6 +1526,8 @@ export async function updateLiquidationControlNo(
          updated_by = $4, updated_at = $5 where liquidation_id = $1`,
         [liquidationId, newControlNo, request?.total_amount ?? null, requestingUserId, now],
       );
+      // Each receipt's FTIControlNo follows the liquidation's link.
+      await txQuery("update aic.receipt_items set fti_control_no = nullif($2, '') where liquidation_id = $1", [liquidationId, trimmed]);
       invalidateLiquidationCache();
     });
     return;

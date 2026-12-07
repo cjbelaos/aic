@@ -6488,7 +6488,12 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       "CreatedBy": "coalesce(created_by::text, '')",
       "CreatedAt": "coalesce(to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
       "UpdatedBy": "coalesce(updated_by::text, '')",
-      "UpdatedAt": "coalesce(to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
+      "UpdatedAt": "coalesce(to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "FTIControlNo": "coalesce(fti_control_no::text, '')",
+      "NoReceiptNumber": "case when no_receipt_number then 'TRUE' when not no_receipt_number then 'FALSE' else '' end",
+      "NonVatReason": "coalesce(non_vat_reason::text, '')",
+      "NonVatConfirmedBy": "coalesce(non_vat_confirmed_by::text, '')",
+      "NonVatConfirmedAt": "coalesce(to_char(non_vat_confirmed_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
     },
     "targets": {
       "ReceiptItemId": {
@@ -6618,6 +6623,27 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       },
       "UpdatedAt": {
         "column": "updated_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "FTIControlNo": {
+        "column": "fti_control_no",
+        "type": "text"
+      },
+      "NoReceiptNumber": {
+        "column": "no_receipt_number",
+        "type": "boolean"
+      },
+      "NonVatReason": {
+        "column": "non_vat_reason",
+        "type": "text"
+      },
+      "NonVatConfirmedBy": {
+        "column": "non_vat_confirmed_by",
+        "type": "text"
+      },
+      "NonVatConfirmedAt": {
+        "column": "non_vat_confirmed_at",
         "type": "timestamptz",
         "clock": "iso"
       }
