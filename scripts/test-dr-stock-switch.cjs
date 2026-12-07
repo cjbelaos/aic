@@ -7,7 +7,7 @@ const ts = require("typescript");
 function load(file, mocks = {}) {
   const mod = { exports: {} };
   const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
-  new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? {} : require(id)), mod, mod.exports);
+  new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? (require("./lib/sheets-mode-stubs.cjs").SHEETS_MODE_STUBS[id] ?? {}) : require(id)), mod, mod.exports);
   return mod.exports;
 }
 

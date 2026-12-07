@@ -34,7 +34,7 @@ for (const [m, p] of blocked) assert.equal(ok(m, p), false, `${m} ${p} should be
 function load(file, mocks, options = {}) {
   const mod = { exports: {} };
   const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, ...options } }).outputText;
-  new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? {} : require(id)), mod, mod.exports);
+  new Function("require", "module", "exports", js)((id) => (Object.hasOwn(mocks, id) ? mocks[id] : id.startsWith("@/") ? (require("./lib/sheets-mode-stubs.cjs").SHEETS_MODE_STUBS[id] ?? {}) : require(id)), mod, mod.exports);
   return mod.exports;
 }
 
@@ -46,8 +46,10 @@ async function resolveReferences(options) {
     get: async ({ range }) => ({ data: { values: /!A2:A$/.test(range) ? [["4089"]] : [row] } }),
     batchUpdate: async () => { writes += 1; return {}; },
   } } };
+  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" };
   const { resolveDeliveryReceiptReferences } = load("src/lib/deliverySheets.ts", {
-    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/googleSheets": googleSheets,
+    "@/lib/recordRow": load("src/lib/recordRow.ts", { "@/lib/googleSheets": googleSheets }),
     "@/lib/deliveryReference": load("src/lib/deliveryReference.ts", {}),
     "@/lib/salesOrders/service": { getOrderDetail: async () => ({ order: { customerPONo: "NEW-PO", salesOrderNo: "NEW-TR" } }) },
   });
@@ -66,7 +68,9 @@ async function persistPassedByDetailRoute(file, roleId) {
       return { data: { values: [row] } };
     },
   } } };
+  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" };
   const { GET } = load(file, {
+    "@/lib/recordRow": load("src/lib/recordRow.ts", { "@/lib/googleSheets": googleSheets }),
     "@/lib/auth/session": { requireAuthenticatedSession: async () => ({ userId: "u1", roleId }), isAdminUser: () => false, isViewOnlyUser: (user) => user.roleId === 3 },
     "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
     "@/lib/serviceInvoiceSheets": { resolvePreparedByPosition: async () => "" },

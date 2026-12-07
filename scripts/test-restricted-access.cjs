@@ -14,7 +14,7 @@ function load(file, mocks = {}) {
 
 class FakeResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.headers = new Headers(init.headers); } static next() { return new FakeResponse(null, { status: 200 }); } }
 const { proxy } = load('src/proxy.ts', { 'next/server': { NextResponse: FakeResponse } });
-const request = (auth) => ({ headers: new Headers(auth ? { authorization: auth } : {}) });
+const request = (auth) => ({ method: 'GET', url: 'http://t/', nextUrl: new URL('http://t/'), cookies: { get: () => undefined }, headers: new Headers(auth ? { authorization: auth } : {}) });
 const basic = (s) => `Basic ${Buffer.from(s).toString('base64')}`;
 
 const session = load('src/lib/auth/session.ts', { 'next/headers': { cookies: async () => ({}) }, '@/lib/auth/superAdmin': { isSuperAdmin: () => false } });

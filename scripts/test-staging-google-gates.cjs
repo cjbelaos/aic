@@ -35,7 +35,7 @@ run('staging-google-gates', [
   quiet('replacing a scan leaves the earlier Drive file alone', async () => {
     const touched = [];
     const drive = { files: { get: async () => { touched.push('get'); return { data: { name: 'SI-SCANNED_x' } }; }, update: async () => { touched.push('update'); } } };
-    assert.equal(await load('src/lib/scannedCopyDrive.ts').markReplacedScan(drive, 'https://drive.google.com/file/d/abcdefghij/view'), undefined);
+    assert.equal(await load('src/lib/scannedCopyDrive.ts').trashReplacedScan(drive, 'https://drive.google.com/file/d/abcdefghij/view'), undefined);
     assert.deepEqual(touched, []);
   }),
   ['Drive clients can add files but never change or delete one', async () => {
