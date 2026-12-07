@@ -33,7 +33,7 @@ function isAssetPath(pathname: string): boolean {
 /** Keeps the view-only role to its approved reads. Everyone else passes through. */
 function viewOnlyGate(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (isAssetPath(pathname)) return NextResponse.next();
+  if (!pathname.startsWith("/api/") && isAssetPath(pathname)) return NextResponse.next();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
   const session = token ? parseSessionToken(token) : null;
   if (!session || !isViewOnlyUser(session)) return NextResponse.next();

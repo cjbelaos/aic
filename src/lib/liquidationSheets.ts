@@ -888,9 +888,11 @@ export async function replaceReceiptItems(
       if (validItems.length) {
         const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
         const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
-        const rows = validItems.map((item) => withoutSheetsTextPrefix(mapReceiptItemToRow({
+        const rows = validItems.map((item, index) => withoutSheetsTextPrefix(mapReceiptItemToRow({
           ...item, receiptItemId: generateUUID(), liquidationId,
           receiptImageUrl: item.receiptImageUrl || "",
+          ftiControlNo: liquidation.controlNo,
+          ...confirmations[index],
         }, who, now, liquidation.createdBy || who, liquidation.createdAt || now)));
         await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers, rows);
       }
@@ -1251,18 +1253,18 @@ export async function updateLiquidationStatus(
       );
       if (!current) throw new Error(`Liquidation ${liquidationId} not found`);
       if (current.status.toUpperCase() === "APPROVED") throw new Error("Approved liquidations cannot be resubmitted or reopened.");
+      let awaitingNonVat = false;
       if (status.toUpperCase() === "SUBMITTED") {
-        const receiptItems = (await getAllReceiptItemsRaw()).filter((item) => item.liquidationId === liquidationId);
-        const vatReferenceError = getVatReferenceError(receiptItems);
-        if (vatReferenceError) throw new Error(vatReferenceError);
-        const vatVendorError = getVatVendorError(receiptItems);
-        if (vatVendorError) throw new Error(vatVendorError);
+        const receiptItems = await readReceiptsForDecision(liquidationId);
+        const incomplete = getIncompleteReceiptError(receiptItems);
+        if (incomplete) throw new Error(incomplete);
+        awaitingNonVat = receiptItems.some(isAwaitingNonVatConfirmation);
       }
       const now = new Date().toISOString();
       if (status.toUpperCase() === "SUBMITTED" && !current.approved_by_user_id) {
         const { getUsers } = await import("@/lib/userSheets");
         const requester = (await getUsers().catch(() => [])).find((user) => user.userId === current.user_id);
-        if (requester?.requiresApproval === false) {
+        if (requester?.requiresApproval === false && !awaitingNonVat) {
           await txQuery(
             `update aic.liquidations set status = 'APPROVED', approved_by_user_id = $2,
              approved_by_name = $3, approved_date = $4, updated_by = $5, updated_at = $6
@@ -1401,6 +1403,10 @@ export async function updateLiquidationApproval(
       if (!current) throw new Error(`Liquidation ${liquidationId} not found`);
       if (current.status.toUpperCase() !== "SUBMITTED") {
         throw new Error("Only submitted liquidations can receive an approval decision.");
+      }
+      if (action === "approve") {
+        const blocked = getApprovalBlockError(await readReceiptsForDecision(liquidationId));
+        if (blocked) throw new Error(blocked);
       }
       const status = action === "approve" ? "APPROVED" : action === "request_change" ? "REQUESTED_FOR_CHANGE" : "REJECTED";
       const isApprove = action === "approve";

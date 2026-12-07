@@ -61,13 +61,19 @@ export async function getDeliveryItems(): Promise<Map<number, DeliveryItem[]>> {
 /** DeliveryReceiptItems!A:L columns, in order (deliveryItemRowValues builds the row). */
 const DR_ITEM_COLUMNS = ["dr_number", "item_no", "product_id", "product_code_snapshot", "description_snapshot", "quantity", "unit_snapshot", "status", "delivery_receipt_item_id", "sales_order_item_id", "serial_numbers", "warehouse_sources"];
 
+function withoutTextPrefix<V>(value: V): V {
+  return typeof value === "string" && value.startsWith("'") ? (value.slice(1) as V) : value;
+}
+
 /** PostgreSQL: the DR's item rows are replaced in the save's transaction, in item order. */
 async function replaceDeliveryItemsPg(drNumber: number, items: DeliveryItem[]): Promise<void> {
   await txQuery("delete from aic.delivery_receipt_items where dr_number = $1", [drNumber]);
   if (!items.length) return;
   const [{ next }] = await txQuery<{ next: number }>("select coalesce(max(line_no), 0) + 1 as next from aic.delivery_receipt_items");
   for (const [index, item] of items.entries()) {
-    const row = deliveryItemRowValues(drNumber, index, item).map((v) => (String(v ?? "").trim() === "" ? null : v));
+    const serialIndex = DR_ITEM_COLUMNS.indexOf("serial_numbers");
+    // The serial cell carries a leading apostrophe so Google Sheets keeps it as text; PostgreSQL stores it as typed.
+    const row = deliveryItemRowValues(drNumber, index, item).map((v, i) => (String(v ?? "").trim() === "" ? null : i === serialIndex ? withoutTextPrefix(v) : v));
     await txQuery(
       `insert into aic.delivery_receipt_items (line_no, ${DR_ITEM_COLUMNS.join(", ")}) values ($1, ${DR_ITEM_COLUMNS.map((_, i) => `$${i + 2}`).join(", ")})`,
       [next + index, ...DR_ITEM_COLUMNS.map((_, i) => row[i] ?? null)],
@@ -101,7 +107,7 @@ export async function updateDeliveryItemSerials(drNumber: number, updates: Seria
     for (const update of updates) {
       const changed = await txQuery(
         "update aic.delivery_receipt_items set serial_numbers = $3 where dr_number = $1 and delivery_receipt_item_id = $2 and coalesce(status, 'active') <> 'deleted' returning 1",
-        [drNumber, update.deliveryReceiptItemId, serialCellValue(update.serialNumbers) || null],
+        [drNumber, update.deliveryReceiptItemId, withoutTextPrefix(serialCellValue(update.serialNumbers)) || null],
       );
       if (!changed.length) throw new Error(`Delivery line ${update.deliveryReceiptItemId} was not found on DR #${drNumber}.`);
     }

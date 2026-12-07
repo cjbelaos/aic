@@ -105,6 +105,17 @@ run('dr-writes-postgres', [
     const lines = (await h.load('src/lib/transactionItemSheets.ts').getDeliveryItems()).get(created.drNumber);
     assert.deepEqual(lines.map((l) => l.quantity), [1, 2, 3]);
   })],
+  ['serial numbers are stored as typed, without the Sheets text prefix', async () => inRolledBack(async () => {
+    const created = await dr.processDeliveryReceipt(payload({ items: [{ ...item(fixture.products[0], 1), serialNumbers: ['SN-1', 'SN-2'] }] }), ACTOR);
+    const [stored] = await q('select serial_numbers, delivery_receipt_item_id from aic.delivery_receipt_items where dr_number = $1 and item_no = 1', [created.drNumber]);
+    assert.ok(stored.serial_numbers && !stored.serial_numbers.startsWith("'"), `stored as ${JSON.stringify(stored.serial_numbers)}`);
+    const transactionItems = h.load('src/lib/transactionItemSheets.ts');
+    assert.deepEqual((await transactionItems.getDeliveryItems()).get(created.drNumber)[0].serialNumbers, ['SN-1', 'SN-2']);
+    await transactionItems.updateDeliveryItemSerials(created.drNumber, [{ deliveryReceiptItemId: stored.delivery_receipt_item_id, serialNumbers: ['SN-9'] }]);
+    const [after] = await q('select serial_numbers from aic.delivery_receipt_items where delivery_receipt_item_id = $1', [stored.delivery_receipt_item_id]);
+    assert.ok(!after.serial_numbers.startsWith("'"), `stored as ${JSON.stringify(after.serial_numbers)}`);
+    assert.deepEqual((await transactionItems.getDeliveryItems()).get(created.drNumber)[0].serialNumbers, ['SN-9']);
+  })],
   ['nothing persisted', async () => {
     const [{ n }] = await db.dbQuery("select count(*)::int n from aic.delivery_receipts where comments in ('integration test', 'edited by test')");
     assert.equal(n, 0);

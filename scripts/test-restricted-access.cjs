@@ -12,12 +12,13 @@ function load(file, mocks = {}) {
   return fixture.exports;
 }
 
-class FakeResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.headers = new Headers(init.headers); } static next() { return new FakeResponse(null, { status: 200 }); } }
+class FakeResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.headers = new Headers(init.headers); } static next() { return new FakeResponse(null, { status: 200 }); } static json(body, init = {}) { return new FakeResponse(body, init); } static redirect(url) { return new FakeResponse(null, { status: 307 }); } }
 const { proxy } = load('src/proxy.ts', { 'next/server': { NextResponse: FakeResponse } });
 const request = (auth) => ({ method: 'GET', url: 'http://t/', nextUrl: new URL('http://t/'), cookies: { get: () => undefined }, headers: new Headers(auth ? { authorization: auth } : {}) });
 const basic = (s) => `Basic ${Buffer.from(s).toString('base64')}`;
 
-const session = load('src/lib/auth/session.ts', { 'next/headers': { cookies: async () => ({}) }, '@/lib/auth/superAdmin': { isSuperAdmin: () => false } });
+const accountingAccess = load('src/lib/auth/accountingAccess.ts');
+const session = load('src/lib/auth/session.ts', { 'next/headers': { cookies: async () => ({}) }, '@/lib/auth/superAdmin': { isSuperAdmin: () => false }, '@/lib/auth/accountingAccess': accountingAccess });
 const user = (userId) => ({ userId, username: userId, userRoleId: 2 });
 
 function main() {
@@ -42,6 +43,15 @@ function main() {
   delete process.env.CRON_SECRET;
   assert.equal(proxy(at('/api/jobs/side-effects', 'Bearer ')).status, 401, 'empty secret must not match');
   delete process.env.SITE_BASIC_AUTH;
+
+  // A view-only session is blocked on every API path, including ones whose last segment has a dot (main's matcher covered these).
+  const gated = load('src/proxy.ts', { 'next/server': { NextResponse: FakeResponse }, '@/lib/auth/session': session, '@/lib/auth/accountingAccess': accountingAccess }).proxy;
+  const viewOnly = session.createSessionToken({ userId: 'v1', username: 'v1', userRoleId: 3 });
+  const asViewOnly = (path, method) => ({ method, url: `http://t${path}`, nextUrl: new URL(`http://t${path}`), cookies: { get: () => ({ value: viewOnly }) }, headers: new Headers() });
+  assert.equal(gated(asViewOnly('/api/companies/x.png', 'DELETE')).status, 403, 'dotted API path must stay blocked for view-only');
+  assert.equal(gated(asViewOnly('/api/service-invoices/12.5', 'PATCH')).status, 403);
+  assert.equal(gated(asViewOnly('/_next/static/app.js', 'GET')).status, 200, 'assets stay open');
+  assert.equal(gated(asViewOnly('/logo.png', 'GET')).status, 200);
 
   const tokenA = session.createSessionToken(user('user-a'));
   const tokenB = session.createSessionToken(user('user-b'));

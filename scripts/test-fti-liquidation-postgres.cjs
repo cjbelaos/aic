@@ -558,6 +558,46 @@ run('fti-liquidation-postgres', [
     assert.deepEqual([Number(after.amount), Number(after.gross_amount), after.created_by], [Number(before.amount), Number(before.gross_amount), before.created_by]);
     await assert.rejects(liquidations.updateReceiptReferences(draft.liquidationId, [{ ...edit, receiptItemId: 'nope' }], 'admin-1'), /Receipt not found/);
   })],
+  ['submitting refuses an incomplete receipt and never auto-approves an unconfirmed Non-VAT one', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '' });
+    const { added } = await liquidations.addReceiptItems(draft.liquidationId, [{ date: '2026-11-28', description: 'x', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 5, supplierName: 'S', address: 'A' }], user.user_id);
+    // A receipt with no number and no "no number" tick is incomplete (saved here directly, around the form's checks).
+    await db.txQuery('update aic.receipt_items set si_number = null where receipt_item_id = $1', [added[0].receiptItemId]);
+    await assert.rejects(liquidations.updateLiquidationStatus(draft.liquidationId, 'SUBMITTED', user.user_id), /Enter a reference number/);
+    assert.equal((await db.txQuery('select status from aic.liquidations where liquidation_id = $1', [draft.liquidationId]))[0].status, 'SAVED');
+    await db.txQuery("update aic.receipt_items set si_number = 'T-1' where receipt_item_id = $1", [added[0].receiptItemId]);
+    await db.txQuery('update aic.users set requires_approval = false where user_id = $1', [user.user_id]);
+    // Not auto-approved: it goes looking for an approver instead (none is configured for this user).
+    await assert.rejects(liquidations.updateLiquidationStatus(draft.liquidationId, 'SUBMITTED', user.user_id), /No approver is configured/);
+    assert.notEqual((await db.txQuery('select status from aic.liquidations where liquidation_id = $1', [draft.liquidationId]))[0].status, 'APPROVED', 'an unconfirmed Non-VAT receipt must wait for a manager');
+  })],
+  ['an approval is refused while a Non-VAT receipt is unconfirmed, then allowed once confirmed', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: '' });
+    const { added } = await liquidations.addReceiptItems(draft.liquidationId, [{ date: '2026-11-28', description: 'x', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 5, supplierName: 'S', address: 'A' }], user.user_id);
+    await db.txQuery("update aic.liquidations set status = 'SUBMITTED' where liquidation_id = $1", [draft.liquidationId]);
+    await assert.rejects(liquidations.updateLiquidationApproval(draft.liquidationId, 'approve', 'approver-1', 'Approver'), /Non-VAT has not been confirmed/);
+    assert.equal((await db.txQuery('select status from aic.liquidations where liquidation_id = $1', [draft.liquidationId]))[0].status, 'SUBMITTED');
+    await liquidations.confirmNonVatReceipt(draft.liquidationId, added[0].receiptItemId, 'approver-1');
+    await liquidations.updateLiquidationApproval(draft.liquidationId, 'approve', 'approver-1', 'Approver');
+    assert.equal((await db.txQuery('select status from aic.liquidations where liquidation_id = $1', [draft.liquidationId]))[0].status, 'APPROVED');
+  })],
+  ['replacing receipts keeps the FTI link and unchanged Non-VAT confirmations', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const [fti] = await db.txQuery('select control_no from aic.fti_requests where control_no not in (select control_no from aic.liquidations where control_no is not null) limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: fti.control_no });
+    const item = { date: '2026-11-28', description: 'x', siNumber: 'T-1', nonVatReason: 'Other: test', category: 'TEST', amount: 5, supplierName: 'S', address: 'A' };
+    const { added } = await liquidations.addReceiptItems(draft.liquidationId, [item], user.user_id);
+    await db.txQuery("update aic.liquidations set status = 'SUBMITTED' where liquidation_id = $1", [draft.liquidationId]);
+    await liquidations.confirmNonVatReceipt(draft.liquidationId, added[0].receiptItemId, 'approver-1');
+    await db.txQuery("update aic.liquidations set status = 'REQUESTED_FOR_CHANGE' where liquidation_id = $1", [draft.liquidationId]);
+    await liquidations.replaceReceiptItems(draft.liquidationId, [item, { ...item, description: 'second', siNumber: 'T-2' }], user.user_id);
+    const rows = await db.txQuery('select description, fti_control_no, non_vat_confirmed_by from aic.receipt_items where liquidation_id = $1 order by description', [draft.liquidationId]);
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((row) => row.fti_control_no === fti.control_no), 'every receipt keeps the FTI link');
+    assert.deepEqual(rows.map((row) => row.non_vat_confirmed_by), [null, 'approver-1'], 'only the unchanged receipt keeps its confirmation');
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);

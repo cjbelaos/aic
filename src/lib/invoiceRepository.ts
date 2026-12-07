@@ -154,12 +154,35 @@ async function replaceInvoiceItems(invoiceNo: string, items: (string | number)[]
   }
 }
 
+/**
+ * PostgreSQL: a reference whose target is not in the database (an imported record pointing at a customer, contract,
+ * DR or Sales Order that did not come across) is stored empty instead of breaking its foreign key. The imported value
+ * stays in import_raw, and reads still show it.
+ */
+async function withResolvableReferences(row: (string | number)[]): Promise<(string | number)[]> {
+  const checks: [number, string, string, boolean][] = [
+    [2, "aic.companies", "company_id", false],
+    ...(invoiceKind === "service" ? [[10, "aic.contracts", "contract_id", false] as [number, string, string, boolean]] : []),
+    [11, "aic.delivery_receipts", "dr_number", true],
+    [18, "aic.sales_orders", "sales_order_id", false],
+  ];
+  const result = [...row];
+  for (const [index, table, column, numeric] of checks) {
+    const value = String(result[index] ?? "").trim();
+    if (!value) continue;
+    if (numeric && !/^\d+$/.test(value)) { result[index] = ""; continue; }
+    const [found] = await txQuery(`select 1 from ${table} where ${column} = $1${numeric ? "::integer" : ""}`, [value]);
+    if (!found) result[index] = "";
+  }
+  return result;
+}
+
 /** PostgreSQL: adds a new invoice with its lines. A number that exists (in any status, deleted included) is refused. */
 async function insertInvoice(row: (string | number)[], items: (string | number)[][]): Promise<void> {
   const invoiceNo = String(row[0]).trim();
   const [taken] = await txQuery(`select 1 from ${INVOICE_TABLE} where invoice_no = $1`, [invoiceNo]);
   if (taken) throw new Error(`Invoice No. "${invoiceNo}" already exists. Please check the number on the paper.`);
-  await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [row]);
+  await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [await withResolvableReferences(row)]);
   await replaceInvoiceItems(invoiceNo, items);
 }
 
@@ -1397,7 +1420,7 @@ async function updateServiceInvoiceImpl(
         await txQuery(`delete from ${INVOICE_ITEMS_TABLE} where invoice_no = $1`, [invoiceNo]);
         await txQuery(`update ${INVOICE_TABLE} set invoice_no = $2 where invoice_no = $1`, [invoiceNo, effectiveInvoiceNo]);
       }
-      await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [updatedRow]);
+      await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [await withResolvableReferences(updatedRow)]);
       if (payload.items) await replaceInvoiceItems(effectiveInvoiceNo, itemRowsFor(effectiveInvoiceNo));
       else if (carriedItems) await replaceInvoiceItems(effectiveInvoiceNo, carriedItems.map((row) => [effectiveInvoiceNo, row[1], row[2], row[3], row[4], row[5], row[6]]));
       if (invoiceKind === "service" && ["created", "paid"].includes(newStatus)) {

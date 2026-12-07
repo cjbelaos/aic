@@ -188,6 +188,19 @@ run('invoice-writes-postgres', only([
     assert.equal((await lines('service', 'TEST-INV-12')).length, 0);
   })],
   // ── Task 4: edit, promote a draft, delete ──
+  ...forEachKind('imported invoice whose customer is not in the database can still be edited and corrected', async (kind) => {
+    const [orphan] = await q(`select invoice_no from ${tables[kind][0]} where customer_id is null and coalesce(import_raw->>'CustomerId', '') <> '' and status in ('created') order by invoice_no limit 1`);
+    if (!orphan) return;
+    // The staged service invoice is a PMS invoice, whose billing rules refuse a bare edit; the full-row edit is checked on sales.
+    if (kind === 'sales') {
+      const edited = await repos[kind].updateServiceInvoice(orphan.invoice_no, { preparedBy: 'Edited By' }, ACTOR);
+      assert.equal(edited.preparedBy, 'Edited By');
+      assert.equal((await header(kind, orphan.invoice_no)).customer_id, null, 'the unresolved customer stays empty instead of breaking its foreign key');
+    }
+    // The corrected copy re-checks the customer, so it may be refused with a plain message (as on Sheets), but never with a database error.
+    try { await repos[kind].cancelAndCreateCorrectedServiceInvoice(orphan.invoice_no, ACTOR, 'orphan reference test'); }
+    catch (error) { assert.doesNotMatch(error.message, /foreign key|violates|invalid input/i); }
+  }),
   ...forEachKind('edit replaces items', async (kind) => {
     await create(kind, payload(kind, 'TEST-INV-20'));
     const result = await repos[kind].updateServiceInvoice('TEST-INV-20', { preparedBy: 'Edited By', items: [item('ONLY LINE', 75, 3)] }, ACTOR);
