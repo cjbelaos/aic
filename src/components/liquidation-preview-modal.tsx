@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   Share2,
   Printer,
   Loader2,
   Download,
   ImageIcon,
+  Eye,
   CheckCircle2,
   MessageSquareWarning,
   XCircle,
@@ -28,6 +29,8 @@ import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
 import { getApprovalBlockError } from "@/lib/liquidation-validation";
+import ReceiptReviewPanel from "@/components/receipt-review-panel";
+import { toReviewReceipt } from "@/lib/receipt-review";
 import { NonVatReview, type NonVatReviewProps } from "@/components/liquidation-non-vat-review";
 import type { ReceiptItemInput } from "@/types/liquidation";
 
@@ -85,6 +88,12 @@ export default function LiquidationPreviewModal({
   approvedBySignatureUrl,
 }: LiquidationPreviewModalProps) {
   const documentRef = useRef<HTMLDivElement>(null);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
+  const storedReceipts = approvalActions?.nonVat.receipts;
+  const reviewReceipts = useMemo(
+    () => (storedReceipts ?? []).map((it) => toReviewReceipt(it, it.receiptItemId)),
+    [storedReceipts],
+  );
   const approvalBlock = approvalActions ? getApprovalBlockError(approvalActions.nonVat.receipts) : null;
   // Scale only the preview wrapper; the document retains its print dimensions.
   const fitPreview = useCallback((container: HTMLDivElement | null) => {
@@ -207,6 +216,12 @@ export default function LiquidationPreviewModal({
         {(
           <DialogFooter className="flex flex-col items-stretch gap-3 pt-3 border-t">
             <div className="flex flex-wrap items-center justify-end gap-2 [&>button]:flex-1 sm:[&>button]:flex-none">
+              {approvalActions && reviewReceipts.length > 0 && (
+                <Button variant="outline" onClick={() => setReviewIndex(0)}>
+                  <Eye className="mr-2 h-4 w-4" />
+                  Check receipts ({reviewReceipts.length})
+                </Button>
+              )}
               <Button onClick={handlePrint} disabled={printing}>
                 {printing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
                 Print
@@ -247,7 +262,15 @@ export default function LiquidationPreviewModal({
               )}
             </div>
 
-            {approvalActions && <NonVatReview {...approvalActions.nonVat} />}
+            {approvalActions && (
+              <NonVatReview
+                {...approvalActions.nonVat}
+                onViewReceipt={(receiptItemId) => {
+                  const position = reviewReceipts.findIndex((r) => r.key === receiptItemId);
+                  if (position >= 0) setReviewIndex(position);
+                }}
+              />
+            )}
 
             {/* ── Approval action area ── */}
             {approvalActions && (
@@ -364,6 +387,12 @@ export default function LiquidationPreviewModal({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ReceiptReviewPanel
+        receipts={reviewReceipts}
+        index={reviewIndex}
+        onIndexChange={setReviewIndex}
+        onClose={() => setReviewIndex(null)}
+      />
       <ConfirmRejectDialog
         open={rejectConfirmationOpen}
         onClose={() => setRejectConfirmationOpen(false)}
