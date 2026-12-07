@@ -163,4 +163,63 @@ run('invoice-writes-postgres', [
     assert.equal(await header('service', 'TEST-INV-12'), undefined);
     assert.equal((await lines('service', 'TEST-INV-12')).length, 0);
   })],
+  // ── Task 4: edit, promote a draft, delete ──
+  ...forEachKind('edit replaces items', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-20'));
+    const result = await repos[kind].updateServiceInvoice('TEST-INV-20', { preparedBy: 'Edited By', items: [item('ONLY LINE', 75, 3)] }, ACTOR);
+    assert.equal(result.invoiceNo, 'TEST-INV-20');
+    assert.equal((await header(kind, 'TEST-INV-20')).prepared_by, 'Edited By');
+    assert.deepEqual(await lines(kind, 'TEST-INV-20'), [{ description: 'ONLY LINE', qty: '3', unit_price: '75', amount: '225' }]);
+  }),
+  ...forEachKind('promoting a draft renames header and items to the paper number', async (kind) => {
+    const draft = await create(kind, payload(kind, '', { status: 'draft' }));
+    await repos[kind].updateServiceInvoice(draft.invoiceNo, { status: 'created', invoiceNo: 'TEST-INV-21', items: [item('PROMOTED', 10, 2)] }, ACTOR);
+    assert.equal(await header(kind, draft.invoiceNo), undefined);
+    assert.equal((await header(kind, 'TEST-INV-21')).status, 'created');
+    assert.deepEqual(await lines(kind, 'TEST-INV-21'), [{ description: 'PROMOTED', qty: '2', unit_price: '10', amount: '20' }]);
+    assert.equal((await lines(kind, draft.invoiceNo)).length, 0);
+    const type = kind === 'service' ? 'service_invoice' : 'sales_invoice';
+    assert.equal((await handovers(type, 'TEST-INV-21')).length, 1);
+  }),
+  ...forEachKind('promotion to a taken number is refused and the draft is unchanged', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-22'));
+    const draft = await create(kind, payload(kind, '', { status: 'draft' }));
+    await assert.rejects(repos[kind].updateServiceInvoice(draft.invoiceNo, { status: 'created', invoiceNo: 'TEST-INV-22', items: [item('NOPE', 1)] }, ACTOR), /"TEST-INV-22" already exists/);
+    assert.equal((await header(kind, draft.invoiceNo)).status, 'draft');
+    assert.equal((await lines(kind, draft.invoiceNo)).length, 2);
+    assert.equal((await lines(kind, 'TEST-INV-22')).length, 2);
+  }),
+  ...forEachKind('promotion without items keeps them under the new number', async (kind) => {
+    const draft = await create(kind, payload(kind, '', { status: 'draft' }));
+    await repos[kind].updateServiceInvoice(draft.invoiceNo, { status: 'created', invoiceNo: 'TEST-INV-23' }, ACTOR);
+    assert.deepEqual((await lines(kind, 'TEST-INV-23')).map((l) => l.description), ['TEST LINE A', 'TEST LINE B']);
+    assert.equal((await lines(kind, draft.invoiceNo)).length, 0);
+  }),
+  ...forEachKind("promoting a corrected copy updates the original's replacementInvoiceNo", async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-24'));
+    const draft = await create(kind, payload(kind, '', { status: 'draft' }));
+    await q(`update ${tables[kind][0]} set manual_completion_data = manual_completion_data || '{"replacesInvoiceNo":"TEST-INV-24"}'::jsonb where invoice_no = $1`, [draft.invoiceNo]);
+    await repos[kind].updateServiceInvoice(draft.invoiceNo, { status: 'created', invoiceNo: 'TEST-INV-25' }, ACTOR);
+    const original = await header(kind, 'TEST-INV-24');
+    assert.equal(original.manual_completion_data.replacementInvoiceNo, 'TEST-INV-25');
+    assert.equal(original.status, 'created');
+  }),
+  ...['cancelled', 'void', 'deleted'].map((status) => [`a ${status} invoice cannot be edited`, inRolledBack(async () => {
+    await create('service', payload('service', 'TEST-INV-26'));
+    await q(`update aic.service_invoices set status = '${status}' where invoice_no = 'TEST-INV-26'`);
+    await assert.rejects(repos.service.updateServiceInvoice('TEST-INV-26', { preparedBy: 'X' }, ACTOR), /Invalid invoice status|reason is required|can no longer be edited/);
+    assert.equal((await header('service', 'TEST-INV-26')).prepared_by, 'Integration Test');
+  })]),
+  ...forEachKind('delete sets status deleted', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-27'));
+    await repos[kind].deleteServiceInvoice('TEST-INV-27');
+    assert.equal((await header(kind, 'TEST-INV-27')).status, 'deleted');
+    assert.equal((await lines(kind, 'TEST-INV-27')).length, 2);
+  }),
+  ...forEachKind('a paid invoice cannot be deleted', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-28'));
+    await q(`update ${tables[kind][0]} set status = 'paid' where invoice_no = 'TEST-INV-28'`);
+    await assert.rejects(repos[kind].deleteServiceInvoice('TEST-INV-28'), /paid|payment/i);
+    assert.equal((await header(kind, 'TEST-INV-28')).status, 'paid');
+  }),
 ]).finally(closePool);
