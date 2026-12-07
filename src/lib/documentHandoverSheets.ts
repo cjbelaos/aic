@@ -7,8 +7,7 @@ import {
   DocumentType,
 } from "@/types/documentHandover";
 import { getUserById } from "@/lib/userSheets";
-import { canReceiveAndVerifyDocuments, isAfterSalesDocumentReceiver } from "@/lib/documentHandoverWorkflow";
-import { isAdminUser } from "@/lib/auth/session";
+import { canReceiveAndVerifyDocuments } from "@/lib/documentHandoverWorkflow";
 import { pickScanReturnEntry, scanReturnPlan, SCAN_RETURN_NOTE, type ScanReturnOutcome } from "@/lib/documentScanReturn";
 import type { SessionUser } from "@/types/user";
 
@@ -290,13 +289,6 @@ export function unassignDocumentHandovers(input: WorkflowDocumentHandoverInput):
   return updateWorkflowDocumentHandovers(input, "handed_over", "unassigned", "V");
 }
 
-/** A scan upload may return a tracker entry only for someone who could receive and verify it by hand. */
-export function canAutoReturnDocuments(user: SessionUser): boolean {
-  const canReceive = isAfterSalesDocumentReceiver(user) || canReceiveAndVerifyDocuments(user);
-  const canVerify = isAdminUser(user) || canReceiveAndVerifyDocuments(user);
-  return canReceive && canVerify;
-}
-
 /**
  * Marks a document received and verified after its signed scan is saved:
  * handed over → returned (receipt and verification stamped), received → returned,
@@ -310,7 +302,6 @@ export async function returnDocumentFromScan(input: {
   actor: SessionUser;
 }): Promise<ScanReturnOutcome> {
   const { actor } = input;
-  if (!canAutoReturnDocuments(actor)) return "not_permitted";
   const number = input.documentNumber.trim().toLowerCase();
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -360,7 +351,6 @@ export async function returnDocumentFromScan(input: {
 export async function trackerWarningAfterScan(input: Parameters<typeof returnDocumentFromScan>[0]): Promise<string | undefined> {
   try {
     const outcome = await returnDocumentFromScan(input);
-    if (outcome === "not_permitted") return "Scan saved. The Document Tracker was not updated because only users who can receive and verify documents update it.";
     if (outcome === "unassigned") return "Scan saved. Its Document Tracker entry is unassigned, so it was left unchanged.";
     return undefined;
   } catch (error) {

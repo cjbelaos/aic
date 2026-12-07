@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { isSuperAdmin } from "@/lib/auth/superAdmin";
+import { canUploadScans } from "@/lib/scanUploadAccess";
 import { getUserById } from "@/lib/userSheets";
 
 export async function GET() {
@@ -25,6 +26,7 @@ export async function GET() {
       departmentId: session.departmentId,
       positionId: session.positionId,
       isSuperAdmin: isSuperAdmin(session),
+      canUploadScans: await canUploadScans(session),
     },
   });
 }

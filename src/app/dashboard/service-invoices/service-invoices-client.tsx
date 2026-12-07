@@ -76,6 +76,7 @@ import {
   FileStack,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
 import { BulkScanUploadDialog } from "@/components/bulk-scan-upload-dialog";
 
 import companyService from "@/lib/services/company.service";
@@ -368,6 +369,7 @@ export default function ServiceInvoicesClient({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadTarget, setUploadTarget] = useState<string | null>(null);
+  const canUploadScans = useCanUploadScans();
   const [bulkScanOpen, setBulkScanOpen] = useState(false);
   const bulkScanRecords = useMemo(() => {
     const map = new Map<string, BatchInvoiceInfo>();
@@ -1089,6 +1091,7 @@ export default function ServiceInvoicesClient({
               )}
               {!viewOnly && (
                 <>
+                  {canUploadScans && (
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1103,6 +1106,7 @@ export default function ServiceInvoicesClient({
                       <Upload className="h-4 w-4" />
                     )}
                   </Button>
+                  )}
                   {!isSales && row.original.salesOrderId &&
                     (row.original.manualCompletionStatus === "COMPLETED" ? (
                       <Button
@@ -1240,6 +1244,7 @@ export default function ServiceInvoicesClient({
       previewing,
       uploading,
       uploadTarget,
+      canUploadScans,
       correctingInvoiceNo,
       invoices,
       isAdmin,
@@ -2114,10 +2119,12 @@ export default function ServiceInvoicesClient({
           loading={loading}
           actions={viewOnly ? undefined : (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
-                <FileStack className="mr-2 h-4 w-4" />
-                Bulk upload scans
-              </Button>
+              {canUploadScans && (
+                <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
+                  <FileStack className="mr-2 h-4 w-4" />
+                  Bulk upload scans
+                </Button>
+              )}
               <Button onClick={openCreateModal}>
                 <Plus className="mr-2 h-4 w-4" />
                 Create New

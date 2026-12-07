@@ -5,7 +5,7 @@
 
 export type ScanReturnPlan = "return_both" | "verify_only" | "create" | "skip";
 
-export type ScanReturnOutcome = "returned" | "created" | "already_returned" | "unassigned" | "not_permitted";
+export type ScanReturnOutcome = "returned" | "created" | "already_returned" | "unassigned";
 
 /**
  * Handed over → received and verified in one step; received → verified;

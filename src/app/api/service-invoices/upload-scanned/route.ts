@@ -5,6 +5,7 @@ import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scanne
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
+import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
 import {
   getDriveUploadClient,
   getDatabaseSpreadsheetId,
@@ -25,6 +26,9 @@ const SERVICE_INVOICES_SHEET = "ServiceInvoices";
 export async function POST(req: NextRequest) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  if (!(await canUploadScans(session))) {
+    return NextResponse.json({ error: SCAN_UPLOAD_FORBIDDEN_MESSAGE }, { status: 403 });
+  }
 
   let formData: FormData;
   try {
