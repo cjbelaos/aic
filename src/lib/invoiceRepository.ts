@@ -128,6 +128,12 @@ const INVOICE_ITEMS_TABLE = invoiceKind === "sales" ? "aic.sales_invoice_items" 
 const takeInvoiceLock = () => txQuery("select pg_advisory_xact_lock(hashtext('aic:invoices'))");
 const blankToNull = (value: unknown) => (String(value ?? "").trim() === "" ? null : value);
 
+/** Runs `work` in one transaction under the invoices lock on PostgreSQL; plain on Sheets. */
+function inInvoiceTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  if (!isPostgresBackend()) return work();
+  return inTransaction(currentActor() ?? userId, async () => { await takeInvoiceLock(); return work(); });
+}
+
 /** The 21 header cells (A:U) of one invoice, or undefined when there is none. */
 async function readInvoiceRow(invoiceNo: string): Promise<string[] | undefined> {
   const wanted = invoiceNo.trim();
@@ -478,6 +484,21 @@ async function identifyLegacyScan(link: string): Promise<boolean | undefined> {
 /** Tracking stays in the existing T metadata cell; no new sheet schema. */
 async function updateServiceInvoicePayment(invoiceNo: string, value: unknown, userId: string): Promise<void> {
   const paymentStatus = validatePaymentStatus(value);
+  if (isPostgresBackend()) {
+    return inInvoiceTx(userId, async () => {
+      const row = await readInvoiceRow(invoiceNo);
+      if (!row) throw new Error("Invoice not found.");
+      if (!["created", "paid"].includes(String(row[8]))) throw new Error("Payment labels can only be changed on active invoices.");
+      const metadata = parseManualCompletionData(row[19]);
+      const previousStatus = paymentStatusFor(String(row[8]), metadata);
+      if (paymentStatus === previousStatus) return;
+      const changedAt = new Date().toISOString();
+      await writeInvoiceCells(invoiceNo, {
+        ManualCompletionData: JSON.stringify({ ...metadata, paymentStatus, paymentHistory: [...(Array.isArray(metadata.paymentHistory) ? metadata.paymentHistory : []), { status: paymentStatus, previousStatus, changedBy: userId, changedAt }] }),
+        UpdatedBy: userId, UpdatedAt: changedAt, Status: "created",
+      });
+    });
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
@@ -496,6 +517,18 @@ async function updateServiceInvoicePayment(invoiceNo: string, value: unknown, us
 }
 
 async function recordServiceInvoiceScan(invoiceNo: string, fileLink: string, userId: string): Promise<void> {
+  if (isPostgresBackend()) {
+    return inInvoiceTx(userId, async () => {
+      const row = await readInvoiceRow(invoiceNo);
+      if (!row) throw new Error("Invoice not found.");
+      const scannedAt = new Date().toISOString();
+      await writeInvoiceCells(invoiceNo, {
+        DriveFileLink: fileLink,
+        ManualCompletionData: JSON.stringify({ ...parseManualCompletionData(row[19]), scannedFileLink: fileLink, scannedBy: userId, scannedAt }),
+        UpdatedBy: userId, UpdatedAt: scannedAt,
+      });
+    });
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
@@ -1026,22 +1059,39 @@ async function processServiceInvoiceImpl(
 /** Category-only update: preserve invoice money, PDF links and completion history. */
 async function updateServiceInvoiceCategory(invoiceNo: string, value: unknown, userId: string): Promise<void> {
   const manualCategories = invoiceKind === "sales" ? validateSalesInvoiceCategories(value) : validateManualCategories(value);
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
-  if (rowNumber <= 1) throw new Error("Invoice not found.");
-  const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}` });
-  const row = response.data.values?.[0] ?? [];
+  const pg = isPostgresBackend();
+  return inInvoiceTx(userId, async () => {
+  let sheets!: Awaited<ReturnType<typeof getSheetsClient>>;
+  let spreadsheetId = "";
+  let rowNumber = 0;
+  let row: string[];
+  if (pg) {
+    const found = await readInvoiceRow(invoiceNo);
+    if (!found) throw new Error("Invoice not found.");
+    row = found;
+  } else {
+    sheets = await getSheetsClient();
+    spreadsheetId = await getDatabaseSpreadsheetId();
+    rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
+    if (rowNumber <= 1) throw new Error("Invoice not found.");
+    const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}` });
+    row = response.data.values?.[0] ?? [];
+  }
   if (["cancelled", "void", "deleted"].includes(String(row[8]))) throw new Error("This Service Invoice can no longer be edited.");
   const dr = String(row[11] ?? "").trim();
   const orderId = dr ? (await resolveDeliveryReceiptReferences(Number(dr))).salesOrderId : String(row[18] ?? "").trim();
   const automatic = orderId ? (await readSalesOrderById(orderId)) ? (await getOrderDetail(orderId)).category : "Uncategorized" : row[10] ? "PMS" : "Uncategorized";
   if (invoiceKind === "service" && automatic && automatic !== "Uncategorized") throw new Error("Invoice category is automatically assigned by its Sales Order or PMS contract.");
   if (row[20] === "TR_NUMBER" && !manualCategories.length) throw new Error("Invalid invoice category selection: select a category before saving a legacy invoice.");
+  if (pg) {
+    await writeInvoiceCells(invoiceNo, { ManualCompletionData: JSON.stringify({ ...parseManualCompletionData(row[19]), manualCategories }), UpdatedBy: userId, UpdatedAt: new Date().toISOString() });
+    return;
+  }
   await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data: [
     { range: `${SERVICE_INVOICES_SHEET}!T${rowNumber}`, values: [[JSON.stringify({ ...parseManualCompletionData(row[19]), manualCategories })]] },
     { range: `${SERVICE_INVOICES_SHEET}!G${rowNumber}:H${rowNumber}`, values: [[userId, new Date().toISOString()]] },
   ] } });
+  });
 }
 
 /** A paper invoice can only be replaced before any payment is recorded. */
@@ -1050,6 +1100,7 @@ function assertReplaceableStatus(status: string): void {
 }
 
 async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId: string, reason: string): Promise<string> {
+  if (isPostgresBackend()) return inInvoiceTx(userId, () => cancelAndCreateCorrectedPg(invoiceNo, userId, reason));
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
@@ -1092,6 +1143,46 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
     { range: `${SERVICE_INVOICES_SHEET}!G${rowNumber}:I${rowNumber}`, values: [[userId, new Date().toISOString(), "cancelled"]] },
     { range: `${SERVICE_INVOICES_SHEET}!T${rowNumber}`, values: [[JSON.stringify({ ...metadata, replacementInvoiceNo: replacementNo, statusReason, statusHistory: [...(Array.isArray(metadata.statusHistory) ? metadata.statusHistory : []), { status: "cancelled", reason: statusReason, changedBy: userId, changedAt: new Date().toISOString() }] })]] },
   ] } });
+  return replacementNo;
+}
+
+/** PostgreSQL: the original is cancelled and linked to a draft copy in one transaction; a repeat returns the same copy. */
+async function cancelAndCreateCorrectedPg(invoiceNo: string, userId: string, reason: string): Promise<string> {
+  const row = await readInvoiceRow(invoiceNo);
+  if (!row) throw new Error(`Invoice "${invoiceNo}" not found.`);
+  const metadata = parseManualCompletionData(row[19]);
+  if (metadata.replacementInvoiceNo) return metadata.replacementInvoiceNo;
+  assertReplaceableStatus(String(row[8] ?? "").trim());
+  assertUnpaid(String(row[8]), metadata);
+  const statusReason = requireStatusReason(reason);
+  // Recover a draft left by an interrupted request before creating another one.
+  const existing = (await sheetRowsForRange(SERVICE_INVOICES_RANGE)).find((candidate) => parseManualCompletionData(candidate[19]).replacesInvoiceNo === invoiceNo);
+  let replacementNo = String(existing?.[0] ?? "").trim();
+  if (!replacementNo) {
+    const copiedItems = (await readInvoiceItemValues(invoiceNo)).map((rowData) => ({ description: String(rowData[1] ?? ""), quantity: Number(rowData[2]) || 0, unitPrice: Number(rowData[3]) || 0, productId: String(rowData[5] ?? "") || undefined, productCategoryId: String(rowData[6] ?? "") || undefined }));
+    hydrateInvoiceDiscount(copiedItems, invoiceDiscountSnapshot(metadata.discountData));
+    const replacement = await processServiceInvoice({
+      invoiceNo: "", status: "draft", date: String(row[1] ?? ""),
+      customerId: String(row[2] ?? ""), preparedBy: String(row[3] ?? ""),
+      items: copiedItems,
+      contractId: String(row[10] ?? ""), drNumber: Number(row[11]) || undefined,
+      billingMode: metadata.billingMode ?? (row[10] ? "PMS_CONTRACT" : "REGULAR"),
+      manualCategories: metadata.manualCategories,
+      assignedPicUserId: metadata.assignedPicUserId,
+      assignedTechnicianUserId: String(row[12] ?? "") || undefined,
+      referenceMode: row[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER",
+      discountSettings: invoiceDiscountSnapshot(metadata.discountData)?.discountSettings,
+      poNo: String(row[16] ?? ""), trNo: String(row[17] ?? ""), salesOrderId: String(row[18] ?? "") || undefined,
+    }, userId, true, metadata.serviceContext);
+    replacementNo = replacement.invoiceNo;
+  }
+  const replacementRow = await readInvoiceRow(replacementNo);
+  const changedAt = new Date().toISOString();
+  await writeInvoiceCells(replacementNo, { ManualCompletionData: JSON.stringify({ ...parseManualCompletionData(replacementRow?.[19]), manualCategories: metadata.manualCategories, replacesInvoiceNo: invoiceNo }) });
+  await writeInvoiceCells(invoiceNo, {
+    UpdatedBy: userId, UpdatedAt: changedAt, Status: "cancelled",
+    ManualCompletionData: JSON.stringify({ ...metadata, replacementInvoiceNo: replacementNo, statusReason, statusHistory: [...(Array.isArray(metadata.statusHistory) ? metadata.statusHistory : []), { status: "cancelled", reason: statusReason, changedBy: userId, changedAt }] }),
+  });
   return replacementNo;
 }
 
@@ -1471,15 +1562,22 @@ async function ensureServiceInvoiceDocumentTrackerAssignment(
   assignedBy: string,
   assignedByName: string,
 ): Promise<NonNullable<ServiceInvoiceResponse["trackerAssignmentOutcome"]>> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
-  if (rowNumber <= 1) throw new Error(`Invoice "${invoiceNo}" not found.`);
-  const response = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}`,
-  });
-  const row = response.data.values?.[0] || [];
+  let row: string[];
+  if (isPostgresBackend()) {
+    const found = await readInvoiceRow(invoiceNo);
+    if (!found) throw new Error(`Invoice "${invoiceNo}" not found.`);
+    row = found;
+  } else {
+    const sheets = await getSheetsClient();
+    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
+    if (rowNumber <= 1) throw new Error(`Invoice "${invoiceNo}" not found.`);
+    const response = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}`,
+    });
+    row = response.data.values?.[0] || [];
+  }
   const status = String(row[8] ?? "").trim();
   const assignedPic = parseManualCompletionData(row[19]);
   const technicianId = invoiceKind === "sales" ? assignedPic.assignedPicUserId : String(row[12] ?? "").trim();
@@ -1658,12 +1756,20 @@ type ManualCompletionRecord = {
 };
 
 async function readManualCompletionRecord(invoiceNo: string): Promise<ManualCompletionRecord> {
-  const sheets = await getSheetsClient();
-  const spreadsheetId = await getDatabaseSpreadsheetId();
-  const rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
-  if (rowNumber <= 1) throw new Error(`Invoice "${invoiceNo}" not found.`);
-  const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}` });
-  const row = response.data.values?.[0] || [];
+  let rowNumber = 0;
+  let row: string[];
+  if (isPostgresBackend()) {
+    const found = await readInvoiceRow(invoiceNo);
+    if (!found) throw new Error(`Invoice "${invoiceNo}" not found.`);
+    row = found;
+  } else {
+    const sheets = await getSheetsClient();
+    const spreadsheetId = await getDatabaseSpreadsheetId();
+    rowNumber = await findInvoiceRow(sheets, spreadsheetId, invoiceNo);
+    if (rowNumber <= 1) throw new Error(`Invoice "${invoiceNo}" not found.`);
+    const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:U${rowNumber}` });
+    row = response.data.values?.[0] || [];
+  }
   const salesOrderId = String(row[18] ?? "").trim();
   if (!salesOrderId) throw new Error("A Service Invoice must be linked to a Sales Order before completing service.");
   const completion = parseManualCompletionData(row[19]);
@@ -1676,6 +1782,11 @@ async function getServiceInvoiceManualCompletionRecord(invoiceNo: string): Promi
 }
 
 async function writeManualCompletion(record: ManualCompletionRecord, values: { status: "COMPLETED" | "REVERSED"; completionDate: string; technicianId: string; technicianName: string; notes: string; fulfillmentIds: string[] }): Promise<void> {
+  if (isPostgresBackend()) {
+    const current = await readInvoiceRow(record.invoiceNo);
+    await writeInvoiceCells(record.invoiceNo, { ManualCompletionData: JSON.stringify({ ...parseManualCompletionData(current?.[19]), ...values }) });
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const current = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!T${record.rowNumber}` });
@@ -1689,6 +1800,11 @@ async function writeManualCompletion(record: ManualCompletionRecord, values: { s
 
 /** Completes every active, unfulfilled service line for a Service Invoice. */
 async function completeServiceInvoiceManually(invoiceNo: string, input: ManualServiceCompletionInput, actor: Actor, allowReplace: boolean): Promise<void> {
+  // One transaction on PostgreSQL: a failed fulfillment post leaves the invoice metadata (and any reversal) unchanged.
+  return inInvoiceTx(actor.userId, () => completeServiceInvoiceManuallyImpl(invoiceNo, input, actor, allowReplace));
+}
+
+async function completeServiceInvoiceManuallyImpl(invoiceNo: string, input: ManualServiceCompletionInput, actor: Actor, allowReplace: boolean): Promise<void> {
   const record = await readManualCompletionRecord(invoiceNo);
   const technician = await getUserById(input.technicianUserId);
   if (!technician?.fullName.trim()) throw new Error("Technician / responsible person must be an active application user.");
@@ -1719,6 +1835,10 @@ async function completeServiceInvoiceManually(invoiceNo: string, input: ManualSe
 
 /** Admin-only correction that reverses the manual completion posted from an invoice. */
 async function reverseManualServiceInvoiceCompletion(invoiceNo: string, reversalDate: string, notes: string, actor: Actor): Promise<void> {
+  return inInvoiceTx(actor.userId, () => reverseManualServiceInvoiceCompletionImpl(invoiceNo, reversalDate, notes, actor));
+}
+
+async function reverseManualServiceInvoiceCompletionImpl(invoiceNo: string, reversalDate: string, notes: string, actor: Actor): Promise<void> {
   const record = await readManualCompletionRecord(invoiceNo);
   if (record.status !== "COMPLETED") throw new Error("This Service Invoice has no active manual completion to reverse.");
   const detail = await getOrderDetail(record.salesOrderId);

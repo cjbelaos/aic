@@ -11,7 +11,8 @@ const { createInvoiceRepository } = h.load('src/lib/invoiceRepository.ts');
 const handoverCommit = h.load('src/lib/documentHandoverCommit.ts');
 const handoverSheets = h.load('src/lib/documentHandoverSheets.ts');
 const { allocateInvoiceDiscounts } = h.load('src/lib/serviceInvoiceDiscounts.ts');
-const { getOrderDetail } = h.load('src/lib/salesOrders/service.ts');
+const salesOrderService = h.load('src/lib/salesOrders/service.ts');
+const { getOrderDetail } = salesOrderService;
 const repos = { service: createInvoiceRepository('service'), sales: createInvoiceRepository('sales') };
 const tables = { service: ['aic.service_invoices', 'aic.service_invoice_items'], sales: ['aic.sales_invoices', 'aic.sales_invoice_items'] };
 const ACTOR = 'test:invoice-writes';
@@ -62,9 +63,30 @@ const patched = async (module, name, replacement, fn) => {
   try { return await fn(); } finally { module[name] = original; }
 };
 
+
+// An unbilled confirmed service order whose active service lines have no fulfillment yet.
+async function completableOrder() {
+  const candidates = await db.dbQuery(`select so.sales_order_id, so.customer_id, so.grand_total::float8 as total from aic.sales_orders so
+    where so.order_status = 'CONFIRMED' and so.billing_type = 'SERVICE_INVOICE' and so.grand_total >= 100
+      and exists (select 1 from aic.sales_order_items i where i.sales_order_id = so.sales_order_id and i.line_status = 'ACTIVE' and i.line_type = 'SERVICE')
+      and not exists (select 1 from aic.service_invoices i where i.sales_order_id = so.sales_order_id)
+      and not exists (select 1 from aic.sales_invoices i where i.sales_order_id = so.sales_order_id)
+    order by so.source_row limit 25`);
+  for (const candidate of candidates) {
+    const detail = await getOrderDetail(candidate.sales_order_id);
+    const service = detail.items.filter((i) => i.lineStatus === 'ACTIVE' && i.lineType === 'SERVICE');
+    if (service.length && service.every((i) => !i.fulfilledQty) && candidate.total >= 100) return candidate;
+  }
+  throw new Error('staging needs an unbilled confirmed service order with unfulfilled service lines');
+}
+// Posted entries of one type (SERVICE_COMPLETION or REVERSAL) that came from this invoice.
+const posted = async (orderId, invoiceNo, type = 'SERVICE_COMPLETION') => (await getOrderDetail(orderId)).fulfillments.filter((f) => f.status === 'POSTED' && f.fulfillmentType === type && f.sourceDocumentType === 'SERVICE_INVOICE' && f.sourceDocumentId === invoiceNo);
+
 const forEachKind = (label, body) => ['service', 'sales'].map((kind) => [`${label} (${kind})`, inRolledBack(() => body(kind))]);
 
-run('invoice-writes-postgres', [
+// ONLY=<text> runs the setup plus the cases whose name contains the text.
+const only = (cases) => cases.filter(([label]) => !process.env.ONLY || label === 'setup: fixtures' || label.includes(process.env.ONLY));
+run('invoice-writes-postgres', only([
   ['setup: fixtures', loadFixture],
   ...forEachKind('creates header and items', async (kind) => {
     const result = await create(kind, payload(kind, 'TEST-INV-1'));
@@ -222,4 +244,85 @@ run('invoice-writes-postgres', [
     await assert.rejects(repos[kind].deleteServiceInvoice('TEST-INV-28'), /paid|payment/i);
     assert.equal((await header(kind, 'TEST-INV-28')).status, 'paid');
   }),
-]).finally(closePool);
+  // ── Task 5: category, payment, corrected copy, manual completion ──
+  ...forEachKind('category edit keeps all other metadata keys on a TR_NUMBER invoice', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-30', { referenceMode: 'TR_NUMBER', poNo: 'PO-LEGACY', trNo: 'TR-LEGACY' }));
+    await q(`update ${tables[kind][0]} set manual_completion_data = manual_completion_data || '{"legacyKey":"keep","scannedFileLink":"https://example.test/scan"}'::jsonb where invoice_no = 'TEST-INV-30'`);
+    await repos[kind].updateServiceInvoiceCategory('TEST-INV-30', ['Consumables'], ACTOR);
+    const row = await header(kind, 'TEST-INV-30');
+    assert.deepEqual(row.manual_completion_data.manualCategories, ['Consumables']);
+    assert.equal(row.manual_completion_data.legacyKey, 'keep');
+    assert.equal(row.manual_completion_data.scannedFileLink, 'https://example.test/scan');
+    assert.equal(row.manual_completion_data.billingMode, 'REGULAR');
+    assert.deepEqual([row.reference_mode, row.po_number, row.tr_number, row.updated_by], ['TR_NUMBER', 'PO-LEGACY', 'TR-LEGACY', ACTOR]);
+  }),
+  ...forEachKind('payment label appends history', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-31'));
+    await repos[kind].updateServiceInvoicePayment('TEST-INV-31', 'partial', ACTOR);
+    await repos[kind].updateServiceInvoicePayment('TEST-INV-31', 'partial', ACTOR); // unchanged: no second entry
+    await repos[kind].updateServiceInvoicePayment('TEST-INV-31', 'full', ACTOR);
+    const data = (await header(kind, 'TEST-INV-31')).manual_completion_data;
+    assert.equal(data.paymentStatus, 'full');
+    assert.deepEqual(data.paymentHistory.map((e) => [e.previousStatus, e.status, e.changedBy]), [['unpaid', 'partial', ACTOR], ['partial', 'full', ACTOR]]);
+    assert.equal((await header(kind, 'TEST-INV-31')).status, 'created');
+  }),
+  ...forEachKind('corrected copy cancels the original and links both', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-32'));
+    const copyNo = await repos[kind].cancelAndCreateCorrectedServiceInvoice('TEST-INV-32', ACTOR, 'Wrong amount');
+    const original = await header(kind, 'TEST-INV-32');
+    const copy = await header(kind, copyNo);
+    assert.equal(original.status, 'cancelled');
+    assert.equal(original.manual_completion_data.replacementInvoiceNo, copyNo);
+    assert.equal(original.manual_completion_data.statusReason, 'Wrong amount');
+    assert.equal(copy.status, 'draft');
+    assert.equal(copy.manual_completion_data.replacesInvoiceNo, 'TEST-INV-32');
+    assert.equal((await lines(kind, copyNo)).length, 2);
+  }),
+  ...forEachKind('corrected copy repeated returns the same replacement', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-33'));
+    const first = await repos[kind].cancelAndCreateCorrectedServiceInvoice('TEST-INV-33', ACTOR, 'Typo');
+    assert.equal(await repos[kind].cancelAndCreateCorrectedServiceInvoice('TEST-INV-33', ACTOR, 'Typo'), first);
+    assert.equal((await q(`select count(*)::int n from ${tables[kind][0]} where manual_completion_data->>'replacesInvoiceNo' = 'TEST-INV-33'`))[0].n, 1);
+  }),
+  ...forEachKind('scan record stores link, user and time', async (kind) => {
+    await create(kind, payload(kind, 'TEST-INV-34'));
+    await repos[kind].recordServiceInvoiceScan('TEST-INV-34', 'https://example.test/scan.pdf', ACTOR);
+    const row = await header(kind, 'TEST-INV-34');
+    assert.equal(row.drive_file_link, 'https://example.test/scan.pdf');
+    assert.deepEqual([row.manual_completion_data.scannedFileLink, row.manual_completion_data.scannedBy, row.updated_by], ['https://example.test/scan.pdf', ACTOR, ACTOR]);
+    assert.ok(Date.parse(row.manual_completion_data.scannedAt) > Date.now() - 60000);
+  }),
+  ['manual completion posts fulfillments and records them; reversal reverses them', inRolledBack(async () => {
+    const order = await completableOrder();
+    const no = 'TEST-INV-35';
+    await create('service', payload('service', no, { customerId: order.customer_id, salesOrderId: order.sales_order_id, manualCategories: [], items: [item('SERVICE DONE', 1)] }));
+    const actor = { userId: ACTOR, displayName: 'Test Actor' };
+    await repos.service.completeServiceInvoiceManually(no, { completionDate: '2026-12-02', technicianUserId: fx.user.user_id, notes: 'done' }, actor, false);
+    const data = (await header('service', no)).manual_completion_data;
+    assert.equal(data.status, 'COMPLETED');
+    assert.ok(data.fulfillmentIds.length > 0);
+    assert.equal((await posted(order.sales_order_id, no)).length, data.fulfillmentIds.length);
+    await assert.rejects(repos.service.completeServiceInvoiceManually(no, { completionDate: '2026-12-02', technicianUserId: fx.user.user_id, notes: 'again' }, actor, false), /already manually completed/);
+    await repos.service.reverseManualServiceInvoiceCompletion(no, '2026-12-03', 'undo', actor);
+    assert.equal((await header('service', no)).manual_completion_data.status, 'REVERSED');
+    assert.equal((await posted(order.sales_order_id, no, 'REVERSAL')).length, data.fulfillmentIds.length);
+  })],
+  ['a failed fulfillment post leaves the invoice metadata and earlier postings unchanged', inRolledBack(async () => {
+    const order = await completableOrder();
+    const no = 'TEST-INV-36';
+    await create('service', payload('service', no, { customerId: order.customer_id, salesOrderId: order.sales_order_id, manualCategories: [], items: [item('SERVICE DONE', 1)] }));
+    const actor = { userId: ACTOR, displayName: 'Test Actor' };
+    await repos.service.completeServiceInvoiceManually(no, { completionDate: '2026-12-02', technicianUserId: fx.user.user_id, notes: 'done' }, actor, false);
+    const before = (await header('service', no)).manual_completion_data;
+    const original = salesOrderService.postFulfillments;
+    let calls = 0;
+    // Replacing the completion posts a reversal first, then the new completion; the second post fails.
+    await patched(salesOrderService, 'postFulfillments', async (...args) => { if (++calls === 2) throw new Error('post failed'); return original(...args); }, async () => {
+      await assert.rejects(repos.service.completeServiceInvoiceManually(no, { completionDate: '2026-12-04', technicianUserId: fx.user.user_id, notes: 'replace' }, actor, true), /post failed/);
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual((await header('service', no)).manual_completion_data, before);
+    assert.equal((await posted(order.sales_order_id, no)).length, before.fulfillmentIds.length);
+    assert.equal((await posted(order.sales_order_id, no, 'REVERSAL')).length, 0, 'the reversal posted before the failure was rolled back');
+  })],
+])).finally(closePool);
