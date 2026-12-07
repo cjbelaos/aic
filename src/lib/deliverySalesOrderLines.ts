@@ -1,9 +1,8 @@
 // Line rules for a Delivery Release linked to a Sales Order.
 //
 // A line with a salesOrderItemId must match an active PRODUCT line on the order
-// and stay within its remaining quantity. A line without one is a part used to
-// perform a service: allowed only when the order has an active SERVICE line.
-// Such parts never post Sales Order fulfilment (deliverySalesOrderIntegration
+// and stay within its remaining quantity. A line without one is an extra item
+// not on the order (no BOM yet): always allowed. Such lines never post Sales Order fulfilment (deliverySalesOrderIntegration
 // skips lines without a salesOrderItemId).
 
 export interface OrderLineForDelivery {
@@ -118,20 +117,13 @@ export function salesOrderDeliveryLineError(
 ): string | null {
   const order = salesOrderNo ? `Sales Order ${salesOrderNo}` : "the selected Sales Order";
   const byId = new Map(orderLines.map((line) => [line.salesOrderItemId, line]));
-  const hasActiveService = orderLines.some((line) => line.lineType === "SERVICE" && line.lineStatus === "ACTIVE");
   const notOnOrder: string[] = [];
   const overQuantity: string[] = [];
   const mismatched: string[] = [];
-  let hasBlockedParts = false;
 
   for (const [index, item] of lines.entries()) {
     const label = lineLabel(item, index + 1);
-    if (!item.salesOrderItemId) {
-      if (hasActiveService) continue;
-      hasBlockedParts = true;
-      notOnOrder.push(label);
-      continue;
-    }
+    if (!item.salesOrderItemId) continue;
     const source = byId.get(item.salesOrderItemId);
     if (!source || source.lineType !== "PRODUCT" || source.lineStatus !== "ACTIVE") {
       notOnOrder.push(`${label} (no longer an active line on the order)`);
@@ -149,9 +141,8 @@ export function salesOrderDeliveryLineError(
 
   const sections: string[] = [];
   if (notOnOrder.length) {
-    const why = hasBlockedParts ? "The order has no service line, so extra parts can't be added. " : "";
     sections.push(
-      `These items are not on ${order}:\n${notOnOrder.map((l) => `• ${l}`).join("\n")}\n${why}Remove these lines, or add them to the Sales Order first.`,
+      `These items are not on ${order}:\n${notOnOrder.map((l) => `• ${l}`).join("\n")}\nRemove these lines, or add them to the Sales Order first.`,
     );
   }
   if (mismatched.length) {
