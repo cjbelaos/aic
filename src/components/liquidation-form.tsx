@@ -71,6 +71,8 @@ import { userService } from "@/lib/services/user.service";
 import { ftiService } from "@/lib/services/fti.service";
 import type { FTIRequestSummary } from "@/types/fti";
 import LiquidationPreviewModal from "@/components/liquidation-preview-modal";
+import ReceiptReviewPanel from "@/components/receipt-review-panel";
+import { toReviewReceipt } from "@/lib/receipt-review";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
@@ -293,6 +295,7 @@ export function LiquidationForm({
   const [resolvedFullName, setResolvedFullName] = useState("");
 
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
   const [previewFtiComparison, setPreviewFtiComparison] =
     useState<LiquidationFtiComparison | null>(null);
 
@@ -425,6 +428,7 @@ export function LiquidationForm({
 
   const displayCategories = categories.filter((cat) => categoryTotals[cat] > 0);
   const sortedItems = [...items].sort((a, b) => a.date.localeCompare(b.date));
+  const reviewReceipts = sortedItems.map((item, i) => toReviewReceipt(item, String(i)));
 
   const formatCurrency = (value: number) =>
     new Intl.NumberFormat("en-PH", {
@@ -1776,7 +1780,7 @@ export function LiquidationForm({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {sortedItems.map((item) => {
+                    {sortedItems.map((item, sortedIndex) => {
                       const originalIndex = items.indexOf(item);
                       const isImage =
                         item.receiptIsImage ??
@@ -1785,7 +1789,19 @@ export function LiquidationForm({
                           : true);
                       const itemGross = item.grossAmount ?? item.amount ?? 0;
                       return (
-                        <TableRow key={`${item.date}-${originalIndex}`}>
+                        <TableRow
+                          key={`${item.date}-${originalIndex}`}
+                          className="cursor-pointer"
+                          tabIndex={0}
+                          aria-label={`Review receipt: ${item.description}`}
+                          onClick={() => setReviewIndex(sortedIndex)}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              setReviewIndex(sortedIndex);
+                            }
+                          }}
+                        >
                           <TableCell className="whitespace-nowrap font-medium">
                             {item.date}
                           </TableCell>
@@ -1807,11 +1823,13 @@ export function LiquidationForm({
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <a
-                                href={item.receiptImageUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label="Open receipt"
+                              <button
+                                type="button"
+                                aria-label="Review receipt"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReviewIndex(sortedIndex);
+                                }}
                               >
                                 {isImage ? (
                                   // eslint-disable-next-line @next/next/no-img-element
@@ -1828,7 +1846,7 @@ export function LiquidationForm({
                                     <FileText className="h-5 w-5 text-muted-foreground" />
                                   </div>
                                 )}
-                              </a>
+                              </button>
                             ) : (
                               <span className="text-xs text-muted-foreground">
                                 —
@@ -1836,7 +1854,10 @@ export function LiquidationForm({
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            <div className="flex items-center justify-end gap-1">
+                            <div
+                              className="flex items-center justify-end gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -1938,6 +1959,13 @@ export function LiquidationForm({
           )}
         </CardContent>
       </Card>
+
+      <ReceiptReviewPanel
+        receipts={reviewReceipts}
+        index={reviewIndex}
+        onIndexChange={setReviewIndex}
+        onClose={() => setReviewIndex(null)}
+      />
 
       {/* ── Preview modal + off-screen printable document ── */}
       <LiquidationPreviewModal
