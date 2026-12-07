@@ -7,6 +7,7 @@ import {
 import { parseExpectedVersionInput } from "@/lib/serviceReports/validation";
 import { reportContext } from "../../route";
 import { syncServiceInvoiceReportLink } from "@/lib/serviceInvoiceSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
 
 /** Streams a private final report PDF after the standard report access check. */
 export async function GET(
@@ -56,7 +57,7 @@ export async function POST(
       commandId: input.commandId,
       expectedVersion: input.expectedVersion,
     });
-    if (result.report.serviceInvoiceNo) void syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {});
+    if (result.report.serviceInvoiceNo) { const link = syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {}); if (isPostgresBackend()) await link; }
     return NextResponse.json(
       { success: true, report: result.report, reused: result.reused },
       { status: 200 },

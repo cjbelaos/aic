@@ -13,6 +13,8 @@ const handoverSheets = h.load('src/lib/documentHandoverSheets.ts');
 const { allocateInvoiceDiscounts } = h.load('src/lib/serviceInvoiceDiscounts.ts');
 const salesOrderService = h.load('src/lib/salesOrders/service.ts');
 const { getOrderDetail } = salesOrderService;
+const deliverySheets = h.load('src/lib/deliverySheets.ts');
+const serviceInvoiceSheets = h.load('src/lib/serviceInvoiceSheets.ts');
 const repos = { service: createInvoiceRepository('service'), sales: createInvoiceRepository('sales') };
 const tables = { service: ['aic.service_invoices', 'aic.service_invoice_items'], sales: ['aic.sales_invoices', 'aic.sales_invoice_items'] };
 const ACTOR = 'test:invoice-writes';
@@ -324,5 +326,48 @@ run('invoice-writes-postgres', only([
     assert.deepEqual((await header('service', no)).manual_completion_data, before);
     assert.equal((await posted(order.sales_order_id, no)).length, before.fulfillmentIds.length);
     assert.equal((await posted(order.sales_order_id, no, 'REVERSAL')).length, 0, 'the reversal posted before the failure was rolled back');
+  })],
+  // ── Task 6: writers from other modules ──
+  ['Customer PO change updates linked DRs', inRolledBack(async () => {
+    if (!fx.dr) return console.log('     (skipped: no confirmed SALES_INVOICE order with a plain DR on staging)');
+    await q("update aic.delivery_receipts set po_number = 'OLD-PO', sales_order_no = 'OLD-TR' where dr_number = $1", [fx.dr.dr_number]);
+    const order = (await getOrderDetail(fx.dr.sales_order_id)).order;
+    await deliverySheets.syncSalesOrderDeliveryReferences(fx.dr.sales_order_id);
+    const [dr] = await q('select po_number, sales_order_no from aic.delivery_receipts where dr_number = $1', [fx.dr.dr_number]);
+    assert.deepEqual([dr.po_number, dr.sales_order_no], [order.customerPONo || null, order.salesOrderNo]);
+  })],
+  ...forEachKind('Customer PO change updates direct invoices, but not TR_NUMBER or DR-linked ones', async (kind) => {
+    const orderId = fx.order[kind].sales_order_id;
+    const direct = await create(kind, payload(kind, 'TEST-INV-40', forOrder(kind, { items: [item('DIRECT', 10)] })));
+    await create(kind, payload(kind, 'TEST-INV-41', { items: [item('TYPED TR', 10)], referenceMode: 'TR_NUMBER', poNo: 'OLD-PO', trNo: 'OLD-TR' }));
+    await create(kind, payload(kind, 'TEST-INV-42', { items: [item('WITH DR', 10)], referenceMode: 'TR_NUMBER', poNo: 'OLD-PO', trNo: 'OLD-TR' }));
+    const stale = (no, extra = '') => q(`update ${tables[kind][0]} set po_number = 'OLD-PO', tr_number = 'OLD-TR' ${extra} where invoice_no = $1`, [no]);
+    await stale(direct.invoiceNo);
+    await stale('TEST-INV-41', `, sales_order_id = '${orderId}'`);
+    await stale('TEST-INV-42', fx.dr ? `, sales_order_id = '${orderId}', dr_number = ${fx.dr.dr_number}, reference_mode = 'SALES_ORDER'` : `, sales_order_id = '${orderId}'`);
+    await repos[kind].syncSalesOrderServiceInvoiceReferences(orderId);
+    const order = (await getOrderDetail(orderId)).order;
+    const poTr = async (no) => { const r = await header(kind, no); return [r.po_number, r.tr_number]; };
+    assert.deepEqual(await poTr(direct.invoiceNo), [order.customerPONo || null, order.salesOrderNo]);
+    assert.deepEqual(await poTr('TEST-INV-41'), ['OLD-PO', 'OLD-TR']);
+    if (fx.dr) assert.deepEqual(await poTr('TEST-INV-42'), ['OLD-PO', 'OLD-TR']);
+  }),
+  ['service report link writes report id and status', inRolledBack(async () => {
+    await create('service', payload('service', 'TEST-INV-43'));
+    await repos.service.syncServiceInvoiceReportLink('TEST-INV-43', 'SR-TEST-1', 'ACKNOWLEDGED');
+    const row = await header('service', 'TEST-INV-43');
+    assert.deepEqual([row.service_report_id, row.service_report_status, row.status], ['SR-TEST-1', 'ACKNOWLEDGED', 'created']);
+    await repos.service.syncServiceInvoiceReportLink('NO-SUCH-INVOICE', 'SR-TEST-2', 'VOID'); // best effort: no error
+  })],
+  ['a failing discount allocation rolls back the Sales Order update', inRolledBack(async () => {
+    const id = fx.order.service.sales_order_id;
+    const before = (await getOrderDetail(id)).order;
+    const original = serviceInvoiceSheets.syncSalesOrderInvoiceDiscounts;
+    serviceInvoiceSheets.syncSalesOrderInvoiceDiscounts = async () => { throw new Error('allocation failed'); };
+    try {
+      await assert.rejects(salesOrderService.updateOrder({ userId: ACTOR, displayName: 'Test Actor' }, id, { commandId: crypto.randomUUID(), expectedVersion: before.version, remarks: 'CHANGED BY TEST' }), /allocation failed/);
+    } finally { serviceInvoiceSheets.syncSalesOrderInvoiceDiscounts = original; }
+    const after = (await getOrderDetail(id)).order;
+    assert.deepEqual([after.remarks, after.version], [before.remarks, before.version]);
   })],
 ])).finally(closePool);

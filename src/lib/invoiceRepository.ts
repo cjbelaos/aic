@@ -1853,7 +1853,19 @@ async function reverseManualServiceInvoiceCompletionImpl(invoiceNo: string, reve
 
 /** Syncs direct service-only Sales Order invoices and overwrites their saved PDFs. */
 async function syncSalesOrderServiceInvoiceReferences(salesOrderId: string): Promise<void> {
-  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
+  if (isPostgresBackend()) {
+    // Direct invoices (no DR, not a typed TR number) take the order's current Customer PO and Sales Order number.
+    const order = await getOrderDetail(salesOrderId);
+    await inInvoiceTx(currentActor() ?? "sales-order-reference-sync", async () => {
+      await txQuery(
+        `update ${INVOICE_TABLE} set po_number = nullif($2, ''), tr_number = nullif($3, '')
+         where sales_order_id = $1 and reference_mode is distinct from 'TR_NUMBER' and dr_number is null
+           and (po_number is distinct from nullif($2, '') or tr_number is distinct from nullif($3, ''))`,
+        [salesOrderId, order.order.customerPONo || "", order.order.salesOrderNo || ""],
+      );
+    });
+    return;
+  }
   const order = await getOrderDetail(salesOrderId);
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -1958,7 +1970,17 @@ async function syncServiceInvoiceReportLink(
   reportId: string,
   reportStatus: string,
 ): Promise<void> {
-  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
+  if (isPostgresBackend()) {
+    try {
+      await inInvoiceTx("service-report-link", async () => {
+        if (!(await readInvoiceRow(invoiceNo))) return;
+        await writeInvoiceCells(invoiceNo, { ServiceReportId: reportId, ServiceReportStatus: reportStatus });
+      });
+    } catch (error) {
+      console.error("syncServiceInvoiceReportLink failed (non-fatal):", error);
+    }
+    return;
+  }
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
@@ -1977,6 +1999,11 @@ async function syncServiceInvoiceReportLink(
 
 /** Update only editable invoice snapshots when a Sales Order changes. */
 async function syncSalesOrderInvoiceDiscounts(source: { order: import("@/types/salesOrder").SalesOrder; items: import("@/types/salesOrder").SalesOrderItem[] }): Promise<Record<string, InvoiceDiscountData>> {
+  // On PostgreSQL the allocation joins the caller's transaction (or opens its own) under the invoices lock.
+  return inInvoiceTx(currentActor() ?? "invoice-discount-sync", () => syncSalesOrderInvoiceDiscountsImpl(source));
+}
+
+async function syncSalesOrderInvoiceDiscountsImpl(source: { order: import("@/types/salesOrder").SalesOrder; items: import("@/types/salesOrder").SalesOrderItem[] }): Promise<Record<string, InvoiceDiscountData>> {
   const pg = isPostgresBackend();
   const sheets = pg ? undefined : await getSheetsClient();
   const spreadsheetId = pg ? "" : await getDatabaseSpreadsheetId();

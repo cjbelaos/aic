@@ -7,6 +7,7 @@ import {
 import { parseAcknowledgeMultipart } from "@/lib/serviceReports/validation";
 import { reportContext } from "../../route";
 import { syncServiceInvoiceReportLink } from "@/lib/serviceInvoiceSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
 
 export async function POST(
   request: Request,
@@ -26,7 +27,7 @@ export async function POST(
       consentConfirmed: input.consentConfirmed,
       signaturePng: input.signaturePng,
     });
-    if (result.report.serviceInvoiceNo) void syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {});
+    if (result.report.serviceInvoiceNo) { const link = syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {}); if (isPostgresBackend()) await link; }
     return NextResponse.json(
       {
         success: true,

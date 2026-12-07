@@ -31,10 +31,6 @@ Object.assign(process.env, { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', G
 
 run('staging-google-gates', [
   quiet('Sales Order Tracker sync is skipped', () => load('src/lib/salesOrders/trackerWriter.ts').syncSalesOrderToTracker(order, [])),
-  quiet('service report link sync is skipped', () => invoices('service').syncServiceInvoiceReportLink('1', 'SR-ID', 'ACKNOWLEDGED')),
-  quiet('service invoice PO/TR reference sync is skipped', () => invoices('service').syncSalesOrderServiceInvoiceReferences('SO-ID')),
-  quiet('sales invoice PO/TR reference sync is skipped', () => invoices('sales').syncSalesOrderServiceInvoiceReferences('SO-ID')),
-  quiet('delivery receipt reference sync is skipped', () => load('src/lib/deliverySheets.ts').syncSalesOrderDeliveryReferences('SO-ID')),
   quiet('invoice tracker sync is skipped', async () => assert.deepEqual(await load('src/lib/serviceInvoiceTracker/sync.ts').syncServiceInvoicesToTracker(), { results: [], customersAdded: [] })),
   quiet('replacing a scan leaves the earlier Drive file alone', async () => {
     const touched = [];

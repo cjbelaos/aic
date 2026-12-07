@@ -30,6 +30,7 @@ import {
   postFulfillment, applyReversalToItem, applyCancellationToItem, recalculateItemMoneyForLine,
   recalculateOrderTotals, remainingDemand, conversionPlanFromQuotation, convertedLineCategory,
 } from "./domain.ts";
+import { inTransaction, isPostgresBackend } from "@/lib/db/postgres";
 import { notFound, validationError } from "./errors.ts";
 import { TAX_RATE_LEGACY_PHI } from "./money.ts";
 import { resolveSalesOrderQuotation } from "./quotationReference.ts";
@@ -395,15 +396,19 @@ async function updateOrderImpl(actor: Actor, id: string, input: { commandId: str
     toStatus: order.orderStatus, changedFields: changed, reason: input.discountChangeReason, commandId, actor,
   })];
   const payload = { salesOrderId: current.salesOrderId, receivedDate: order.receivedDate, order, items, history, hadItems };
-  await runWrite<{ version: number }>("so.update", {
-    salesOrderId: current.salesOrderId, expectedVersion: input.expectedVersion, commandId, payload, actor,
-  });
-  const detail = await getOrderDetail(id);
-  const { syncSalesOrderInvoiceDiscounts } = await import("../serviceInvoiceSheets");
-  await syncSalesOrderInvoiceDiscounts(detail);
-  const salesInvoices = await import("../salesInvoiceSheets");
-  await salesInvoices.syncSalesOrderInvoiceDiscounts(detail);
-  return detail;
+  const persist = async () => {
+    await runWrite<{ version: number }>("so.update", {
+      salesOrderId: current.salesOrderId, expectedVersion: input.expectedVersion, commandId, payload, actor,
+    });
+    const detail = await getOrderDetail(id);
+    const { syncSalesOrderInvoiceDiscounts } = await import("../serviceInvoiceSheets");
+    await syncSalesOrderInvoiceDiscounts(detail);
+    const salesInvoices = await import("../salesInvoiceSheets");
+    await salesInvoices.syncSalesOrderInvoiceDiscounts(detail);
+    return detail;
+  };
+  // PostgreSQL: the order update and both discount allocations commit together, or a failed allocation undoes the update.
+  return isPostgresBackend() ? inTransaction(actor.userId, persist) : persist();
 }
 async function confirmOrderImpl(actor: Actor, id: string, input: { commandId: string; expectedVersion: number }): Promise<SalesOrderDetail> {
   const current = await readSalesOrderById(id);

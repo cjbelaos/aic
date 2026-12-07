@@ -13,6 +13,7 @@ import {
 } from "@/lib/serviceReports/http-helpers";
 import { parseCreateReportInput } from "@/lib/serviceReports/validation";
 import { syncServiceInvoiceReportLink } from "@/lib/serviceInvoiceSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
 import { getCustomers } from "@/lib/companySheets";
 import { getUsers } from "@/lib/userSheets";
 
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
     });
     // Keep the ServiceInvoices Q:R link fresh (best-effort; never blocks the response).
     if (result.report.serviceInvoiceNo) {
-      void syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {});
+      const link = syncServiceInvoiceReportLink(result.report.serviceInvoiceNo, result.report.serviceReportId, result.report.status).catch(() => {}); if (isPostgresBackend()) await link; 
     }
     return NextResponse.json(
       { success: true, report: result.report, invoice: result.invoice, reusedExisting: result.reusedExisting },

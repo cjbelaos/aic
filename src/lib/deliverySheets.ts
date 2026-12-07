@@ -6,7 +6,7 @@ import {
   getDriveUploadClient,
 } from "@/lib/googleSheets";
 import { Readable } from "stream";
-import { currentActor, inTransaction, isPostgresBackend } from "@/lib/db/postgres";
+import { currentActor, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { bool, col, sheetRows, sheetRowsForRange } from "@/lib/db/sheetRows";
 import { nextDrNumber } from "@/lib/db/sequences";
 import { enqueueSideEffect } from "@/lib/db/outbox";
@@ -353,7 +353,16 @@ export async function resolveDeliveryReceiptReferences(drNumber: number): Promis
 
 /** Updates all linked DR references and overwrites their saved PDFs after a Customer PO change. */
 export async function syncSalesOrderDeliveryReferences(salesOrderId: string): Promise<void> {
-  if (isPostgresBackend()) return; // ported with the invoice saves; until then no Google call
+  if (isPostgresBackend()) {
+    // The linked DRs take the order's current Customer PO and Sales Order number. Their saved PDFs are not regenerated here.
+    const order = await getOrderDetail(salesOrderId);
+    await inTransaction(currentActor() ?? "sales-order-reference-sync", () => txQuery(
+      `update aic.delivery_receipts set po_number = nullif($2, ''), sales_order_no = nullif($3, '')
+       where sales_order_id = $1 and (po_number is distinct from nullif($2, '') or sales_order_no is distinct from nullif($3, ''))`,
+      [salesOrderId, order.order.customerPONo || "", order.order.salesOrderNo || ""],
+    ));
+    return;
+  }
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const order = await getOrderDetail(salesOrderId);

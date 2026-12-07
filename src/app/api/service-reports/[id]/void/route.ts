@@ -7,6 +7,7 @@ import {
 import { parseVoidReportInput } from "@/lib/serviceReports/validation";
 import { reportContext } from "../../route";
 import { syncServiceInvoiceReportLink } from "@/lib/serviceInvoiceSheets";
+import { isPostgresBackend } from "@/lib/db/postgres";
 
 export async function POST(
   request: Request,
@@ -23,7 +24,7 @@ export async function POST(
       expectedVersion: input.expectedVersion,
       reason: input.reason,
     });
-    if (report.serviceInvoiceNo) void syncServiceInvoiceReportLink(report.serviceInvoiceNo, report.serviceReportId, report.status).catch(() => {});
+    if (report.serviceInvoiceNo) { const link = syncServiceInvoiceReportLink(report.serviceInvoiceNo, report.serviceReportId, report.status).catch(() => {}); if (isPostgresBackend()) await link; }
     return NextResponse.json({ success: true, report }, { status: 200 });
   } catch (error) {
     return serviceReportErrorResponse(error);
