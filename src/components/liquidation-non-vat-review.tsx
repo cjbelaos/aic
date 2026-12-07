@@ -25,10 +25,12 @@ export interface NonVatReviewProps {
   canConfirm: boolean;
   onChanged(receiptItemId: string, by: string, at: string): void;
   onSentBack(): void;
+  /** Opens the receipt in the review panel instead of a new tab. */
+  onViewReceipt?(receiptItemId: string): void;
 }
 
 /** Approver's one-by-one decision on each Non-VAT receipt. The server enforces the rules. */
-export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack }: NonVatReviewProps) {
+export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack, onViewReceipt }: NonVatReviewProps) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [sendingBack, setSendingBack] = useState("");
   const [comment, setComment] = useState("");
@@ -101,7 +103,9 @@ export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack }: No
                       ? <span>{numbers.join(", ")}</span>
                       : <span className="font-semibold text-red-600">No number</span>}
                     {item.receiptImageUrl
-                      ? <a href={item.receiptImageUrl} target="_blank" rel="noreferrer" className="underline">View receipt</a>
+                      ? onViewReceipt
+                        ? <button type="button" className="underline" onClick={() => onViewReceipt(item.receiptItemId)}>View receipt</button>
+                        : <a href={item.receiptImageUrl} target="_blank" rel="noreferrer" className="underline">View receipt</a>
                       : <span className="text-muted-foreground">No image</span>}
                     <span className="ml-auto flex items-center gap-2">
                       {!missing && isNonVatConfirmed(item) ? (

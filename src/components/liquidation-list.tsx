@@ -51,6 +51,8 @@ import { miscellaneousService } from "@/lib/services/miscellaneous.service";
 import { userService } from "@/lib/services/user.service";
 import { LiquidationForm } from "@/components/liquidation-form";
 import LiquidationPreviewModal from "@/components/liquidation-preview-modal";
+import ReceiptReviewPanel from "@/components/receipt-review-panel";
+import { toReviewReceipt } from "@/lib/receipt-review";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
@@ -138,6 +140,11 @@ export function LiquidationList() {
   const [itemsModalOpen, setItemsModalOpen] = useState(false);
   const [selectedLiquidation, setSelectedLiquidation] =
     useState<LiquidationFull | null>(null);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
+  const reviewReceipts = useMemo(
+    () => (selectedLiquidation?.items ?? []).map((it) => toReviewReceipt(it, it.receiptItemId)),
+    [selectedLiquidation],
+  );
 
   const [miscLookup, setMiscLookup] = useState<Map<string, string>>(new Map());
   const [mappedRequesterIds, setMappedRequesterIds] = useState<Set<string>>(
@@ -837,8 +844,20 @@ export function LiquidationList() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {selectedLiquidation?.items.map((item) => (
-                        <TableRow key={item.receiptItemId}>
+                      {selectedLiquidation?.items.map((item, itemIndex) => (
+                        <TableRow
+                          key={item.receiptItemId}
+                          className="cursor-pointer"
+                          tabIndex={0}
+                          aria-label={`Review receipt: ${item.description}`}
+                          onClick={() => setReviewIndex(itemIndex)}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              setReviewIndex(itemIndex);
+                            }
+                          }}
+                        >
                           <TableCell className="text-xs whitespace-nowrap">
                             {item.date}
                           </TableCell>
@@ -874,14 +893,9 @@ export function LiquidationList() {
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <a
-                                href={item.receiptImageUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] text-blue-600 underline"
-                              >
+                              <span className="text-[10px] text-blue-600 underline">
                                 View
-                              </a>
+                              </span>
                             ) : (
                               <span className="text-[10px] text-muted-foreground">
                                 —
@@ -898,6 +912,13 @@ export function LiquidationList() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ReceiptReviewPanel
+        receipts={reviewReceipts}
+        index={reviewIndex}
+        onIndexChange={setReviewIndex}
+        onClose={() => setReviewIndex(null)}
+      />
 
       {/* ── Preview modal ── */}
       {previewLiquidation && (
