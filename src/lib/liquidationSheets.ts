@@ -475,20 +475,17 @@ function validateItems(items: ReceiptItemInput[], existingItems: ReceiptItemInpu
   });
 }
 
-/** mapReceiptItemToRow prefixes text with an apostrophe so Google Sheets keeps it as text; PostgreSQL stores the text as typed. */
-function withoutSheetsTextPrefix<T>(cells: T[]): T[] {
-  return cells.map((cell) => (typeof cell === "string" && cell.startsWith("'") ? (cell.slice(1) as T) : cell));
-}
-
 function mapReceiptItemToRow(
   item: ReceiptItem,
   updatedBy = "System",
   updatedAt = new Date().toISOString(),
   createdBy = updatedBy,
   createdAt = updatedAt,
+  // PostgreSQL stores the text as typed: only the Sheets text() apostrophe is left out.
+  sheetsText = true,
 ): string[] {
   // The apostrophe keeps leading zeros: USER_ENTERED would turn "000123" into 123.
-  const text = (value?: string) => (value ? `'${value}` : "");
+  const text = (value?: string) => (value ? (sheetsText ? `'${value}` : value) : "");
   return [
     item.receiptItemId,
     item.liquidationId,
@@ -787,7 +784,7 @@ export async function addReceiptItems(
       const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
       const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
       await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers,
-        added.map((item) => withoutSheetsTextPrefix(mapReceiptItemToRow(item, who, now))));
+        added.map((item) => mapReceiptItemToRow(item, who, now, who, now, false)));
       const [{ total }] = await txQuery<{ total: string }>(
         "select coalesce(sum(coalesce(gross_amount, amount, 0)), 0)::text total from aic.receipt_items where liquidation_id = $1",
         [liquidationId],
@@ -888,12 +885,12 @@ export async function replaceReceiptItems(
       if (validItems.length) {
         const { upsertSheetRows } = await import("@/lib/db/sheetWrites");
         const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
-        const rows = validItems.map((item, index) => withoutSheetsTextPrefix(mapReceiptItemToRow({
+        const rows = validItems.map((item, index) => mapReceiptItemToRow({
           ...item, receiptItemId: generateUUID(), liquidationId,
           receiptImageUrl: item.receiptImageUrl || "",
           ftiControlNo: liquidation.controlNo,
           ...confirmations[index],
-        }, who, now, liquidation.createdBy || who, liquidation.createdAt || now)));
+        }, who, now, liquidation.createdBy || who, liquidation.createdAt || now, false));
         await upsertSheetRows(RECEIPT_ITEMS_SHEET, SHEET_COLUMNS.ReceiptItems.headers, rows);
       }
       const [{ total }] = await txQuery<{ total: string }>(
@@ -1072,7 +1069,7 @@ export async function updateReceiptReferences(
       const { SHEET_COLUMNS } = await import("@/lib/db/sheetColumns.generated");
       const headers = SHEET_COLUMNS.ReceiptItems.headers;
       for (const change of changes) {
-        const cells = withoutSheetsTextPrefix(mapReceiptItemToRow(change.item, updatedBy, now));
+        const cells = mapReceiptItemToRow(change.item, updatedBy, now, updatedBy, now, false);
         const indices = [0, ...receiptUpdateSpans(change).flatMap(([, , start, end]) => Array.from({ length: end - start + 1 }, (_, i) => start + i))];
         await upsertSheetRows(RECEIPT_ITEMS_SHEET, indices.map((i) => headers[i]), [indices.map((i) => cells[i])]);
       }

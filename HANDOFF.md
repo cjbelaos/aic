@@ -7,8 +7,8 @@
 - Chris tried or Claude drove invoices and proformas on `aic-staging` through the live site; both pass. Staging needs `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID`. Staging is open (no Basic-auth) and limited by `ACCESS_ALLOWED_USER_IDS`.
 - Migration `20261207120000_product_renames.sql` (audit tables) is applied to staging. Staging was re-imported from `tmp/migration/snapshot-20261207c` (verify and reconcile pass).
 - 51 of 52 `test:*` suites pass. `test:sales-invoices` fails on `main` too (stub lacks `canUploadScans`), as does `test-dr-scan-upload.cjs`.
-- **Known gap from main's new receipt features:** `check-map.mjs` reports `ReceiptItems` columns FTIControlNo, NoReceiptNumber, NonVatReason, NonVatConfirmedBy/At and the tab `ReceiptItems_Accounting` as unmapped, so on PostgreSQL those values are kept only in `import_raw` and writes to them are silently dropped. Map them (migration plus schema-map) before relying on liquidations on staging.
-- Next: whole-branch review, then `finishing-a-development-branch`.
+- Receipt columns (FTIControlNo, NoReceiptNumber, NonVatReason, NonVatConfirmed*) are mapped (migration `20261207130000_receipt_non_vat_fti.sql`) and the receipt/Non-VAT flows run on PostgreSQL. Final review done; Important findings and the six deferred minors are fixed. Staging is open without Basic-auth; a test user id is still on `ACCESS_ALLOWED_USER_IDS`; Stage 4 (product rename) is not yet tried on staging; the importer rejected live DR row 513 (no dr_number).
+- Next: finishing-a-development-branch (merge decision is Chris's).
 
 ## Update 2026-12-03
 

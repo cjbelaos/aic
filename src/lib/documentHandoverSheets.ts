@@ -219,7 +219,8 @@ async function ensureAutomaticHandoverPg(input: CreateDocumentHandoverInput & { 
        where lower(document_type) = $1 and lower(btrim(document_number)) = $2 ${LIVE_FIRST} limit 1 for update`,
       [input.documentType.trim().toLowerCase(), input.documentNumber.trim().toLowerCase()],
     );
-    if (!existing) {
+    // An unassigned entry is history, not a live holder: a document save then starts a new live entry beside it.
+    if (!existing || existing.status === "unassigned") {
       await createDocumentHandoversPg([{ ...input, notes: input.notes || "Automatically assigned from Delivery Receipt" }], input.assignedBy, input.assignedByName);
       return { outcome: "created" as const };
     }

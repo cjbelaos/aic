@@ -154,7 +154,7 @@ run('proforma-postgres', [
   ['a failed write leaves no number consumed', inRolledBack(async () => {
     const tooBig = input({ items: fx.items.map((item, i) => (i === 0 ? { ...item, quantity: item.quantity * 1000 } : item)) });
     await service.saveProforma(tooBig, user(), false);
-    await rejects(service.changeProforma(tooBig.id, 'issue', 1, user(), undefined, false), /exceed/i);
+    await rejects(service.changeProforma(tooBig.id, 'issue', 1, user(), undefined, false), /exceed the Sales Order total/i);
     const fine = input();
     await service.saveProforma(fine, user(), false);
     const issued = await service.changeProforma(fine.id, 'issue', 1, user(), undefined, false);

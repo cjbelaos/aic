@@ -120,10 +120,10 @@ run('invoice-writes-postgres', only([
   }),
   ...forEachKind('an invoice exceeding the Sales Order total is refused, including after a first invoice in the same order', async (kind) => {
     const total = fx.order[kind].total;
-    await assert.rejects(create(kind, payload(kind, 'TEST-INV-4', forOrder(kind, { items: [item('TOO BIG', total * 2)] }))), /Sales Order|exceed|total/i);
+    await assert.rejects(create(kind, payload(kind, 'TEST-INV-4', forOrder(kind, { items: [item('TOO BIG', total * 2)] }))), /exceeds the uninvoiced balance of AIC-SO-/);
     assert.equal(await header(kind, 'TEST-INV-4'), undefined);
     await create(kind, payload(kind, 'TEST-INV-5', forOrder(kind, { items: [item('FIRST', total * 0.4)] })));
-    await assert.rejects(create(kind, payload(kind, 'TEST-INV-6', forOrder(kind, { items: [item('SECOND', total * 0.7)] }))), /Sales Order|exceed|total/i);
+    await assert.rejects(create(kind, payload(kind, 'TEST-INV-6', forOrder(kind, { items: [item('SECOND', total * 0.7)] }))), /exceeds the uninvoiced balance of AIC-SO-/);
     assert.equal(await header(kind, 'TEST-INV-6'), undefined);
     assert.equal((await header(kind, 'TEST-INV-5')).status, 'created');
   }),
@@ -159,6 +159,18 @@ run('invoice-writes-postgres', only([
     assert.deepEqual([dr.po_number, dr.sales_order_no], [fx.dr.customer_po_no || null, fx.dr.order_no]);
     const row = await header('sales', result.invoiceNo);
     assert.deepEqual([row.po_number, row.tr_number, row.sales_order_id], [fx.dr.customer_po_no || null, fx.dr.order_no, fx.dr.sales_order_id]);
+  })],
+  ['editing an invoice corrects an outdated PO/TR on its linked DR', inRolledBack(async () => {
+    if (!fx.dr) return console.log('     (skipped: no confirmed SALES_INVOICE order with a plain DR on staging)');
+    const made = await create('sales', payload('sales', '', { status: 'draft', customerId: fx.dr.company_id, drNumber: fx.dr.dr_number, manualCategories: ['Parts'], items: [item('FROM DR', 10)] }));
+    await q("update aic.delivery_receipts set po_number = 'STALE-PO', sales_order_no = 'STALE-TR' where dr_number = $1", [fx.dr.dr_number]);
+    await repos.sales.updateServiceInvoice(made.invoiceNo, { preparedBy: 'Edited By', drNumber: fx.dr.dr_number }, ACTOR);
+    const [dr] = await q('select po_number, sales_order_no from aic.delivery_receipts where dr_number = $1', [fx.dr.dr_number]);
+    assert.deepEqual([dr.po_number, dr.sales_order_no], [fx.dr.customer_po_no || null, fx.dr.order_no]);
+  })],
+  ['a duplicate invoice number is reported before the customer or order is checked', inRolledBack(async () => {
+    await create('service', payload('service', 'TEST-INV-41'));
+    await assert.rejects(create('service', payload('service', 'TEST-INV-41', { customerId: 'NO-SUCH-CUSTOMER' })), /"TEST-INV-41" already exists/);
   })],
   ['discounts are re-allocated across the order\'s draft and created invoices', inRolledBack(async () => {
     const order = fx.discounted;
@@ -307,6 +319,24 @@ run('invoice-writes-postgres', only([
     assert.deepEqual([row.manual_completion_data.scannedFileLink, row.manual_completion_data.scannedBy, row.updated_by], ['https://example.test/scan.pdf', ACTOR, ACTOR]);
     assert.ok(Date.parse(row.manual_completion_data.scannedAt) > Date.now() - 60000);
   }),
+  ['manual completion takes the Sales Order lock before the invoice lock (same order as a Sales Order edit)', inRolledBack(async () => {
+    const order = await completableOrder();
+    const no = 'TEST-INV-35B';
+    await create('service', payload('service', no, { customerId: order.customer_id, salesOrderId: order.sales_order_id, manualCategories: [], items: [item('SERVICE DONE', 1)] }));
+    const actor = { userId: ACTOR, displayName: 'Test Actor' };
+    const original = db.txQuery;
+    const locks = [];
+    db.txQuery = (sql, params) => { const m = /hashtext\('([^']+)'\)/.exec(String(sql)); if (m) locks.push(m[1]); return original(sql, params); };
+    try {
+      await repos.service.completeServiceInvoiceManually(no, { completionDate: '2026-12-02', technicianUserId: fx.user.user_id, notes: 'done' }, actor, false);
+      const done = [...locks]; locks.length = 0;
+      await repos.service.reverseManualServiceInvoiceCompletion(no, '2026-12-03', 'undo', actor);
+      for (const seen of [done, locks]) {
+        assert.ok(seen.indexOf('aic:sales-orders') >= 0 && seen.indexOf('aic:invoices') >= 0, `locks taken: ${seen.join(', ')}`);
+        assert.ok(seen.indexOf('aic:sales-orders') < seen.indexOf('aic:invoices'), `wrong lock order: ${seen.join(' -> ')}`);
+      }
+    } finally { db.txQuery = original; }
+  })],
   ['manual completion posts fulfillments and records them; reversal reverses them', inRolledBack(async () => {
     const order = await completableOrder();
     const no = 'TEST-INV-35';

@@ -65,6 +65,15 @@ run('handover-writes-postgres', [
     await create(input(A, users[1]));
     assert.deepEqual((await rows(A)).map((r) => r.status), ['unassigned', 'handed_over']);
   })],
+  ['a document whose only entry is unassigned gets a new live entry from a document save', inRolledBack(async () => {
+    const [first] = await create(input(A));
+    await sheet.unassignDocumentHandovers(workflow([first.id]));
+    assert.equal((await automatic(A, users[1])).outcome, 'created');
+    const all = await rows(A);
+    assert.deepEqual(all.map((r) => r.status), ['unassigned', 'handed_over']);
+    assert.equal(all.find((r) => r.id === first.id).technician_id, users[0].user_id, 'the unassigned history entry is untouched');
+    assert.equal(all.find((r) => r.id !== first.id).technician_id, users[1].user_id);
+  })],
   ['after a reassignment, document saves update the live entry, not the unassigned one', inRolledBack(async () => {
     const stale = await reassigned();
     assert.equal((await automatic(A, users[0])).outcome, 'updated');

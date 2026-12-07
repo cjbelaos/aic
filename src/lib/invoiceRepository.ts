@@ -128,10 +128,18 @@ const INVOICE_ITEMS_TABLE = invoiceKind === "sales" ? "aic.sales_invoice_items" 
 const takeInvoiceLock = () => txQuery("select pg_advisory_xact_lock(hashtext('aic:invoices'))");
 const blankToNull = (value: unknown) => (String(value ?? "").trim() === "" ? null : value);
 
-/** Runs `work` in one transaction under the invoices lock on PostgreSQL; plain on Sheets. */
-function inInvoiceTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
+/**
+ * Runs `work` in one transaction under the invoices lock on PostgreSQL; plain on Sheets. A save that also writes the
+ * Sales Order (fulfillments) passes `salesOrders` so it takes the Sales Order lock first, the same order a Sales Order
+ * edit uses (order lock, then invoice lock); the reverse order could deadlock two concurrent requests.
+ */
+function inInvoiceTx<T>(userId: string, work: () => Promise<T>, options: { salesOrders?: boolean } = {}): Promise<T> {
   if (!isPostgresBackend()) return work();
-  return inTransaction(currentActor() ?? userId, async () => { await takeInvoiceLock(); return work(); });
+  return inTransaction(currentActor() ?? userId, async () => {
+    if (options.salesOrders) await txQuery("select pg_advisory_xact_lock(hashtext('aic:sales-orders'))");
+    await takeInvoiceLock();
+    return work();
+  });
 }
 
 /** The 21 header cells (A:U) of one invoice, or undefined when there is none. */
@@ -864,6 +872,11 @@ async function processServiceInvoiceImpl(
       }
     }
 
+    if (pg && !invoiceNo.startsWith("DRAFT-")) {
+      const [taken] = await txQuery(`select 1 from ${INVOICE_TABLE} where invoice_no = $1`, [invoiceNo]);
+      if (taken) throw new Error(`Invoice No. "${invoiceNo}" already exists. Please check the number on the paper.`);
+    }
+
     const serviceContext = invoiceKind === "service" ? (copyExistingBilling ? copiedServiceContext : await serviceContextForDr(payload.drNumber)) : undefined;
     const customers = await getCustomers();
     const company = customers.find((c) => c.companyId === payload.customerId);
@@ -1420,6 +1433,13 @@ async function updateServiceInvoiceImpl(
         await txQuery(`delete from ${INVOICE_ITEMS_TABLE} where invoice_no = $1`, [invoiceNo]);
         await txQuery(`update ${INVOICE_TABLE} set invoice_no = $2 where invoice_no = $1`, [invoiceNo, effectiveInvoiceNo]);
       }
+      if (linkedDrNumber !== undefined && references.salesOrderId) {
+        await txQuery(
+          `update aic.delivery_receipts set po_number = nullif($2, ''), sales_order_no = nullif($3, '')
+           where dr_number = $1 and (po_number is distinct from nullif($2, '') or sales_order_no is distinct from nullif($3, ''))`,
+          [linkedDrNumber, references.poNo, references.trNo],
+        );
+      }
       await upsertSheetRows(SERVICE_INVOICES_SHEET, SERVICE_INVOICES_HEADERS, [await withResolvableReferences(updatedRow)]);
       if (payload.items) await replaceInvoiceItems(effectiveInvoiceNo, itemRowsFor(effectiveInvoiceNo));
       else if (carriedItems) await replaceInvoiceItems(effectiveInvoiceNo, carriedItems.map((row) => [effectiveInvoiceNo, row[1], row[2], row[3], row[4], row[5], row[6]]));
@@ -1824,7 +1844,7 @@ async function writeManualCompletion(record: ManualCompletionRecord, values: { s
 /** Completes every active, unfulfilled service line for a Service Invoice. */
 async function completeServiceInvoiceManually(invoiceNo: string, input: ManualServiceCompletionInput, actor: Actor, allowReplace: boolean): Promise<void> {
   // One transaction on PostgreSQL: a failed fulfillment post leaves the invoice metadata (and any reversal) unchanged.
-  return inInvoiceTx(actor.userId, () => completeServiceInvoiceManuallyImpl(invoiceNo, input, actor, allowReplace));
+  return inInvoiceTx(actor.userId, () => completeServiceInvoiceManuallyImpl(invoiceNo, input, actor, allowReplace), { salesOrders: true });
 }
 
 async function completeServiceInvoiceManuallyImpl(invoiceNo: string, input: ManualServiceCompletionInput, actor: Actor, allowReplace: boolean): Promise<void> {
@@ -1858,7 +1878,7 @@ async function completeServiceInvoiceManuallyImpl(invoiceNo: string, input: Manu
 
 /** Admin-only correction that reverses the manual completion posted from an invoice. */
 async function reverseManualServiceInvoiceCompletion(invoiceNo: string, reversalDate: string, notes: string, actor: Actor): Promise<void> {
-  return inInvoiceTx(actor.userId, () => reverseManualServiceInvoiceCompletionImpl(invoiceNo, reversalDate, notes, actor));
+  return inInvoiceTx(actor.userId, () => reverseManualServiceInvoiceCompletionImpl(invoiceNo, reversalDate, notes, actor), { salesOrders: true });
 }
 
 async function reverseManualServiceInvoiceCompletionImpl(invoiceNo: string, reversalDate: string, notes: string, actor: Actor): Promise<void> {

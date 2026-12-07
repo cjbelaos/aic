@@ -598,6 +598,14 @@ run('fti-liquidation-postgres', [
     assert.ok(rows.every((row) => row.fti_control_no === fti.control_no), 'every receipt keeps the FTI link');
     assert.deepEqual(rows.map((row) => row.non_vat_confirmed_by), [null, 'approver-1'], 'only the unchanged receipt keeps its confirmation');
   })],
+  ['a receipt text that starts with an apostrophe is stored as typed', () => inRolledBack(async () => {
+    const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
+    const [fti] = await db.txQuery('select control_no from aic.fti_requests where control_no not in (select control_no from aic.liquidations where control_no is not null) limit 1');
+    const draft = await liquidations.createLiquidationDraft({ userId: user.user_id, controlNo: fti.control_no });
+    await liquidations.addReceiptItems(draft.liquidationId, [{ date: '2026-11-28', description: "'quoted' goods", siNumber: "'T-9", nonVatReason: 'Other: test', category: 'TEST', amount: 5, supplierName: "'S Co", address: 'A' }], user.user_id);
+    const [row] = await db.txQuery('select description, si_number, supplier_name from aic.receipt_items where liquidation_id = $1', [draft.liquidationId]);
+    assert.deepEqual([row.description, row.si_number, row.supplier_name], ["'QUOTED' GOODS", "'T-9", "'S CO"]);
+  })],
   ['no leftover delivery receipt rows', async () => {
     const [{ count }] = await db.dbQuery('select count(*)::int count from aic.delivery_receipts where source_row is null');
     assert.equal(count, 0);
