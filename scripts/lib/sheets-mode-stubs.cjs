@@ -9,6 +9,7 @@ const SHEETS_MODE_STUBS = {
   '@/lib/db/outbox': { enqueueSideEffect: refuse, runPendingSideEffects: refuse },
   // inventory/lock.ts reads the session only on the PostgreSQL path.
   '@/lib/auth/session': { getSession: async () => null },
+  '@/lib/db/routeTransaction': { runSave: (_actor, _scope, _payload, handler) => handler(), runSaveRequest: (_request, _actor, _scope, handler) => handler() },
   '@/lib/db/idempotency': { withIdempotency: (_id, _scope, _payload, work) => work(), IdempotencyConflictError: class extends Error {} },
 };
 module.exports = { SHEETS_MODE_STUBS };
