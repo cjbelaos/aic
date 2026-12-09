@@ -1,5 +1,26 @@
 # Claude handoff for the AIC Supabase migration
 
+## Update 2026-12-10: resume here
+
+Chris wants users to test the Supabase version. **Staging is not ready for them yet.** `main` (`577eac3`, draft DR column fix) is merged into `migration/supabase`; the Sheets append change applies only when the backend is not PostgreSQL. After the merge, `tsc`, `test:document-handover-commit`, `test:sheet-appends`, `test:dr-stock-switch` and `test:delivery-releases` pass. The PostgreSQL suites were not rerun.
+
+Before users test:
+
+1. **Email.** No staging limit on recipients was found for quotation sending (`/api/quotations/send-email`) or Sales Order notices (`src/lib/salesOrders/recommenderNotice.ts`). Check whether `SMTP_*` is set on Vercel `aic-staging`; remove it, or add a block/redirect.
+2. **Drive.** Staging can still add files to the live folders. Point it at test folders.
+3. **Access.** Only IDs in `ACCESS_ALLOWED_USER_IDS` can sign in. Add the testers and remove the old test user. `SITE_BASIC_AUTH` is off; Chris decides whether that is acceptable.
+4. **Data.** Staging's newest DR is from 7 Dec. Re-import a fresh snapshot just before testing (steps under "Resume here (paused 2026-11-28)"). This replaces staging data, including test entries.
+5. **Banner.** No test-site notice was found in the UI. Add one so nobody does real work on staging.
+
+Tell testers: DR PDFs are not saved to Drive; Sales Order and invoice trackers are not updated; bulk product rename has not been tried on staging.
+
+Also confirm:
+
+- Which commit `https://aic-staging.vercel.app` is running (it responds; `gh` is not signed in here).
+- Return-for-revision for approved FTIs and liquidations (plan section 5) was not found in a quick search. Confirm before cutover.
+
+Chris has not yet approved the banner, the email block or the re-import.
+
 ## Update 2026-12-07
 
 - The invoices plan (`docs/superpowers/plans/2026-12-03-invoices-postgres.md`) is fully implemented on `migration/supabase`: handovers, service and sales invoices, proformas, bulk product rename. Nothing user-facing is left on Sheets except what the outbox will carry (PDF/Drive side effects).
