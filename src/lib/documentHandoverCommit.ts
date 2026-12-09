@@ -11,6 +11,22 @@ const cells = (row: (string | number)[]): sheets_v4.Schema$RowData => ({
   values: row.map(value => ({ userEnteredValue: typeof value === "number" ? { numberValue: value } : { stringValue: value } })),
 });
 
+/** Appends one row starting at column A, for held (draft, pending, rejected) DRs, which get no handover.
+ * Never use values.append for these: it guesses where the table starts and has written rows
+ * several columns to the right, which hides the DR from the register.
+ */
+export async function appendDeliveryReceiptRow(row: (string | number)[]) {
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" });
+  const sheetId = metadata.data.sheets?.find(sheet => sheet.properties?.title === "DeliveryReceipts")?.properties?.sheetId;
+  if (sheetId == null) throw new Error("Missing DeliveryReceipts sheet. Document was not saved.");
+  await sheets.spreadsheets.batchUpdate(
+    { spreadsheetId, requestBody: { requests: [{ appendCells: { sheetId, rows: [cells(row)], fields: "userEnteredValue" } }] } },
+    { retry: false },
+  );
+}
+
 /** Sheets applies every request in this batch atomically: header and custody record together.
  * No automatic retry of appendCells: an ambiguous timeout may have committed the batch.
  * A subsequent save/recovery checks the document key before appending a handover.

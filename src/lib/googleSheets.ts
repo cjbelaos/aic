@@ -138,12 +138,67 @@ function buildJWTFromFile(filePath: string, fallbackEmail: string) {
   return new google.auth.JWT({ email: fallbackEmail, key: raw, scopes: AUTH_SCOPES });
 }
 
+// values.append guesses where a tab's table starts. With blank cells or blank rows it
+// can write a record several columns to the right, where no reader finds it, and still
+// report success. This checks where every append landed and moves it back.
+
+const columnIndex = (letters: string) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+const columnLetters = (index: number): string => (index < 26 ? "" : columnLetters(Math.floor(index / 26) - 1)) + String.fromCharCode(65 + (index % 26));
+
+function parseRange(range: string) {
+  const split = range.lastIndexOf("!");
+  const tab = split < 0 ? range : range.slice(0, split);
+  const [start = "", end = start] = split < 0 ? [] : range.slice(split + 1).split(":");
+  const column = (cell: string) => columnIndex(cell.match(/^[A-Za-z]+/)?.[0] ?? "A");
+  const row = (cell: string) => Number(cell.match(/\d+$/)?.[0] ?? 0);
+  return { tab, title: tab.replace(/^'|'$/g, "").replace(/''/g, "'"), startColumn: column(start), endColumn: column(end), startRow: row(start), endRow: row(end) };
+}
+
+async function realign(sheets: sheets_v4.Sheets, spreadsheetId: string, requested: string, written: string): Promise<string> {
+  const expected = parseRange(requested).startColumn;
+  const at = parseRange(written);
+  if (at.startColumn === expected) return written;
+
+  const width = at.endColumn - at.startColumn + 1;
+  const problem = `The record was written to the wrong columns (${written}). Do not save it again; send this message to an admin.`;
+  // Cells the move would cover, other than the misplaced record itself, must be empty.
+  const gapEnd = Math.min(at.startColumn, expected + width) - 1;
+  if (at.startColumn < expected) throw new Error(problem);
+  const gap = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${at.tab}!${columnLetters(expected)}${at.startRow}:${columnLetters(gapEnd)}${at.endRow}` });
+  if (gap.data.values?.some((row) => row.some((cell) => String(cell) !== ""))) throw new Error(problem);
+
+  const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" });
+  const sheetId = metadata.data.sheets?.find((sheet) => sheet.properties?.title === at.title)?.properties?.sheetId;
+  if (sheetId == null) throw new Error(problem);
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ cutPaste: {
+    source: { sheetId, startRowIndex: at.startRow - 1, endRowIndex: at.endRow, startColumnIndex: at.startColumn, endColumnIndex: at.endColumn + 1 },
+    destination: { sheetId, rowIndex: at.startRow - 1, columnIndex: expected },
+    pasteType: "PASTE_NORMAL",
+  } }] } }, { retry: false });
+  console.warn(`Sheets append to ${requested} landed at ${written}; moved back to column ${columnLetters(expected)}.`);
+  return `${at.tab}!${columnLetters(expected)}${at.startRow}:${columnLetters(expected + width - 1)}${at.endRow}`;
+}
+
+export function guardAppends(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
+  const values = sheets.spreadsheets.values;
+  const append = values.append.bind(values) as (params: sheets_v4.Params$Resource$Spreadsheets$Values$Append, options?: object) => Promise<{ data: sheets_v4.Schema$AppendValuesResponse }>;
+  values.append = (async (params: sheets_v4.Params$Resource$Spreadsheets$Values$Append, options?: object) => {
+    const response = await append(params, options);
+    const updates = response.data?.updates;
+    if (updates?.updatedRange && params.spreadsheetId && params.range) {
+      updates.updatedRange = await realign(sheets, params.spreadsheetId, params.range, updates.updatedRange);
+    }
+    return response;
+  }) as typeof values.append;
+  return sheets;
+}
+
 /**
  * Creates an OAuth2 auth client with Sheets-only scope.
  */
 export async function getSheetsClient() {
   const auth = await createOAuth2Client();
-  return google.sheets({ version: "v4", auth });
+  return guardAppends(google.sheets({ version: "v4", auth }));
 }
 
 /**
@@ -155,7 +210,7 @@ export async function getSheetsAndDriveClient(): Promise<{
 }> {
   const auth = await createOAuth2Client();
   return {
-    sheets: google.sheets({ version: "v4", auth }),
+    sheets: guardAppends(google.sheets({ version: "v4", auth })),
     drive: protectExistingDriveFiles(google.drive({ version: "v3", auth })),
   };
 }
