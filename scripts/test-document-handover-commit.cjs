@@ -72,6 +72,9 @@ async function main() {
   assert.equal(db[2][1][5], "Courier");
   db[2].push([...db[2][1]]);
   await assert.rejects(commit(undefined, { ...input, documentType: "delivery_receipt", documentNumber: "3717" }), /Duplicate/);
+  reset();
+  await mod.exports.appendDeliveryReceiptRow(["-123", "2026-10-22"]);
+  assert.deepEqual(db[1][1], ["-123", "2026-10-22"], "Held DR row is appended from column A");
   // Exercise real DR entry points: no independent header/template write can run
   // before the atomic handover commit, including draft promotion.
   const stop = new Error("ATOMIC_COMMIT");
@@ -94,7 +97,11 @@ async function main() {
     "@/lib/userSheets": mocks["@/lib/userSheets"],
     "@/lib/companySheets": { getCompanies: async () => [{ companyId: "customer", companyName: "Customer" }] },
     "@/lib/deliveryReference": load("src/lib/deliveryReference.ts", {}),
-    "@/lib/documentHandoverCommit": { commitDocumentWithHandover: async (source, assignment) => { recorded = { source, assignment }; throw stop; } },
+    "@/lib/deliveryPrintForm": { validateForCompany: () => null },
+    "@/lib/documentHandoverCommit": {
+      commitDocumentWithHandover: async (source, assignment) => { recorded = { source, assignment }; throw stop; },
+      appendDeliveryReceiptRow: async row => { recorded = { row }; throw stop; },
+    },
   });
   const logError = console.error;
   console.error = () => {};
@@ -102,6 +109,11 @@ async function main() {
     await assert.rejects(dr.processDeliveryReceipt({ drNumber: 3718, companyId: "customer", date: "2026-10-22", status: "created", deliveredById: "tech", deliveredBy: "Technician", referenceMode: "TR_NUMBER", trNo: "TR-1", items: [] }, "admin"), error => error === stop);
     assert.equal(recorded.assignment.documentNumber, "3718");
     assert.equal(recorded.source.sheet, "DeliveryReceipts");
+    // Drafts must not use values.append, which can write the row columns to the right.
+    await assert.rejects(dr.processDeliveryReceipt({ companyId: "customer", date: "2026-10-22", status: "draft", items: [] }, "admin"), error => error === stop);
+    assert.ok(Number(recorded.row[0]) < 0, "Draft header starts with its placeholder number");
+    recorded = undefined;
+    await assert.rejects(dr.processDeliveryReceipt({ drNumber: 3718, companyId: "customer", date: "2026-10-22", status: "created", deliveredById: "tech", deliveredBy: "Technician", referenceMode: "TR_NUMBER", trNo: "TR-1", items: [] }, "admin"), error => error === stop);
     await assert.rejects(dr.updateDeliveryReceipt(3717, { status: "created" }, "admin"), error => error === stop);
     assert.equal(recorded.source.rowNumber, 2);
     sourceRow[0] = "-123"; sourceRow[10] = "draft";

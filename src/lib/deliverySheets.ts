@@ -17,7 +17,7 @@ import {
 import { getDeliveryItems, renameDeliveryItemReferences, replaceDeliveryItems } from "@/lib/transactionItemSheets";
 import { deliveryPrintRows } from "@/lib/deliverySerials";
 import { getUserById, getUsers } from "@/lib/userSheets";
-import { commitDocumentWithHandover } from "@/lib/documentHandoverCommit";
+import { appendDeliveryReceiptRow, commitDocumentWithHandover } from "@/lib/documentHandoverCommit";
 import {
   deliveryReferenceFromRow,
   deliveryReferenceRowValues,
@@ -580,12 +580,7 @@ export async function processDeliveryReceipt(
           assigneeType: payload.deliveredByType || "internal", assignedBy: userId, assignedByName: payload.preparedBy || userId },
       );
     } else {
-      await sheets.spreadsheets.values.append({
-        spreadsheetId,
-        range: DELIVERY_RECEIPTS_RANGE,
-        valueInputOption: "USER_ENTERED",
-        requestBody: { values: [headerRow] },
-      });
+      await appendDeliveryReceiptRow(headerRow);
     }
 
     // 3b. Log item rows to DeliveryReceiptItems sheet
