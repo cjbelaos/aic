@@ -4,7 +4,13 @@
 
 Chris wants users to test the Supabase version, possibly from 11 Dec, with live data. **Staging is not ready for them yet.** `main` (`b923046`, contract release fixes and advances) is merged into `migration/supabase` (`e8fab7f`). After the merge, `tsc`, `test:delivery-releases`, `test:contract-releases`, `test:dr-stock-switch`, `test:sheet-appends`, `test:document-handover-commit`, and the `dr-writes`, `dr-routes` and `releases-inventory` PostgreSQL suites pass. The other suites were not rerun. In a worktree, run PostgreSQL suites with `--env-file=C:/Users/chris/aic/.env.local`.
 
-Testing is a trial only: staging DR numbers continue from the live ones and nothing flows back to Sheets, so real work must stay on production.
+Testing is a trial only: staging DR numbers continue from the live ones, so real work must stay on production.
+
+**Later on 10 Dec:**
+- **Sheets writes are refused** whenever `DATA_BACKEND=postgres` (`protectLiveSheets` in `src/lib/googleSheets.ts`, `d0d3c39`). Reads still work. Before this, unported paths wrote to whatever spreadsheet staging is configured with. Building the two trackers will need a deliberate exception.
+- **Quotations are on PostgreSQL** (`45e1ca6`, `src/lib/quotationPostgres.ts`).
+- **Open:** migration `supabase/migrations/20261210090000_quotation_file_keeps_edit_stamp.sql` is written but NOT applied (the apply was declined) and not committed. Without it, saving a quotation PDF changes `updated_at`, so the next edit or send from an already-loaded screen says "This quotation changed". `test:quotation-writes-postgres` has 1 failing case for this.
+- **Still Sheets-only, now showing an error on staging:** creating/editing/deleting contracts, contract items and contract notes; Purchase Order PDF save. Monthly summary and technician earnings read liquidation/FTI figures from Sheets (stale after cutover).
 
 Done 10 Dec: test-site banner and email block on staging (`isStagingSite()` in `src/lib/staging.ts`). **Cutover must set `APP_ENV=production` on the production project**, or production shows the banner and sends no email. Printed pages carry no test mark. Items 1 and 5 below are done.
 
