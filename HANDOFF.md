@@ -15,6 +15,7 @@ Testing is a trial only: staging DR numbers continue from the live ones, so real
 - **Cutover checklist for Google:** remove `protectExistingDriveFiles`, lift `protectLiveSheets` for whatever production still writes to Sheets (trackers), set `APP_ENV=production`, and set the Drive folder variables (`DR_SCAN_DRIVE_FOLDER_ID`, `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID` and the `GOOGLE_DRIVE_*` ones).
 - **DR, purchase order and FTI PDFs save on Supabase** (`src/lib/drivePdf.ts`, `test:pdf-saves-postgres`). On the test site each save files a new copy in the test folder. DR upload happens in the `save-pdf` request (the browser sends the PDF), not in the outbox. Not yet tried on staging itself.
 - **Also at go-live:** change `driveIsRestricted` with the Drive guard, and undo the two PostgreSQL skips that leave old files behind (`deleteReceiptFile`, `trashReplacedScan`).
+- **Cutover:** on PostgreSQL the FTI PDF job holds the FTI lock while it renders and uploads, so an FTI save made meanwhile waits instead of getting "try again".
 - **Still Sheets-only:** Monthly summary and technician earnings read liquidation/FTI figures from Sheets (stale after cutover).
 
 Done 10 Dec: test-site banner and email block on staging (`isStagingSite()` in `src/lib/staging.ts`). **Cutover must set `APP_ENV=production` on the production project**, or production shows the banner and sends no email. Printed pages carry no test mark. Items 1 and 5 below are done.
