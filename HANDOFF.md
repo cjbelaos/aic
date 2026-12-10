@@ -2,40 +2,44 @@
 
 ## Update 2026-12-10: resume here
 
-Chris wants users to test the Supabase version, possibly from 11 Dec, with live data. **Staging is not ready for them yet.** `main` (`b923046`, contract release fixes and advances) is merged into `migration/supabase` (`e8fab7f`). After the merge, `tsc`, `test:delivery-releases`, `test:contract-releases`, `test:dr-stock-switch`, `test:sheet-appends`, `test:document-handover-commit`, and the `dr-writes`, `dr-routes` and `releases-inventory` PostgreSQL suites pass. The other suites were not rerun. In a worktree, run PostgreSQL suites with `--env-file=C:/Users/chris/aic/.env.local`.
+Chris wants users to try the Supabase version with live data (a trial only: staging DR numbers continue from the live ones, so real work stays on production). Branch `migration/supabase` is pushed at `f60d10a`; `main` (`b923046`) is merged in (`e8fab7f`).
 
-Testing is a trial only: staging DR numbers continue from the live ones, so real work must stay on production.
+### Next step (asked, not yet approved)
 
-**Later on 10 Dec:**
-- **Sheets writes are refused** whenever `DATA_BACKEND=postgres` (`protectLiveSheets` in `src/lib/googleSheets.ts`, `d0d3c39`). Reads still work. Before this, unported paths wrote to whatever spreadsheet staging is configured with. Building the two trackers will need a deliberate exception.
-- **Quotations are on PostgreSQL** (`45e1ca6`, `src/lib/quotationPostgres.ts`).
-- **Open:** `supabase/migrations/20261210090000_quotation_file_keeps_edit_stamp.sql` is committed and Chris approved it, but it is NOT applied: the Supabase connector declined `apply_migration` twice. Run it in the Supabase SQL editor (project `yxevopwnqrbxoekclbda`) or approve the connector prompt. Until then the preview window that opens right after a numbered quotation save says "This quotation changed" (View printable and Edit work), and `test:quotation-writes-postgres` has 1 failing case.
-- **Contracts, contract items and notes are on PostgreSQL** (`test:contract-writes-postgres`). One new rule there: an item with a live release cannot be deleted (set it Inactive).
-- **Drive is blocked** whenever `DATA_BACKEND=postgres` (`protectExistingDriveFiles` in `src/lib/googleSheets.ts`, `test:staging-drive-block`): no update or delete (as before), and new files and copies go only to `STAGING_DRIVE_FOLDER_ID`; unset means uploads are refused. This replaces item 2 below. Chris must set the variable on aic-staging and redeploy.
-- **Cutover checklist for Google:** remove `protectExistingDriveFiles`, lift `protectLiveSheets` for whatever production still writes to Sheets (trackers), set `APP_ENV=production`, and set the Drive folder variables (`DR_SCAN_DRIVE_FOLDER_ID`, `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID` and the `GOOGLE_DRIVE_*` ones).
-- **DR, purchase order and FTI PDFs save on Supabase** (`src/lib/drivePdf.ts`, `test:pdf-saves-postgres`). On the test site each save files a new copy in the test folder. DR upload happens in the `save-pdf` request (the browser sends the PDF), not in the outbox. Not yet tried on staging itself.
-- **Also at go-live:** change `driveIsRestricted` with the Drive guard, and undo the two PostgreSQL skips that leave old files behind (`deleteReceiptFile`, `trashReplacedScan`).
-- **Cutover:** on PostgreSQL the FTI PDF job holds the FTI lock while it renders and uploads, so an FTI save made meanwhile waits instead of getting "try again".
-- **Still Sheets-only:** Monthly summary and technician earnings read liquidation/FTI figures from Sheets (stale after cutover).
+"Update the monthly summary and technician earnings to read from Supabase, add the tracker syncs with the staging-copy restriction, and push both to `migration/supabase`?"
 
-Done 10 Dec: test-site banner and email block on staging (`isStagingSite()` in `src/lib/staging.ts`). **Cutover must set `APP_ENV=production` on the production project**, or production shows the banner and sends no email. Printed pages carry no test mark. Items 1 and 5 below are done.
+- **Reports:** `src/app/api/reports/{monthly-summary,technician-earnings}/route.ts` read `Liquidations`, `ReceiptItems`, `FTIDetails`, `FTIExpenses` from Sheets. Use `sheetRowsForRange` on PostgreSQL; test that totals match. No migration needed. Do these first.
+- **Sales Order Tracker:** `syncSalesOrderToTracker` (`src/lib/salesOrders/trackerWriter.ts`) returns early on PostgreSQL.
+- **Invoice tracker:** `src/lib/serviceInvoiceTracker/sync.ts` returns early on PostgreSQL, and reads invoices and the sync record from the database spreadsheet (column T = `ManualCompletionData` → `manual_completion_data`). The tracker-sync route also answers 409.
+- **Safety:** `protectLiveSheets` refuses all Sheets writes; allow only tracker files named in staging env vars, which must be copies. `sheet.ts` falls back to the live accounting tracker and live Client Directory file when no env var is set: no fallback on staging. The accounting copy's Client Directory is an IMPORTRANGE and may need repointing.
 
-Before users test:
+### Waiting on Chris
 
-1. **Email.** No staging limit on recipients was found for quotation sending (`/api/quotations/send-email`) or Sales Order notices (`src/lib/salesOrders/recommenderNotice.ts`). Check whether `SMTP_*` is set on Vercel `aic-staging`; remove it, or add a block/redirect.
-2. **Drive.** Staging can still add files to the live folders. Point it at test folders.
-3. **Access.** Only IDs in `ACCESS_ALLOWED_USER_IDS` can sign in. Add the testers and remove the old test user. `SITE_BASIC_AUTH` is off; Chris decides whether that is acceptable.
-4. **Data.** Staging's newest DR is from 7 Dec. Re-import a fresh snapshot just before testing (steps under "Resume here (paused 2026-11-28)"). This replaces staging data, including test entries.
-5. **Banner.** No test-site notice was found in the UI. Add one so nobody does real work on staging.
+1. Create a test Drive folder, set `STAGING_DRIVE_FOLDER_ID` on Vercel `aic-staging`, redeploy. Until then every upload is refused.
+2. Delete `ACCESS_ALLOWED_USER_IDS` there so all users can test (Chris asked; do it after 1).
+3. Save one DR, purchase order and FTI PDF on staging (tested with a fake Drive only); compare the DR PDF with a real one (it is now the browser's A4 layout).
+4. Run `supabase/migrations/20261210090000_quotation_file_keeps_edit_stamp.sql` in the SQL editor of project `yxevopwnqrbxoekclbda`. The connector declined `apply_migration` twice; do not work around it. Until then the preview right after a numbered quotation save says "This quotation changed".
+5. Fresh data import the morning testing starts (steps under "Resume here (paused 2026-11-28)"). Not yet approved.
+6. Confirm which commit `aic-staging` is running (`gh` is not signed in here).
+7. **Unanswered:** did anyone save a quotation or contract on staging before the Sheets block (`d0d3c39`)? Those writes went to the configured spreadsheet, possibly the wrong row. Offered: a read-only comparison of the live Contracts and Quotations tabs with `tmp/migration/snapshot-20261207c`.
+8. **Unanswered:** on Supabase a contract item with a live release can't be deleted (set it Inactive). Keep that at go-live?
 
-Tell testers: Sales Order and invoice trackers are not updated; bulk product rename has not been tried on staging.
+### State of the build
 
-Also confirm:
+- Done 10 Dec: test-site banner and email block (`src/lib/staging.ts`); Sheets writes refused (`protectLiveSheets`); quotations, contracts, contract items and notes on PostgreSQL; DR, purchase order and FTI PDF saves (`src/lib/drivePdf.ts`).
+- Drive on PostgreSQL: no update or delete; new files and copies go only to `STAGING_DRIVE_FOLDER_ID`.
+- Tests: `tsc` and build pass; 55 suites passed in the last full run and the two FTI failures it found were fixed and rerun. Still failing: `test:sales-invoices` (also on `main`) and one `test:quotation-writes-postgres` case (item 4). `test:invoice-writes-postgres` was left out. In a worktree run PostgreSQL suites with `node --env-file=C:/Users/chris/aic/.env.local scripts/<test>.cjs`.
 
-- Which commit `https://aic-staging.vercel.app` is running (it responds; `gh` is not signed in here).
-- Return-for-revision for approved FTIs and liquidations (plan section 5) was not found in a quick search. Confirm before cutover.
+### Go-live checklist
 
-Chris has not yet approved the banner, the email block or the re-import.
+- Remove `protectExistingDriveFiles` (`googleSheets.ts`) and change `driveIsRestricted` (`drivePdf.ts`) together; lift `protectLiveSheets` for the trackers.
+- Undo the PostgreSQL skips that leave old files behind (`deleteReceiptFile`, `trashReplacedScan`).
+- Production env: `APP_ENV=production` (else banner and no email), the Drive folder variables (`DR_SCAN_DRIVE_FOLDER_ID`, `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID`, `GOOGLE_DRIVE_*`) and the real tracker IDs.
+- Take the final import just before switching, so tracker sync records match the tracker rows.
+- Create and rehearse the production database; apply all migration files.
+- The FTI PDF job holds the FTI lock while it renders and uploads, so a concurrent FTI save waits.
+- Confirm return-for-revision for approved FTIs and liquidations (plan section 5; not found in a quick search).
+- Not tried on staging: bulk product rename.
 
 ## Update 2026-12-07
 
