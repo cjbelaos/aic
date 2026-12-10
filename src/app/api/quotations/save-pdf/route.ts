@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireAuthenticatedSession } from '@/lib/auth/session';
+import { isPostgresBackend } from '@/lib/db/postgres';
 import { getDatabaseSpreadsheetId, getSheetsClient } from '@/lib/googleSheets';
+import { setQuotationFilePg } from '@/lib/quotationPostgres';
 import { getQuotationByRefNo } from '@/lib/quotationSheets';
 import { preserveLegacyQuotation } from '@/lib/quotationHistory';
 import { createQuotationPdf } from '@/lib/quotationPdfStorage';
@@ -23,6 +25,10 @@ export async function POST(request: Request) {
       if (quotationSnapshotToken(q) !== snapshotToken) throw new QuotationError('The quotation changed. Load the latest saved quotation before generating its PDF.', 409);
       await preserveLegacyQuotation(q);
       const link = await createQuotationPdf(q, Buffer.from(pdfBase64, 'base64'));
+      if (isPostgresBackend()) {
+        await setQuotationFilePg(session.username, q.quotationNo, link);
+        return link;
+      }
       const sheets = await getSheetsClient(), spreadsheetId = await getDatabaseSpreadsheetId();
       const rows = (await sheets.spreadsheets.values.get({ spreadsheetId, range: 'Quotations!A2:A' })).data.values || [];
       const index = rows.findIndex(r => String(r[0]).trim() === quotationNo.trim());

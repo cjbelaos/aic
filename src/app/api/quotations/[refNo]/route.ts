@@ -42,7 +42,7 @@ export async function DELETE(
 
   try {
     const { refNo } = await params;
-    await deleteQuotationByRefNo(refNo);
+    await deleteQuotationByRefNo(refNo, session.username);
     return NextResponse.json(
       { success: true, message: "Quotation deleted successfully." },
       { status: 200 },

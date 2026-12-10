@@ -3,6 +3,7 @@ import { isPostgresBackend } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { preserveLegacyQuotation, getQuotationHistory } from "@/lib/quotationHistory";
 import { withQuotationLock } from "@/lib/quotationLock";
+import { createQuotationPg, deleteQuotationPg, setQuotationStatusPg, updateQuotationPg } from "@/lib/quotationPostgres";
 import { parseDiscountJson, validateDiscount, type DiscountSettings } from "./discounts";
 import { quotationTotals } from "./quotationPricing";
 import { randomUUID } from "crypto";
@@ -57,6 +58,7 @@ const NOTATIONS_COL_COUNT = 6;
 
 /** Adds only the additive header cells; historical quotation values are never backfilled. */
 export async function ensureQuotationColumns(): Promise<void> {
+  if (isPostgresBackend()) return; // the columns are part of the schema
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties" });
@@ -95,6 +97,9 @@ async function quotationReadRange(spreadsheetId: string): Promise<string> {
   const width = metadata.data.sheets?.find(s => s.properties?.title === QUOTATIONS_SHEET)?.properties?.gridProperties?.columnCount ?? 27;
   return `${QUOTATIONS_SHEET}!A2:${columnLetter(Math.min(width, QUOTATION_ROW_COLUMN_COUNT) - 1)}`;
 }
+
+/** PostgreSQL needs no spreadsheet. */
+const databaseId = async () => (isPostgresBackend() ? "" : getDatabaseSpreadsheetId());
 
 async function fetchAllSheetData(spreadsheetId: string) {
   if (isPostgresBackend()) {
@@ -320,7 +325,7 @@ function buildQuotationRow(
 
 export async function getQuotations(): Promise<Quotation[]> {
   try {
-    const spreadsheetId = isPostgresBackend() ? "" : await getDatabaseSpreadsheetId();
+    const spreadsheetId = await databaseId();
     const { quotRows, detailRows, notationRows } =
       await fetchAllSheetData(spreadsheetId);
     if (quotRows.length === 0) return [];
@@ -353,7 +358,7 @@ export async function getQuotationByRefNo(
   quotationNo: string,
 ): Promise<Quotation | null> {
   try {
-    const spreadsheetId = isPostgresBackend() ? "" : await getDatabaseSpreadsheetId();
+    const spreadsheetId = await databaseId();
     const { quotRows, detailRows, notationRows } =
       await fetchAllSheetData(spreadsheetId);
 
@@ -384,8 +389,7 @@ async function addQuotationUnlocked(
     assertSavableQuotation(payload);
     payload = normalizedQuotation(payload);
     await ensureQuotationColumns();
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const spreadsheetId = await databaseId();
 
     const { quotRows } = await fetchAllSheetData(spreadsheetId);
     const reference = quotationReference(quotRows, payload.quotationNo, payload.status);
@@ -432,6 +436,13 @@ async function addQuotationUnlocked(
     const notationValues = (payload.notation || []).map(
       (note: QuotationNotation) => [payload.quotationNo, note.notation || "", ...audit],
     );
+
+    if (isPostgresBackend()) {
+      await createQuotationPg(actor, { header: headerValues, details: detailValues, notations: notationValues });
+      // The database stamps the audit times, so return what it stored.
+      return (await getQuotationByRefNo(reference))!;
+    }
+    const sheets = await getSheetsClient();
 
     const writes = [
       sheets.spreadsheets.values.append({
@@ -515,15 +526,11 @@ async function updateQuotationStatusUnlocked(
 ): Promise<void> {
   try {
     if (newStatus === "SENT") throw new QuotationError("Use Send to Client to send a quotation and record its sent history.");
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
-
-    const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: await quotationReadRange(spreadsheetId),
-    });
-
-    const quotRows = response.data.values || [];
+    const spreadsheetId = await databaseId();
+    const sheets = isPostgresBackend() ? null : await getSheetsClient();
+    const quotRows = sheets
+      ? (await sheets.spreadsheets.values.get({ spreadsheetId, range: await quotationReadRange(spreadsheetId) })).data.values || []
+      : (await fetchAllSheetData(spreadsheetId)).quotRows;
     if (newStatus !== "DRAFT" && isDraftQuotationReference(quotationNo)) throw new Error("Save the draft with a quotation number before changing its status.");
     const idx = findQuotationIndex(quotRows, quotationNo);
     if (idx === -1) {
@@ -533,6 +540,8 @@ async function updateQuotationStatusUnlocked(
     const stored = parseQuotationRowValues(quotRows[idx]);
     assertQuotationTerms({ terms: stored.paymentTerms, delivery: stored.delivery, warranty: stored.warranty });
     if (stored.status === "SENT" || stored.lastSentAt || stored.revisionPending) throw new QuotationError("Use Revise quotation to change a previously sent quotation.", 409);
+
+    if (!sheets) return setQuotationStatusPg(actor, quotationNo, newStatus);
 
     // Status lives in column Q; only T (UpdatedBy) and U (UpdatedAt) are written
     // with it, so the created pair (R/S) and every neighbouring column stay intact.
@@ -549,8 +558,23 @@ async function updateQuotationStatusUnlocked(
   }
 }
 
-export async function deleteQuotationByRefNo(quotationNo: string): Promise<void> {
-  return withQuotationLock(quotationNo, () => deleteQuotationByRefNoUnlocked(quotationNo));
+export async function deleteQuotationByRefNo(quotationNo: string, actor = "system:quotation-delete"): Promise<void> {
+  return withQuotationLock(quotationNo, () => (isPostgresBackend()
+    ? deleteQuotationPostgres(quotationNo.trim(), actor)
+    : deleteQuotationByRefNoUnlocked(quotationNo)));
+}
+
+/** A sent or possibly delivered quotation is kept for its revision history. */
+async function assertDeletable(quotationNo: string, stored: { status?: string; lastSentAt?: string; revisionPending?: boolean }): Promise<void> {
+  if (stored.status === "SENT" || stored.lastSentAt || stored.revisionPending) throw new QuotationError("Previously sent quotations cannot be deleted; keep them for revision history.", 409);
+  if ((await getQuotationHistory(quotationNo)).some(entry => entry.state !== "FAILED")) throw new QuotationError("This quotation has sent or unresolved delivery history and cannot be deleted.", 409);
+}
+
+async function deleteQuotationPostgres(quotationNo: string, actor: string): Promise<void> {
+  const stored = await getQuotationByRefNo(quotationNo);
+  if (!stored) return;
+  await assertDeletable(quotationNo, stored);
+  await deleteQuotationPg(actor, quotationNo);
 }
 
 async function deleteQuotationByRefNoUnlocked(
@@ -580,9 +604,7 @@ async function deleteQuotationByRefNoUnlocked(
 
     const quotIdx = findQuotationIndex(quotRows, quotationNo);
     if (quotIdx === -1) return;
-    const stored = parseQuotationRowValues(quotRows[quotIdx]);
-    if (stored.status === "SENT" || stored.lastSentAt || stored.revisionPending) throw new QuotationError("Previously sent quotations cannot be deleted; keep them for revision history.", 409);
-    if ((await getQuotationHistory(quotationNo.trim())).some(entry => entry.state !== "FAILED")) throw new QuotationError("This quotation has sent or unresolved delivery history and cannot be deleted.", 409);
+    await assertDeletable(quotationNo.trim(), parseQuotationRowValues(quotRows[quotIdx]));
 
     const collectRowNums = (rows: string[][]) => {
       const nums: number[] = [];
@@ -642,8 +664,7 @@ async function updateQuotationUnlocked(
     assertSavableQuotation(payload);
     payload = normalizedQuotation(payload);
     await ensureQuotationColumns();
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const spreadsheetId = await databaseId();
 
     const { quotRows, detailRows, notationRows } =
       await fetchAllSheetData(spreadsheetId);
@@ -666,46 +687,35 @@ async function updateQuotationUnlocked(
     const auditCells = quotationAuditCells(actor, timestamp, quotRows[quotIdx]);
     const pricing = pricingCellsForWrite(payload, quotRows[quotIdx]);
 
-    // 1. Update the main row (all 27 columns A..AA, in sheet order).
-    await sheets.spreadsheets.values.update({
-      spreadsheetId,
-      range: `${QUOTATIONS_SHEET}!A${quotRowNum}`,
-      valueInputOption: "USER_ENTERED",
-      requestBody: {
-        values: [
-          quotationRowValues({
-            quotationNo: payload.quotationNo || quotationNo,
-            customerId: payload.customerId || "",
-            customer: payload.customer || "",
-            description: payload.description || "",
-            amount: payload.amount ?? 0,
-            discount: payload.discount ?? 0,
-            discountSettings: payload.discountSettings,
-            shippingFee: payload.shippingFee || 0,
-            pricingMode: pricing[0],
-            singleTotalPrice: pricing[1],
-            paymentTermId: payload.paymentTermId || "",
-            paymentTerms: payload.terms || "",
-            delivery: payload.delivery || "",
-            warranty: payload.warranty || "",
-            revision: payload.revision ?? 0,
-            revisionPending: payload.revisionPending ?? false,
-            lastSentAt: payload.lastSentAt || "",
-            file: payload.file || "",
-            date: payload.date || "",
-            preparedBy: payload.preparedBy || "",
-            approvedBy: payload.approvedBy || "",
-            sentBy: payload.sentBy || "",
-            status: payload.status || "DRAFT",
-            recommendedByUserId: payload.recommendedByUserId || "",
-            recommendedByName: payload.recommendedByName || "",
-            ...auditCells,
-          }),
-        ],
-      },
+    const headerValues = quotationRowValues({
+      quotationNo: payload.quotationNo || quotationNo,
+      customerId: payload.customerId || "",
+      customer: payload.customer || "",
+      description: payload.description || "",
+      amount: payload.amount ?? 0,
+      discount: payload.discount ?? 0,
+      discountSettings: payload.discountSettings,
+      shippingFee: payload.shippingFee || 0,
+      pricingMode: pricing[0],
+      singleTotalPrice: pricing[1],
+      paymentTermId: payload.paymentTermId || "",
+      paymentTerms: payload.terms || "",
+      delivery: payload.delivery || "",
+      warranty: payload.warranty || "",
+      revision: payload.revision ?? 0,
+      revisionPending: payload.revisionPending ?? false,
+      lastSentAt: payload.lastSentAt || "",
+      file: payload.file || "",
+      date: payload.date || "",
+      preparedBy: payload.preparedBy || "",
+      approvedBy: payload.approvedBy || "",
+      sentBy: payload.sentBy || "",
+      status: payload.status || "DRAFT",
+      recommendedByUserId: payload.recommendedByUserId || "",
+      recommendedByName: payload.recommendedByName || "",
+      ...auditCells,
     });
 
-    // 2. Update matched child rows in place, append extras, then delete only surplus rows.
     const matchingDetails = detailRows.filter(row => String(row[0] ?? "").trim() === quotationNo.trim());
     const newDetailValues = (payload.items || []).map((item, index) => [
       ...detailRow(payload.quotationNo || quotationNo, item, payload.customerId),
@@ -718,6 +728,21 @@ async function updateQuotationUnlocked(
       reference, note.notation || "",
       ...auditValues(actor, timestamp, matchingNotations[index], 2),
     ]);
+    if (isPostgresBackend()) {
+      await updateQuotationPg(actor, String(quotRows[quotIdx][0]).trim(), { header: headerValues, details: newDetailValues, notations: newNotationValues });
+      return (await getQuotationByRefNo(reference))!;
+    }
+    const sheets = await getSheetsClient();
+
+    // 1. Update the main row (all columns, in sheet order).
+    await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${QUOTATIONS_SHEET}!A${quotRowNum}`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [headerValues] },
+    });
+
+    // 2. Update matched child rows in place, append extras, then delete only surplus rows.
     const details = detailRows.map((row, index) => ({ row, rowNumber: index + 2 })).filter(({ row }) => String(row[0] || "").trim() === quotationNo.trim());
     const notations = notationRows.map((row, index) => ({ row, rowNumber: index + 2 })).filter(({ row }) => String(row[0] || "").trim() === quotationNo.trim());
     await replaceChildRowsInPlace({ sheets, spreadsheetId, sheetName: QUOTATION_DETAILS_SHEET, columnCount: DETAILS_COL_COUNT, existingRows: details, values: newDetailValues });
@@ -866,8 +891,7 @@ async function saveQuotationDataUnlocked(params: SaveQuotationDataParams, actor:
       params.grandTotal = total.grandTotal; params.discount = total.discount;
     }
 
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+    const spreadsheetId = await databaseId();
 
     const date = params.dateIssued || new Date().toISOString().split("T")[0];
     const { quotRows } = await fetchAllSheetData(spreadsheetId);
@@ -907,6 +931,23 @@ async function saveQuotationDataUnlocked(params: SaveQuotationDataParams, actor:
       ...auditCells,
     });
 
+    const detailValues = (params.items || []).map(item => [...detailRow(refNumber, {
+      quotationNo: refNumber, productId: item.productId, productCodeSnapshot: item.productCodeSnapshot,
+      description: item.description, quantity: item.qty, unit: item.unit, unitPrice: item.priceUnit,
+    }, params.customerId), ...audit, lineMetadata(item)]);
+
+    const notationValues = (params.notations || []).map((note) => [
+      refNumber,
+      note || "",
+      ...audit,
+    ]);
+
+    if (isPostgresBackend()) {
+      await createQuotationPg(actor, { header: logRow, details: detailValues, notations: notationValues });
+      return { refNumber, date };
+    }
+    const sheets = await getSheetsClient();
+
     const writes = [
       sheets.spreadsheets.values.append({
         spreadsheetId,
@@ -915,11 +956,6 @@ async function saveQuotationDataUnlocked(params: SaveQuotationDataParams, actor:
         requestBody: { values: [logRow] },
       }),
     ];
-
-    const detailValues = (params.items || []).map(item => [...detailRow(refNumber, {
-      quotationNo: refNumber, productId: item.productId, productCodeSnapshot: item.productCodeSnapshot,
-      description: item.description, quantity: item.qty, unit: item.unit, unitPrice: item.priceUnit,
-    }, params.customerId), ...audit, lineMetadata(item)]);
 
     if (detailValues.length > 0) {
       writes.push(
@@ -931,12 +967,6 @@ async function saveQuotationDataUnlocked(params: SaveQuotationDataParams, actor:
         }),
       );
     }
-
-    const notationValues = (params.notations || []).map((note) => [
-      refNumber,
-      note || "",
-      ...audit,
-    ]);
 
     if (notationValues.length > 0) {
       writes.push(

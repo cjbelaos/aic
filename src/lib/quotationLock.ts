@@ -1,11 +1,18 @@
+import { isPostgresBackend, tryExclusive } from '@/lib/db/postgres';
 import { getDatabaseSpreadsheetId, getSheetsClient } from '@/lib/googleSheets';
 import { QuotationError } from '@/lib/quotationTerms';
 
 // Header/child deletions shift physical rows, so all quotation mutations share one lock.
 const lockTitle = '__QuotationWriteLock';
+const BUSY = 'Another operation is updating this quotation. Please retry shortly.';
 
 /** Unique addSheet titles serialize across server instances. Orphaned locks require inspection, never timed theft. */
 export async function withQuotationLock<T>(_quotationNo: string, operation: () => Promise<T>): Promise<T> {
+  if (isPostgresBackend()) {
+    const held = await tryExclusive('aic:quotations', operation);
+    if (!held) throw new QuotationError(BUSY, 409);
+    return held.result;
+  }
   const sheets = await getSheetsClient(), spreadsheetId = await getDatabaseSpreadsheetId();
   let sheetId: number | null = null;
   try {
@@ -14,7 +21,7 @@ export async function withQuotationLock<T>(_quotationNo: string, operation: () =
     ] } });
     sheetId = result.data.replies?.[0]?.addSheet?.properties?.sheetId ?? null;
   } catch (error) {
-    if (/already exists/i.test(error instanceof Error ? error.message : '')) throw new QuotationError('Another operation is updating this quotation. Please retry shortly.', 409);
+    if (/already exists/i.test(error instanceof Error ? error.message : '')) throw new QuotationError(BUSY, 409);
     throw error;
   }
   if (sheetId === null) throw new QuotationError('Unable to verify quotation lock. Contact an administrator.', 503);

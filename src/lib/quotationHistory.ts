@@ -1,4 +1,7 @@
 import type { sheets_v4 } from 'googleapis';
+import { isPostgresBackend } from '@/lib/db/postgres';
+import { sheetRowsForRange } from '@/lib/db/sheetRows';
+import { completeQuotationSendPg, saveQuotationHistoryPg } from '@/lib/quotationPostgres';
 import { getDatabaseSpreadsheetId, getSheetsClient } from '@/lib/googleSheets';
 import { copyLegacyQuotationPdf } from '@/lib/quotationPdfStorage';
 import { quotationSnapshotToken } from '@/lib/quotationRevision';
@@ -46,6 +49,7 @@ async function historySheet(create: boolean): Promise<number | null> {
 }
 
 async function rawHistory() {
+  if (isPostgresBackend()) return { sheetId: null, rows: (await sheetRowsForRange(`${QUOTATION_HISTORY_SHEET}!A2:L`)) as unknown[][] };
   const sheets = await getSheetsClient(), spreadsheetId = await getDatabaseSpreadsheetId();
   const sheetId = await historySheet(false);
   if (sheetId == null) return { sheetId, rows: [] as unknown[][] };
@@ -60,10 +64,11 @@ export async function getQuotationHistory(quotationNo: string): Promise<Quotatio
 
 /** Must be called under the quotation lock. SENT/LEGACY rows are immutable. */
 export async function saveQuotationHistoryAttempt(entry: QuotationHistoryEntry): Promise<void> {
-  await historySheet(true);
+  if (!isPostgresBackend()) await historySheet(true);
   const { rows } = await rawHistory();
   const index = rows.findIndex(r => r[0] === entry.sendId);
   if (index >= 0 && (rows[index][1] !== entry.quotationNo || ['SENT', 'LEGACY'].includes(String(rows[index][3])))) throw new QuotationError('A completed send history entry cannot be replaced.', 409);
+  if (isPostgresBackend()) return saveQuotationHistoryPg(entry.sentBy || 'system:quotation', HEADERS, historyValues(entry));
   const sheets = await getSheetsClient(), spreadsheetId = await getDatabaseSpreadsheetId();
   if (index < 0) {
     await sheets.spreadsheets.values.append({ spreadsheetId, range: `${QUOTATION_HISTORY_SHEET}!A:L`, valueInputOption: 'RAW', requestBody: { values: [historyValues(entry)] } });
@@ -80,7 +85,7 @@ export async function preserveLegacyQuotation(q: Quotation): Promise<void> {
   const file = q.file ? await copyLegacyQuotationPdf(q) : '';
   const entry: QuotationHistoryEntry = { sendId: `legacy-${q.quotationNo}`, quotationNo: q.quotationNo, revision: q.revision || 0, state: 'LEGACY', file, snapshot: { ...q, file }, sentBy: q.sentBy || '', recipient: '', sentAt: q.lastSentAt || '', messageId: '', error: 'Legacy record: the original send time, recipient, or unsaved terms may be unavailable.', snapshotToken: quotationSnapshotToken(q) };
   // The stable legacy ID also makes an interrupted archive safe to retry.
-  await historySheet(true);
+  if (!isPostgresBackend()) await historySheet(true);
   const { rows } = await rawHistory();
   if (!rows.some(r => r[0] === entry.sendId)) await saveQuotationHistoryAttempt(entry);
 }
@@ -89,6 +94,7 @@ const cell = (v: string | number): sheets_v4.Schema$CellData => ({ userEnteredVa
 
 /** One atomic batch records SMTP success and advances only the sent revision metadata. */
 export async function completeQuotationSend(entry: QuotationHistoryEntry): Promise<void> {
+  if (isPostgresBackend()) return completeQuotationSendPg(entry, HEADERS, historyValues(entry));
   const { ensureQuotationColumns } = await import('@/lib/quotationSheets');
   await ensureQuotationColumns();
   const { rows, sheetId: historyId } = await rawHistory();

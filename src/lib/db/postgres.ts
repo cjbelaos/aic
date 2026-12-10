@@ -112,6 +112,22 @@ export async function withTransaction<T>(actor: string, work: (client: PoolClien
   return inTransaction(actor, () => work(transactions.getStore()!.client));
 }
 
+/**
+ * Runs `work` while holding a named lock, without wrapping it: its writes commit on their own,
+ * so a record made before a side effect survives a crash. Returns null when the lock is taken.
+ */
+export async function tryExclusive<T>(name: string, work: () => Promise<T>): Promise<{ result: T } | null> {
+  const client = await pool().connect();
+  try {
+    await client.query("begin");
+    const { rows } = await client.query<{ locked: boolean }>("select pg_try_advisory_xact_lock(hashtext($1)) as locked", [name]);
+    return rows[0].locked ? { result: await work() } : null;
+  } finally {
+    await client.query("rollback").catch(() => {});
+    client.release();
+  }
+}
+
 /** Postgres error code, e.g. 23505 unique_violation or 23503 foreign_key_violation. */
 export function pgErrorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : undefined;
