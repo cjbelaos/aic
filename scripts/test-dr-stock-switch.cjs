@@ -41,6 +41,11 @@ function harness({ deduction, stored }) {
     "@/lib/deliverySources": load("src/lib/deliverySources.ts"),
     "@/lib/deliveryReference": load("src/lib/deliveryReference.ts"),
     "@/lib/salesOrders/errors": { SalesOrderError: class extends Error {} },
+    // Finalizing a draft reads agreements; there are none here.
+    "@/lib/contractSheets": { getContracts: async () => [] },
+    "@/lib/contractItemSheets": { getContractItems: async () => [] },
+    "@/lib/contractReleases/lines": { contractLinesForDelivery: () => [], validateContractLines: () => ({ ok: true }) },
+    "@/lib/contractStatus": { manilaToday: () => "2026-12-05" },
   };
   const drGuard = load("src/lib/inventory/drGuard.ts", common);
   const mocks = { ...common, "@/lib/inventory/drGuard": drGuard };

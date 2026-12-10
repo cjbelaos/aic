@@ -61,6 +61,37 @@ export function validateContractLines(input: {
 }
 
 /**
+ * Entitlements a DR releases when no form picked them (a finalized draft): the
+ * first Active item of the same product on the customer's active agreements for
+ * the same FOR client. One agreement per DR, as on the create form.
+ */
+export function contractLinesForDelivery(input: {
+  companyId: string;
+  forCompanyId?: string;
+  items: DeliveryItem[];
+  contractItems: ContractItem[];
+  contracts: Contract[];
+  today: string;
+}): ContractLine[] {
+  const open = new Set(input.contracts
+    .filter((c) => c.companyId === input.companyId && (c.forCompanyId || "") === (input.forCompanyId || "")
+      && effectiveContractStatus(c, input.today) === "Active")
+    .map((c) => c.id));
+  const candidates = input.contractItems.filter((ci) => ci.status === "Active" && open.has(ci.contractId));
+  let agreementId = "";
+  return input.items.flatMap((dl, deliveryLineIndex) => {
+    const quantity = Number(dl.quantity);
+    if (!dl.productCode || !Number.isInteger(quantity) || quantity < 1) return [];
+    const item = candidates.find((ci) => ci.productId && dl.productId
+      ? ci.productId === dl.productId
+      : ci.productCode.trim().toLowerCase() === dl.productCode.trim().toLowerCase());
+    if (!item || (agreementId && item.contractId !== agreementId)) return [];
+    agreementId = item.contractId;
+    return [{ contractItemId: item.id, quantity, deliveryLineIndex }];
+  });
+}
+
+/**
  * Release rows for one DR, with sequential ids after `lastReleaseId` so a batch
  * never reuses an id. Lines must already be validated.
  */

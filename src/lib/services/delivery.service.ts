@@ -70,9 +70,9 @@ const deliveryService = {
   update: async (
     drNumber: number,
     payload: UpdateDeliveryPayload,
-  ): Promise<DeliveryReceiptSummary> => {
+  ): Promise<DeliveryReceiptSummary & { contractReleaseError?: string }> => {
     try {
-      const response = await axios.put<DeliveryReceiptSummary>(
+      const response = await axios.put<DeliveryReceiptSummary & { contractReleaseError?: string }>(
         `${API_BASE_URL}/${drNumber}`,
         payload,
       );

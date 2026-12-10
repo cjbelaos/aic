@@ -25,6 +25,12 @@ import {
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { getCompanies } from "@/lib/companySheets";
 import { getProducts } from "@/lib/productSheets";
+import { getContracts } from "@/lib/contractSheets";
+import { getContractItems } from "@/lib/contractItemSheets";
+import { getContractReleases } from "@/lib/contractReleaseSheets";
+import { contractLinesForDelivery } from "@/lib/contractReleases/lines";
+import { notCountedMessage, recordContractReleases } from "@/lib/contractReleases/record";
+import { manilaToday } from "@/lib/contractStatus";
 import { getDeliveryItems } from "@/lib/transactionItemSheets";
 import { regenerateStoredServiceInvoicePdfsForDr } from "@/lib/serviceInvoiceSheets";
 import {
@@ -255,6 +261,27 @@ export async function PUT(
     const guarded = !stockUnchanged
       && (isCountedDrStatus(requestedStatus) || ["pending_approval", "rejected"].includes(rawStatus))
       && (Boolean(warehouseId) || notYetFinal);
+    // A draft records no contract release, so finalizing one does (as on create).
+    // Sales Order and no-charge DRs never count against an agreement.
+    const noCharge = body.noChargeReason ?? stored?.noChargeReason;
+    const releaseItems = body.items ?? stored?.items ?? [];
+    let contractItems: Awaited<ReturnType<typeof getContractItems>> = [];
+    let contractLines: ReturnType<typeof contractLinesForDelivery> = [];
+    if (storedStatus === "draft" && isCountedDrStatus(requestedStatus) && !linkedOrderId && !noCharge) {
+      const [contracts, allItems] = await Promise.all([getContracts(), getContractItems()]);
+      contractItems = allItems;
+      const companyId = body.companyId ?? stored?.companyId ?? "";
+      contractLines = contractLinesForDelivery({
+        companyId,
+        // Same rule as the save: a changed company drops the stored FOR client.
+        forCompanyId: body.forCompanyId ?? (companyId === stored?.companyId ? stored?.forCompanyId : ""),
+        items: releaseItems,
+        contractItems,
+        contracts,
+        today: manilaToday(),
+      });
+    }
+    let contractReleaseError: string | undefined;
     let result;
     if (guarded) {
       const needsWarehouse = DR_STOCK_DEDUCTION || (Boolean(warehouseId) && warehouseId !== stored?.warehouseId);
@@ -263,8 +290,22 @@ export async function PUT(
       ({ result } = await guardedDrWrite(
         session,
         { drNumber, warehouseId, date: body.date ?? stored?.date ?? "", requestedStatus, items: body.items ?? stored?.items ?? [] },
-        (stock) => {
-          return updateDeliveryReceipt(drNumber, { ...body, ...stock.approval, requestedStatus: stock.requestedStatus, warehouseId, status: stock.status }, session.userId);
+        async (stock) => {
+          const saved = await updateDeliveryReceipt(drNumber, { ...body, ...stock.approval, requestedStatus: stock.requestedStatus, warehouseId, status: stock.status }, session.userId);
+          // Inside the inventory lock so concurrent DRs cannot reuse release ids.
+          if (contractLines.length && saved.status !== "draft"
+            && !(await getContractReleases()).some((r) => r.drNumber === saved.drNumber && r.status !== "Deleted")) {
+            const recorded = await recordContractReleases({
+              drNumber: saved.drNumber,
+              lines: contractLines,
+              contractItems,
+              date: saved.date,
+              releasedBy: saved.preparedBy ?? "",
+              remarks: saved.comments,
+            });
+            if (recorded < contractLines.length) contractReleaseError = notCountedMessage(saved.drNumber);
+          }
+          return saved;
         },
       ));
     } else {
@@ -292,7 +333,7 @@ export async function PUT(
         }
       }
     }
-    return NextResponse.json({ ...result, fulfillment }, { status: 200 });
+    return NextResponse.json({ ...result, fulfillment, contractReleaseError }, { status: 200 });
   } catch (error) {
     const inventoryResponse = inventoryErrorResponse(error);
     if (inventoryResponse) return inventoryResponse;
