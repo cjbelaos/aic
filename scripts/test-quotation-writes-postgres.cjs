@@ -49,6 +49,19 @@ run('quotation-writes-postgres', [
     assert.equal(created.createdBy, actor);
     await assert.rejects(quotations.addQuotation(payload({ quotationNo: created.quotationNo }), actor), /already exists/);
   })],
+  ['every header field lands in its own column', () => inRolledBack(async () => {
+    // Writes map values by position, so the two header lists must stay identical.
+    assert.deepEqual(harness.load('src/lib/db/sheetColumns.generated.ts').SHEET_COLUMNS.Quotations.headers, harness.load('src/lib/quotationRow.ts').QUOTATION_ROW_HEADERS);
+    const [company] = await db.dbQuery('select company_id from aic.companies limit 1');
+    const fields = {
+      customer: marker, customerId: company.company_id, description: marker, date: '2026-12-10', preparedBy: 'Ana', approvedBy: 'Ben',
+      pricingMode: 'SINGLE_TOTAL', singleTotalPrice: 900, shippingFee: 25, paymentTermId: 'PT-TEST',
+      terms: '45 days', delivery: '9 days', warranty: '2 years', recommendedByUserId: 'USER-TEST', recommendedByName: 'Cy',
+    };
+    const created = await quotations.addQuotation(payload(fields), actor);
+    const stored = await quotations.getQuotationByRefNo(created.quotationNo);
+    assert.deepEqual(Object.fromEntries(Object.keys(fields).map((key) => [key, stored[key]])), fields);
+  })],
   ['the save screen path stores header, lines and notes', () => inRolledBack(async () => {
     const saved = await quotations.saveQuotationData({
       clientName: marker, quotationDescription: marker, grandTotal: 250, discount: 0, quotationNo: '', preparedByName: 'Ana', status: 'SAVED',
