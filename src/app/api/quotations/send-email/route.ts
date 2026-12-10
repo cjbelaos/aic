@@ -6,6 +6,7 @@ import { getPositionById } from "@/lib/positionSheets";
 import * as nodemailer from "nodemailer";
 import { sendQuotationVersion } from "@/lib/quotationSending";
 import { QuotationError } from "@/lib/quotationTerms";
+import { isStagingSite } from "@/lib/staging";
 
 /** Escapes user-supplied values so they render safely inside the HTML email. */
 function escapeHtml(value: string): string {
@@ -20,6 +21,10 @@ function escapeHtml(value: string): string {
 export async function POST(request: NextRequest) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
+  // Before any send record is written, so a test never shows a quotation as sent.
+  if (isStagingSite()) {
+    return NextResponse.json({ success: false, message: "Sending email is turned off on the test site." }, { status: 409 });
+  }
 
   try {
     const formData = await request.formData();

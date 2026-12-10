@@ -6,6 +6,8 @@ Chris wants users to test the Supabase version, possibly from 11 Dec, with live 
 
 Testing is a trial only: staging DR numbers continue from the live ones and nothing flows back to Sheets, so real work must stay on production.
 
+Done 10 Dec: test-site banner and email block on staging (`isStagingSite()` in `src/lib/staging.ts`). **Cutover must set `APP_ENV=production` on the production project**, or production shows the banner and sends no email. Printed pages carry no test mark. Items 1 and 5 below are done.
+
 Before users test:
 
 1. **Email.** No staging limit on recipients was found for quotation sending (`/api/quotations/send-email`) or Sales Order notices (`src/lib/salesOrders/recommenderNotice.ts`). Check whether `SMTP_*` is set on Vercel `aic-staging`; remove it, or add a block/redirect.

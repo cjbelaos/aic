@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { isStagingSite } from "@/lib/staging";
 
 /**
  * Sends an HTML email using SMTP credentials from environment variables.
@@ -15,6 +16,10 @@ export async function sendEmail({
   subject: string;
   html: string;
 }): Promise<{ success: boolean }> {
+  if (isStagingSite()) {
+    console.warn("Test site — email not sent.");
+    return { success: false };
+  }
   if (
     !process.env.SMTP_HOST ||
     !process.env.SMTP_USER ||
