@@ -43,6 +43,7 @@
     "test:scanned-copy-file-name": "node scripts/test-scanned-copy-file-name.cjs",
     "test:staging-email-block": "node scripts/test-staging-email-block.cjs",
     "test:staging-sheets-block": "node scripts/test-staging-sheets-block.cjs",
+    "test:staging-drive-block": "node scripts/test-staging-drive-block.cjs",
     "test:quotation-writes-postgres": "node --env-file=.env.local scripts/test-quotation-writes-postgres.cjs",
     "test:contract-writes-postgres": "node --env-file=.env.local scripts/test-contract-writes-postgres.cjs",
     "test:sheet-appends": "node scripts/test-sheet-append-guard.cjs && node scripts/test-document-handover-commit.cjs",

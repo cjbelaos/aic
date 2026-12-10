@@ -266,14 +266,30 @@ export async function getDriveUploadClient(): Promise<drive_v3.Drive> {
 
 /**
  * Staging (PostgreSQL) holds records imported from production, so their Drive links point at live
- * files, and it signs in to Drive as a real user. It may add files, never change or delete one.
- * The env var is read directly so scripts can load this module without the database layer.
+ * files, and it signs in to Drive as a real user. It never changes or deletes one, and new files
+ * and copies go only to STAGING_DRIVE_FOLDER_ID, whatever folder the caller asked for (several are
+ * live folders written into the code). Without that folder, uploading is refused.
+ * Production on Supabase must remove this guard (see HANDOFF.md, cutover).
+ * The env vars are read directly so scripts can load this module without the database layer.
  */
 function protectExistingDriveFiles(drive: drive_v3.Drive): drive_v3.Drive {
   if (process.env.DATA_BACKEND !== "postgres") return drive;
   for (const operation of ["update", "delete"] as const) {
     Object.assign(drive.files, {
       [operation]: async () => { throw new Error(`Changing or deleting an existing Drive file is turned off on staging (files.${operation}).`); },
+    });
+  }
+  for (const operation of ["create", "copy"] as const) {
+    const original = (drive.files[operation] as ((params: object, options?: object) => Promise<unknown>) | undefined)?.bind(drive.files);
+    if (!original) continue;
+    Object.assign(drive.files, {
+      [operation]: async (params: { requestBody?: drive_v3.Schema$File }, options?: object) => {
+        const folderId = process.env.STAGING_DRIVE_FOLDER_ID?.trim();
+        if (!folderId) throw new Error("Uploading to Google Drive is turned off on the test site.");
+        // No year or month folders in the test folder: they are searched for under the live parent, so each upload would add another.
+        if (params.requestBody?.mimeType === "application/vnd.google-apps.folder") return { data: { id: folderId } };
+        return original({ ...params, requestBody: { ...params.requestBody, parents: [folderId] } }, options);
+      },
     });
   }
   return drive;

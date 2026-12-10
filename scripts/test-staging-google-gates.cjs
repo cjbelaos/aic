@@ -38,8 +38,9 @@ run('staging-google-gates', [
     assert.equal(await load('src/lib/scannedCopyDrive.ts').trashReplacedScan(drive, 'https://drive.google.com/file/d/abcdefghij/view'), undefined);
     assert.deepEqual(touched, []);
   }),
-  ['Drive clients can add files but never change or delete one', async () => {
+  ['Drive clients can add files to the test folder but never change or delete one', async () => {
     reached.length = 0;
+    process.env.STAGING_DRIVE_FOLDER_ID = 'test-folder';
     const drive = await driveHarness().load('src/lib/googleSheets.ts').getDriveUploadClient();
     await assert.rejects(drive.files.update({ fileId: 'x' }), /staging/i);
     await assert.rejects(drive.files.delete({ fileId: 'x' }), /staging/i);
