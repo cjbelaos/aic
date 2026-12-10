@@ -2,7 +2,9 @@
 
 ## Update 2026-12-10: resume here
 
-Chris wants users to test the Supabase version. **Staging is not ready for them yet.** `main` (`577eac3`, draft DR column fix) is merged into `migration/supabase`; the Sheets append change applies only when the backend is not PostgreSQL. After the merge, `tsc`, `test:document-handover-commit`, `test:sheet-appends`, `test:dr-stock-switch` and `test:delivery-releases` pass. The PostgreSQL suites were not rerun.
+Chris wants users to test the Supabase version, possibly from 11 Dec, with live data. **Staging is not ready for them yet.** `main` (`b923046`, contract release fixes and advances) is merged into `migration/supabase` (`e8fab7f`). After the merge, `tsc`, `test:delivery-releases`, `test:contract-releases`, `test:dr-stock-switch`, `test:sheet-appends`, `test:document-handover-commit`, and the `dr-writes`, `dr-routes` and `releases-inventory` PostgreSQL suites pass. The other suites were not rerun. In a worktree, run PostgreSQL suites with `--env-file=C:/Users/chris/aic/.env.local`.
+
+Testing is a trial only: staging DR numbers continue from the live ones and nothing flows back to Sheets, so real work must stay on production.
 
 Before users test:
 
