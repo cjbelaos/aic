@@ -194,11 +194,29 @@ export function guardAppends(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
 }
 
 /**
+ * On Supabase the Sheets are the live production records, not this app's database. Reads are
+ * allowed; every write is refused, so a path not yet moved to PostgreSQL fails instead of
+ * changing real data. Same rule as the Drive guard below (not tied to APP_ENV).
+ */
+function protectLiveSheets(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
+  if (process.env.DATA_BACKEND !== "postgres") return sheets;
+  const refuse = (target: object | undefined, operations: string[]) => {
+    for (const operation of operations) {
+      if (target) Object.assign(target, { [operation]: async () => { throw new Error("Saving to Google Sheets is turned off on the test site."); } });
+    }
+  };
+  refuse(sheets.spreadsheets, ["batchUpdate", "create"]);
+  refuse(sheets.spreadsheets.values, ["append", "update", "batchUpdate", "clear", "batchClear", "batchUpdateByDataFilter", "batchClearByDataFilter"]);
+  refuse(sheets.spreadsheets.sheets, ["copyTo"]);
+  return sheets;
+}
+
+/**
  * Creates an OAuth2 auth client with Sheets-only scope.
  */
 export async function getSheetsClient() {
   const auth = await createOAuth2Client();
-  return guardAppends(google.sheets({ version: "v4", auth }));
+  return protectLiveSheets(guardAppends(google.sheets({ version: "v4", auth })));
 }
 
 /**
@@ -210,7 +228,7 @@ export async function getSheetsAndDriveClient(): Promise<{
 }> {
   const auth = await createOAuth2Client();
   return {
-    sheets: guardAppends(google.sheets({ version: "v4", auth })),
+    sheets: protectLiveSheets(guardAppends(google.sheets({ version: "v4", auth }))),
     drive: protectExistingDriveFiles(google.drive({ version: "v3", auth })),
   };
 }

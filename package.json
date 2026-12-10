@@ -42,6 +42,7 @@
     "test:scanned-invoice-batch": "node scripts/test-scanned-invoice-batch.cjs",
     "test:scanned-copy-file-name": "node scripts/test-scanned-copy-file-name.cjs",
     "test:staging-email-block": "node scripts/test-staging-email-block.cjs",
+    "test:staging-sheets-block": "node scripts/test-staging-sheets-block.cjs",
     "test:sheet-appends": "node scripts/test-sheet-append-guard.cjs && node scripts/test-document-handover-commit.cjs",
     "scans:rename": "node --env-file=.env.local scripts/rename-scanned-copies.mjs",
     "scans:rename:apply": "node --env-file=.env.local scripts/rename-scanned-copies.mjs --apply",
