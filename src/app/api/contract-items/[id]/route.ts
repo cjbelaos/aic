@@ -63,7 +63,7 @@ export async function DELETE(
       error instanceof Error
         ? error.message
         : "Failed to delete contract item.";
-    const status = /belongs to contract/i.test(message) ? 409 : /not found/i.test(message) ? 404 : 500;
+    const status = /belongs to contract|can't be deleted/i.test(message) ? 409 : /not found/i.test(message) ? 404 : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

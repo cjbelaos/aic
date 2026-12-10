@@ -1,5 +1,7 @@
 import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { getProducts } from "@/lib/productSheets";
 import { nextStableId, rowNumberFromStableId } from "@/lib/sheets.utils";
@@ -39,27 +41,55 @@ export async function getContractItems(contractId?: string): Promise<ContractIte
   const items = await rows(); return contractId ? items.filter((item) => item.contractId === contractId) : items;
 }
 
+const toRow = (item: ContractItem) => [item.id, item.contractId, item.productId ?? "", item.productCode, item.entitledQty, item.frequency, item.status];
+
 export async function addContractItem(payload: CreateContractItemPayload): Promise<ContractItem> {
+  return isPostgresBackend() ? writeMasterData("Contracts", () => saveNewItem(payload)) : saveNewItem(payload);
+}
+
+async function saveNewItem(payload: CreateContractItemPayload): Promise<ContractItem> {
   if (!(await getContracts()).some((contract) => contract.id === payload.contractId)) throw new Error(`Contract ${payload.contractId} does not exist.`);
   const existing = await rows(); const product = await resolveProduct(payload);
   const item: ContractItem = { id: nextStableId("CTI", existing.map((row) => row.id), 4), contractId: payload.contractId, ...product, entitledQty: payload.entitledQty, frequency: payload.frequency, status: payload.status };
+  if (isPostgresBackend()) {
+    await upsertSheetRows(SHEET, HEADERS, [toRow(item)]);
+    return item;
+  }
   const sheets = await getSheetsClient(); const spreadsheetId = await getDatabaseSpreadsheetId(); await ensureHeaders();
-  await sheets.spreadsheets.values.append({ spreadsheetId, range: RANGE, valueInputOption: "USER_ENTERED", requestBody: { values: [[item.id, item.contractId, item.productId, item.productCode, item.entitledQty, item.frequency, item.status]] } });
+  await sheets.spreadsheets.values.append({ spreadsheetId, range: RANGE, valueInputOption: "USER_ENTERED", requestBody: { values: [toRow(item)] } });
   return item;
 }
 
 export async function updateContractItemInSheets(payload: UpdateContractItemPayload): Promise<ContractItem> {
+  return isPostgresBackend() ? writeMasterData("Contracts", () => saveUpdatedItem(payload)) : saveUpdatedItem(payload);
+}
+
+async function saveUpdatedItem(payload: UpdateContractItemPayload): Promise<ContractItem> {
   const existing = await rows(); const current = existing.find((item) => item.id === payload.id);
   if (!current) throw new Error(`Contract item ${payload.id} not found.`);
   if (payload.contractId && payload.contractId !== current.contractId) throw new Error(`Entitlement ${payload.id} belongs to contract ${current.contractId}, not ${payload.contractId}.`);
   const product = payload.productId || payload.productCode ? await resolveProduct({ productId: payload.productId ?? current.productId, productCode: payload.productCode ?? current.productCode }, current.productId) : { productId: current.productId ?? "", productCode: current.productCode };
   const item: ContractItem = { ...current, ...payload, ...product, contractId: current.contractId };
+  if (isPostgresBackend()) {
+    await upsertSheetRows(SHEET, HEADERS, [toRow(item)]);
+    return item;
+  }
   const row = rowNumberFromStableId(item.id, existing.map((entry) => entry.id)); const sheets = await getSheetsClient(); const spreadsheetId = await getDatabaseSpreadsheetId();
-  await sheets.spreadsheets.values.update({ spreadsheetId, range: `${SHEET}!A${row}:G${row}`, valueInputOption: "USER_ENTERED", requestBody: { values: [[item.id, item.contractId, item.productId ?? "", item.productCode, item.entitledQty, item.frequency, item.status]] } });
+  await sheets.spreadsheets.values.update({ spreadsheetId, range: `${SHEET}!A${row}:G${row}`, valueInputOption: "USER_ENTERED", requestBody: { values: [toRow(item)] } });
   return item;
 }
 
 export async function deleteContractItemFromSheets(id: string, expectedContractId?: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData("Contracts", async () => {
+    const item = (await rows()).find((entry) => entry.id === id);
+    if (!item) throw new Error(`Contract item ${id} not found.`);
+    if (expectedContractId && item.contractId !== expectedContractId) throw new Error(`Entitlement ${id} belongs to contract ${item.contractId}, not ${expectedContractId}.`);
+    const live = await txQuery("select 1 from aic.contract_releases where contract_item_id = $1 and lower(coalesce(status, '')) not in ('deleted', 'cancelled') limit 1", [id]);
+    if (live.length) throw new Error(`Contract item ${id} has releases and can't be deleted. Set it to Inactive instead.`);
+    await txQuery("update aic.contract_releases set contract_item_id = null where contract_item_id = $1", [id]);
+    await txQuery("delete from aic.contract_period_summary where contract_item_id = $1", [id]);
+    await txQuery("delete from aic.contract_items where contract_item_id = $1", [id]);
+  });
   const sheets = await getSheetsClient(); const spreadsheetId = await getDatabaseSpreadsheetId();
   const [metadata, response] = await Promise.all([sheets.spreadsheets.get({ spreadsheetId }), sheets.spreadsheets.values.get({ spreadsheetId, range: RANGE })]);
   const sheetId = metadata.data.sheets?.find((entry) => entry.properties?.title === SHEET)?.properties?.sheetId;

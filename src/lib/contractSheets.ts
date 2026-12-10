@@ -1,5 +1,8 @@
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { upsertSheetRows } from "@/lib/db/sheetWrites";
+import { SHEET_COLUMNS } from "@/lib/db/sheetColumns.generated";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import {
   Contract,
@@ -12,7 +15,7 @@ import { ContractConflictError, contractDeleteBlocker, duplicateContractIds, nex
 import type { sheets_v4 } from "googleapis";
 import { serviceFrequencyForItems } from "./contractServiceFrequency";
 import { toPmsCycleStart } from "./contractBillingPeriod";
-import { appendContractWithInitialNote, getContractNotes, ContractNoteError, CONTRACT_NOTES_TAB } from "./contractNoteSheets";
+import { appendContractWithInitialNote, insertContractNotePg, getContractNotes, ContractNoteError, CONTRACT_NOTES_TAB } from "./contractNoteSheets";
 import { sortContractNotes } from "./contractNotes";
 import { getCompanies } from "./companySheets";
 import { validateForCompany } from "./deliveryPrintForm";
@@ -86,6 +89,49 @@ export async function getContracts(): Promise<Contract[]> {
   }
 }
 
+function newContractRow(contractId: string, payload: CreateContractPayload): (string | number)[] {
+  return [
+    contractId,
+    payload.companyId || "",
+    payload.description || "",
+    payload.agreementType || "Contract",
+    payload.poNumber || "",
+    payload.startDate || "",
+    payload.endDate || "",
+    payload.status || "Active",
+    payload.monthlyServiceFee ?? "",
+    "", // J: Legacy notes; new entries live in ContractNotes.
+    "", // K: SoftCopyDriveLink
+    "", // L: ScannedSignedCopyDriveLink
+    payload.serviceFeeFrequency ?? "Monthly", // M
+    payload.paperworkStatus ?? "Pending", // N
+    payload.notarizedHardcopyStatus ?? "Unknown", // O
+    payload.pmsCycleStart || "", // P
+    payload.forCompanyId || "", // Q: ForCompanyId
+  ];
+}
+
+function createdContract(contractId: string, payload: CreateContractPayload, noteHistory: NonNullable<Contract["noteHistory"]>): Contract {
+  return {
+    id: contractId,
+    companyId: payload.companyId,
+    forCompanyId: payload.forCompanyId || undefined,
+    description: payload.description,
+    agreementType: payload.agreementType,
+    poNumber: payload.poNumber,
+    startDate: payload.startDate,
+    endDate: payload.endDate,
+    status: payload.status,
+    monthlyServiceFee: payload.monthlyServiceFee,
+    serviceFeeFrequency: payload.serviceFeeFrequency ?? "Monthly",
+    paperworkStatus: payload.paperworkStatus ?? "Pending",
+    notarizedHardcopyStatus: payload.notarizedHardcopyStatus ?? "Unknown",
+    ...(payload.pmsCycleStart ? { pmsCycleStart: payload.pmsCycleStart } : {}),
+    notes: payload.notes,
+    noteHistory,
+  };
+}
+
 /**
  * POST: Appends a new contract header row using CompanyId.
  */
@@ -94,6 +140,13 @@ export async function addContract(
 ): Promise<Contract> {
   try {
     await assertContractForCompany(payload.companyId, payload.forCompanyId);
+    if (isPostgresBackend()) return await writeMasterData("Contracts", async () => {
+      const ids = await txQuery<{ contract_id: string }>("select contract_id from aic.contracts");
+      const contractId = nextContractId(ids.map((row) => row.contract_id));
+      await upsertSheetRows(CONTRACTS_SHEET, SHEET_COLUMNS.Contracts.headers, [newContractRow(contractId, payload)]);
+      const noteHistory = payload.notes?.trim() ? [await insertContractNotePg(contractId, payload.notes)] : [];
+      return createdContract(contractId, payload, noteHistory);
+    });
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
 
@@ -115,25 +168,7 @@ export async function addContract(
     const latestIds = (latestResponse.data.values ?? []).map((row) => String(row[0] ?? "").trim());
     if (latestIds.includes(contractId)) throw new ContractConflictError(`ContractId ${contractId} already exists. Please retry creation.`);
 
-    const newRowValues = [
-      contractId,
-      payload.companyId || "",
-      payload.description || "",
-      payload.agreementType || "Contract",
-      payload.poNumber || "",
-      payload.startDate || "",
-      payload.endDate || "",
-      payload.status || "Active",
-      payload.monthlyServiceFee ?? "",
-      "", // J: Legacy notes; new entries live in ContractNotes.
-      "", // K: SoftCopyDriveLink
-      "", // L: ScannedSignedCopyDriveLink
-      payload.serviceFeeFrequency ?? "Monthly", // M
-      payload.paperworkStatus ?? "Pending", // N
-      payload.notarizedHardcopyStatus ?? "Unknown", // O
-      payload.pmsCycleStart || "", // P
-      payload.forCompanyId || "", // Q: ForCompanyId
-    ];
+    const newRowValues = newContractRow(contractId, payload);
 
     const noteHistory = payload.notes?.trim()
       ? await appendContractWithInitialNote(newRowValues, payload.notes)
@@ -145,24 +180,7 @@ export async function addContract(
       requestBody: { values: [newRowValues] },
     });
 
-    return {
-      id: contractId,
-      companyId: payload.companyId,
-      forCompanyId: payload.forCompanyId || undefined,
-      description: payload.description,
-      agreementType: payload.agreementType,
-      poNumber: payload.poNumber,
-      startDate: payload.startDate,
-      endDate: payload.endDate,
-      status: payload.status,
-      monthlyServiceFee: payload.monthlyServiceFee,
-      serviceFeeFrequency: payload.serviceFeeFrequency ?? "Monthly",
-      paperworkStatus: payload.paperworkStatus ?? "Pending",
-      notarizedHardcopyStatus: payload.notarizedHardcopyStatus ?? "Unknown",
-      ...(payload.pmsCycleStart ? { pmsCycleStart: payload.pmsCycleStart } : {}),
-      notes: payload.notes,
-      noteHistory,
-    };
+    return createdContract(contractId, payload, noteHistory);
   } catch (error) {
     console.error("Failed to create contract in Google Sheets:", error);
     throw error;
@@ -176,10 +194,11 @@ export async function updateContractInSheets(
   payload: UpdateContractPayload,
 ): Promise<Contract> {
   if (payload.notes !== undefined) throw new ContractNoteError("Use individual note actions to add, edit, or delete notes.");
-  try {
-    const sheets = await getSheetsClient();
-    const spreadsheetId = await getDatabaseSpreadsheetId();
+  return isPostgresBackend() ? writeMasterData("Contracts", () => saveUpdatedContract(payload)) : saveUpdatedContract(payload);
+}
 
+async function saveUpdatedContract(payload: UpdateContractPayload): Promise<Contract> {
+  try {
     const contracts = await getContracts();
     const rowIndex = contracts.findIndex((c) => c.id === payload.id);
     if (rowIndex === -1) {
@@ -216,24 +235,25 @@ export async function updateContractInSheets(
         : (existing.monthlyServiceFee ?? ""),
     ];
 
-    await sheets.spreadsheets.values.update({
-      spreadsheetId,
-      range: updateRange,
-      valueInputOption: "USER_ENTERED",
-      requestBody: { values: [updatedValues] },
-    });
+    // Columns M..Q are written only when sent.
+    const extras = ([[12, "M", payload.serviceFeeFrequency], [13, "N", payload.paperworkStatus], [14, "O", payload.notarizedHardcopyStatus], [15, "P", payload.pmsCycleStart], [16, "Q", payload.forCompanyId]] as const)
+      .filter(([, , value]) => value !== undefined);
 
-    if (payload.serviceFeeFrequency !== undefined) {
+    if (isPostgresBackend()) {
+      const headers = SHEET_COLUMNS.Contracts.headers;
+      await upsertSheetRows(CONTRACTS_SHEET, [...headers.slice(0, 9), ...extras.map(([index]) => headers[index])], [[...updatedValues, ...extras.map(([, , value]) => value)]]);
+    } else {
+      const sheets = await getSheetsClient();
+      const spreadsheetId = await getDatabaseSpreadsheetId();
       await sheets.spreadsheets.values.update({
         spreadsheetId,
-        range: `${CONTRACTS_SHEET}!M${rowNumber}`,
-        valueInputOption: "RAW",
-        requestBody: { values: [[payload.serviceFeeFrequency]] },
+        range: updateRange,
+        valueInputOption: "USER_ENTERED",
+        requestBody: { values: [updatedValues] },
       });
-    }
-
-    for (const [column, value] of [["N", payload.paperworkStatus], ["O", payload.notarizedHardcopyStatus], ["P", payload.pmsCycleStart], ["Q", payload.forCompanyId]] as const) {
-      if (value !== undefined) await sheets.spreadsheets.values.update({ spreadsheetId, range: `${CONTRACTS_SHEET}!${column}${rowNumber}`, valueInputOption: "RAW", requestBody: { values: [[value]] } });
+      for (const [, column, value] of extras) {
+        await sheets.spreadsheets.values.update({ spreadsheetId, range: `${CONTRACTS_SHEET}!${column}${rowNumber}`, valueInputOption: "RAW", requestBody: { values: [[value]] } });
+      }
     }
 
     return {
@@ -270,6 +290,11 @@ export async function updateContractDocumentLink(
   documentType: "soft" | "signed",
   fileLink: string,
 ): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData("Contracts", async () => {
+    const column = documentType === "soft" ? "soft_copy_link" : "signed_copy_link";
+    const saved = await txQuery(`update aic.contracts set ${column} = $2 where contract_id = $1 returning contract_id`, [id, fileLink]);
+    if (!saved.length) throw new Error(`Contract with ID ${id} not found.`);
+  });
   const sheets = await getSheetsClient();
   const spreadsheetId = await getDatabaseSpreadsheetId();
   const contracts = await getContracts();
@@ -285,11 +310,24 @@ export async function updateContractDocumentLink(
   });
 }
 
+/** Same refusal rule as the Sheets path; then the contract and its child records go together. */
+async function deleteContractPg(id: string): Promise<void> {
+  const [serviceRows, salesRows, releaseRows] = await Promise.all([
+    sheetRowsForRange("ServiceInvoices!A2:K"), sheetRowsForRange("SalesInvoices!A2:K"), sheetRowsForRange("ContractReleases!A2:M"),
+  ]);
+  const blocker = contractDeleteBlocker(id, { invoiceRows: [...serviceRows, ...salesRows], releaseRows });
+  if (blocker) throw new ContractConflictError(blocker);
+  await txQuery("delete from aic.contract_releases where contract_id = $1", [id]);
+  await txQuery("delete from aic.contract_period_summary where contract_item_id in (select contract_item_id from aic.contract_items where contract_id = $1)", [id]);
+  for (const table of ["contract_notes", "contract_items", "contracts"]) await txQuery(`delete from aic.${table} where contract_id = $1`, [id]);
+}
+
 /**
  * DELETE: Actually deletes the contract row (shift) and cascades to child
  * rows in ContractItems and ContractReleases sheets via batchUpdate.
  */
 export async function deleteContractFromSheets(id: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData("Contracts", () => deleteContractPg(id));
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();

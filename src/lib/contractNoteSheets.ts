@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { sheets_v4 } from "googleapis";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { writeMasterData } from "@/lib/masterDataTransaction";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import type { ContractNote } from "@/types/contract";
 import { sortContractNotes } from "@/lib/contractNotes";
@@ -46,7 +47,28 @@ async function readRows(ctx: Awaited<ReturnType<typeof context>>): Promise<strin
 }
 
 function fromRow(row: string[]): ContractNote {
-  return { id: String(row[0]), contractId: String(row[1]), text: String(row[2] ?? ""), createdAt: row[3] || undefined, updatedAt: row[4] || undefined };
+  // The database stamps UpdatedAt on insert too; a note counts as edited only once it differs.
+  return { id: String(row[0]), contractId: String(row[1]), text: String(row[2] ?? ""), createdAt: row[3] || undefined, updatedAt: row[4] && row[4] !== row[3] ? row[4] : undefined };
+}
+
+// ── PostgreSQL: same rules as the Sheets path, one transaction per action ──
+
+const NOTE_COLUMNS = `note_id, contract_id, note_text,
+  to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at,
+  to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as updated_at`;
+type NoteRecord = { note_id: string; contract_id: string; note_text: string; created_at: string; updated_at: string };
+const fromRecord = (r: NoteRecord) => fromRow([r.note_id, r.contract_id, r.note_text, r.created_at ?? "", r.updated_at ?? ""]);
+
+/** Inserts a dated note in the current transaction. */
+export async function insertContractNotePg(contractId: string, value: unknown): Promise<ContractNote> {
+  const [record] = await txQuery<NoteRecord>(`insert into aic.contract_notes (note_id, contract_id, note_text) values ($1, $2, $3) returning ${NOTE_COLUMNS}`, [randomUUID(), contractId, validateContractNoteText(value)]);
+  return fromRecord(record);
+}
+
+async function assertWritablePg(contractId: string): Promise<void> {
+  const [contract] = await txQuery<{ notes: string | null }>("select notes from aic.contracts where contract_id = $1", [contractId]);
+  if (!contract) throw new ContractNoteError("Contract not found.", 404);
+  if (contract.notes?.trim()) throw new ContractNoteError("Run the contract notes setup to preserve legacy notes before editing.", 409);
 }
 
 export async function getContractNotes(): Promise<ContractNote[]> {
@@ -96,6 +118,10 @@ async function writableContext(contractId: string) {
 
 export async function addContractNote(contractId: string, value: unknown): Promise<ContractNote> {
   const text = validateContractNoteText(value);
+  if (isPostgresBackend()) return writeMasterData("Contracts", async () => {
+    await assertWritablePg(contractId);
+    return insertContractNotePg(contractId, text);
+  });
   const ctx = await writableContext(contractId);
   const note = { id: randomUUID(), contractId, text, createdAt: new Date().toISOString() };
   await ctx.sheets.spreadsheets.batchUpdate({ spreadsheetId: ctx.spreadsheetId, requestBody: { requests: [
@@ -113,6 +139,12 @@ function findNote(rows: string[][], contractId: string, noteId: string): number 
 
 export async function updateContractNote(contractId: string, noteId: string, value: unknown): Promise<ContractNote> {
   const text = validateContractNoteText(value);
+  if (isPostgresBackend()) return writeMasterData("Contracts", async () => {
+    await assertWritablePg(contractId);
+    const [record] = await txQuery<NoteRecord>(`update aic.contract_notes set note_text = $3 where note_id = $1 and contract_id = $2 returning ${NOTE_COLUMNS}`, [noteId, contractId, text]);
+    if (!record) throw new ContractNoteError("Note not found for this contract.", 404);
+    return fromRecord(record);
+  });
   const ctx = await writableContext(contractId);
   const index = findNote(ctx.rows, contractId, noteId);
   const note = { ...fromRow(ctx.rows[index]), text, updatedAt: new Date().toISOString() };
@@ -121,6 +153,11 @@ export async function updateContractNote(contractId: string, noteId: string, val
 }
 
 export async function deleteContractNote(contractId: string, noteId: string): Promise<void> {
+  if (isPostgresBackend()) return writeMasterData("Contracts", async () => {
+    await assertWritablePg(contractId);
+    const deleted = await txQuery("delete from aic.contract_notes where note_id = $1 and contract_id = $2 returning note_id", [noteId, contractId]);
+    if (!deleted.length) throw new ContractNoteError("Note not found for this contract.", 404);
+  });
   const ctx = await writableContext(contractId);
   const index = findNote(ctx.rows, contractId, noteId);
   // Keep the ID so appendCells cannot reuse the row while an older request is in flight.
