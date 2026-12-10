@@ -199,3 +199,20 @@ assert.deepEqual(generatePeriods("Monthly", "2026-09-21", "bad", "2026-11-25"), 
   const c = { ...contract("2026-09-01", "2026-09-30"), agreementType: "Continuous" } as Contract;
   assert.equal(computeItemLedger(item("Monthly", 1), c, [], none, "2026-11-25").periods.length, 3);
 }
+
+// Advance: a release dated at the next period's start is held, then pays that period.
+{
+  const c = contract("2026-09-01", "2027-08-31");
+  const releases = [rel("2026-12-10", 2), rel("2027-01-01", 2)];
+  const dec = computeItemLedger(item("Monthly", 2), c, releases.concat(rel("2026-09-02", 2), rel("2026-10-02", 2), rel("2026-11-02", 2)), none, "2026-12-15");
+  assert.deepEqual(dec.upcoming, ["2027-01-01", "2027-02-01"]);
+  assert.equal(dec.advancedQty, 2); assert.equal(dec.extraQty, 0); assert.equal(dec.owedNow, 0);
+  const jan = computeItemLedger(item("Monthly", 2), c, releases.concat(rel("2026-09-02", 2), rel("2026-10-02", 2), rel("2026-11-02", 2)), none, "2027-01-01");
+  assert.equal(jan.periods.at(-1)?.status, "Completed"); assert.equal(jan.owedNow, 0); assert.equal(jan.advancedQty, 0);
+  // A date that is not the next period start (a sheet typo) is extra, not an advance.
+  const typo = computeItemLedger(item("Monthly", 2), c, [rel("2115-09-28", 2)], none, "2026-09-15");
+  assert.equal(typo.advancedQty, 0);
+  // Nothing follows the last period of an agreement or a One-Time item.
+  assert.deepEqual(computeItemLedger(item("Monthly", 2), contract("2026-09-01", "2026-12-31"), [], none, "2026-12-15").upcoming, []);
+  assert.deepEqual(computeItemLedger(item("One-Time", 2), c, [], none, "2026-12-15").upcoming, []);
+}

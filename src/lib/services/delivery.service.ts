@@ -71,11 +71,14 @@ const deliveryService = {
   update: async (
     drNumber: number,
     payload: UpdateDeliveryPayload,
-  ): Promise<DeliveryReceiptSummary> => {
+  ): Promise<DeliveryReceiptSummary & { contractReleaseError?: string }> => {
     try {
       // Request ID for PostgreSQL replay; no automatic resend (see createAndPopulateSheet).
       const requestId = crypto.randomUUID();
-      const response = await axios.put<DeliveryReceiptSummary>(`${API_BASE_URL}/${drNumber}`, { ...payload, requestId });
+      const response = await axios.put<DeliveryReceiptSummary & { contractReleaseError?: string }>(
+        `${API_BASE_URL}/${drNumber}`,
+        { ...payload, requestId },
+      );
       return response.data;
     } catch (error) {
       console.error("Failed to update delivery receipt:", error);

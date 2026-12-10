@@ -1567,6 +1567,7 @@ export default function DeliveryReleasePage() {
           ? `DR #${updatedDrNumber} updated.`
           : `Draft DR updated.`,
       );
+      if (res?.contractReleaseError) toast.error(res.contractReleaseError, { duration: 12000 });
 
       if (res?.status === "pending_approval") {
         toast.message("Sent for approval. It can be printed once a manager approves it.");

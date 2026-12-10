@@ -26,48 +26,11 @@ import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { getContracts } from "@/lib/contractSheets";
 import { getContractItems } from "@/lib/contractItemSheets";
-import { appendContractReleases, generateReleaseId, getContractReleases } from "@/lib/contractReleaseSheets";
-import { buildContractReleaseRows, validateContractLines } from "@/lib/contractReleases/lines";
+import { contractLinesForDelivery, planAdvance, releaseRowCount, validateContractLines } from "@/lib/contractReleases/lines";
+import { getContractReleases } from "@/lib/contractReleaseSheets";
+import { notCountedMessage, recordContractReleases } from "@/lib/contractReleases/record";
 import { manilaToday } from "@/lib/contractStatus";
-import { getPeriodInfo } from "@/lib/utils/contractRelease.utils";
 import type { ContractItem } from "@/types/contract";
-
-/**
- * Writes a DR's contract release rows and reads them back, trying once more when
- * none landed. Returns how many rows the DR has afterwards. Runs inside the
- * inventory lock (ids from generateReleaseId stay unique). `build` takes the
- * last used id so a retry numbers its rows after anything written meanwhile.
- */
-async function recordContractReleases(
-  drNumber: number,
-  build: (lastReleaseId: string) => ReturnType<typeof buildContractReleaseRows>,
-  expected: number,
-): Promise<number> {
-  const countFor = async () => (await getContractReleases()).filter((r) => r.drNumber === drNumber && r.status !== "Deleted").length;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const nextId = await generateReleaseId();
-      const lastReleaseId = `REL-${Number.parseInt(nextId.slice(4), 10) - 1}`;
-      await appendContractReleases(build(lastReleaseId));
-    } catch (e) {
-      console.error(`DR ${drNumber} contract release write failed (attempt ${attempt}):`, e);
-    }
-    try {
-      const count = await countFor();
-      if (count >= expected) return count;
-      // Never write twice when some rows already landed: report instead.
-      if (count > 0) {
-        console.error(`DR ${drNumber} has ${count} of ${expected} contract release rows.`);
-        return count;
-      }
-    } catch (e) {
-      console.error(`DR ${drNumber} contract release read-back failed (attempt ${attempt}):`, e);
-      return 0;
-    }
-  }
-  console.error(`DR ${drNumber} saved but contract release rows were not recorded.`);
-  return 0;
-}
 
 const DR_PARENT_FOLDER_ID = "1AuGCBFxa-wp-SdfYXf_YTgY7wgtYHILo";
 
@@ -217,11 +180,26 @@ async function createDeliveryRelease(session: SessionUser, body: CreateDeliveryP
 
     // Contract entitlements released on this DR. Validated up front so a bad
     // line never leaves a DR behind; the rows are appended after the write.
-    const contractLines = isDraft ? [] : body.contractLines ?? [];
+    // A browser that sent none (e.g. its agreement list never loaded) does not
+    // decide that: the server matches the lines itself.
+    let contractLines = isDraft ? [] : body.contractLines ?? [];
     let contractItems: ContractItem[] = [];
-    if (contractLines.length) {
-      const [contracts, items] = await Promise.all([getContracts(), getContractItems()]);
+    let contracts: Awaited<ReturnType<typeof getContracts>> = [];
+    const matchHere = !contractLines.length && !isDraft && !body.salesOrderId && reference.mode !== "NO_CHARGE";
+    if (contractLines.length || matchHere) {
+      const [agreements, items] = await Promise.all([getContracts(), getContractItems()]);
+      contracts = agreements;
       contractItems = items;
+      if (matchHere) {
+        contractLines = contractLinesForDelivery({
+          companyId: body.companyId,
+          forCompanyId: body.forCompanyId,
+          items: body.items ?? [],
+          contractItems,
+          contracts,
+          today: manilaToday(),
+        });
+      }
       const check = validateContractLines({
         lines: contractLines,
         companyId: body.companyId,
@@ -234,6 +212,21 @@ async function createDeliveryRelease(session: SessionUser, body: CreateDeliveryP
         today: manilaToday(),
       });
       if ("error" in check) return NextResponse.json({ error: check.error }, { status: 422 });
+    }
+    let advanceDates: Map<string, string> | undefined;
+    if (contractLines.some((line) => line.advance)) {
+      const [releases, receipts] = await Promise.all([getContractReleases(), getDeliveryReceipts()]);
+      const plan = planAdvance({
+        lines: contractLines,
+        contractItems,
+        contracts,
+        releases,
+        drStatus: new Map(receipts.map((receipt) => [receipt.drNumber, receipt.status])),
+        date: body.date,
+        today: manilaToday(),
+      });
+      if ("error" in plan) return NextResponse.json({ error: plan.error }, { status: 422 });
+      advanceDates = plan.dates;
     }
 
     let contractReleaseError: string | undefined;
@@ -253,19 +246,18 @@ async function createDeliveryRelease(session: SessionUser, body: CreateDeliveryP
         // (e.g. still pending approval) is decided from the DR status at read time.
         // Written inside the inventory lock so concurrent DRs cannot reuse release ids.
         if (contractLines.length && stock.status !== "draft") {
-          const recorded = await recordContractReleases(saved.drNumber, (lastReleaseId) => buildContractReleaseRows({
+          const recorded = await recordContractReleases({
+            drNumber: saved.drNumber,
             lines: contractLines,
             contractItems,
-            lastReleaseId,
             date: body.date,
             releasedBy: body.preparedBy,
             remarks: body.comments,
-            drNumber: saved.drNumber,
-            periodOf: (frequency) => getPeriodInfo(new Date(body.date + "T00:00:00"), frequency),
-          }), contractLines.length);
+            advanceDates,
+          });
           releasesRecorded = recorded;
-          if (recorded < contractLines.length) {
-            contractReleaseError = `DR #${saved.drNumber} was saved, but it was not counted toward the agreement. Do not release it again; send DR #${saved.drNumber} to an admin.`;
+          if (recorded < releaseRowCount(contractLines)) {
+            contractReleaseError = notCountedMessage(saved.drNumber);
           }
         }
         return saved;

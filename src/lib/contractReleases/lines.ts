@@ -2,6 +2,11 @@ import type { Contract, ContractItem } from "../../types/contract.ts";
 import type { ContractRelease } from "../../types/contract-release.ts";
 import type { ContractLine, DeliveryItem } from "../../types/deliveryReceipt.ts";
 import { effectiveContractStatus } from "../contractStatus.ts";
+import { computeItemLedger } from "./ledger.ts";
+
+/** Release rows these lines produce: one for what is delivered now, one for an advance. */
+export const releaseRowCount = (lines: ContractLine[]): number =>
+  lines.reduce((n, line) => n + (line.quantity > 0 ? 1 : 0) + ((line.advance ?? 0) > 0 ? 1 : 0), 0);
 
 /**
  * Validates the contract entitlements a DR payload claims to release.
@@ -48,7 +53,8 @@ export function validateContractLines(input: {
     if (!sameProduct) return { error: `DR line ${idx + 1} product does not match contract item ${item.id}.` };
 
     const q = line.quantity;
-    if (!Number.isInteger(q) || q < 1 || q > Number(dl.quantity)) {
+    const advance = line.advance ?? 0;
+    if (!Number.isInteger(q) || !Number.isInteger(advance) || q < 0 || advance < 0 || q + advance < 1 || q + advance > Number(dl.quantity)) {
       return { error: `Contract item ${item.id} quantity must be a whole number from 1 to the DR line's quantity (${dl.quantity}).` };
     }
 
@@ -58,6 +64,74 @@ export function validateContractLines(input: {
     agreementId = contract.id;
   }
   return { ok: true };
+}
+
+/**
+ * Dates each advanced item's next period. An advance is dated there, and a
+ * release pays the oldest open period first, so everything owed on the item
+ * must be on this DR; at most one period can be held. Lines must already be validated.
+ */
+export function planAdvance(input: {
+  lines: ContractLine[];
+  contractItems: ContractItem[];
+  contracts: Contract[];
+  releases: ContractRelease[];
+  drStatus: Map<number, string>;
+  /** DR date. */
+  date: string;
+  today: string;
+}): { error: string } | { dates: Map<string, string> } {
+  const dates = new Map<string, string>();
+  for (const id of new Set(input.lines.filter((l) => (l.advance ?? 0) > 0).map((l) => l.contractItemId))) {
+    const item = input.contractItems.find((ci) => ci.id === id)!;
+    const contract = input.contracts.find((c) => c.id === item.contractId)!;
+    const ledger = computeItemLedger(item, contract, input.releases, input.drStatus, input.date);
+    const next = ledger.upcoming[0];
+    if (!next) return { error: `Agreement ${contract.id} has no next period to advance ${item.productCode} for.` };
+    // Backdated: that period is already running, so the delivery is not an advance.
+    if (next <= input.today) return { error: `The next period after this DR date has already started, so ${item.productCode} can't be advanced on it.` };
+    const mine = input.lines.filter((l) => l.contractItemId === id);
+    if (mine.reduce((n, l) => n + l.quantity, 0) < ledger.owedNow) {
+      return { error: `Release all ${ledger.owedNow} owed of ${item.productCode} on this DR before advancing.` };
+    }
+    const room = item.entitledQty - ledger.advancedQty;
+    if (mine.reduce((n, l) => n + (l.advance ?? 0), 0) > room) {
+      return { error: `You can advance at most ${Math.max(0, room)} of ${item.productCode} for the next period.` };
+    }
+    dates.set(id, next);
+  }
+  return { dates };
+}
+
+/**
+ * Entitlements a DR releases when no form picked them (a finalized draft): the
+ * first Active item of the same product on the customer's active agreements for
+ * the same FOR client. One agreement per DR, as on the create form.
+ */
+export function contractLinesForDelivery(input: {
+  companyId: string;
+  forCompanyId?: string;
+  items: DeliveryItem[];
+  contractItems: ContractItem[];
+  contracts: Contract[];
+  today: string;
+}): ContractLine[] {
+  const open = new Set(input.contracts
+    .filter((c) => c.companyId === input.companyId && (c.forCompanyId || "") === (input.forCompanyId || "")
+      && effectiveContractStatus(c, input.today) === "Active")
+    .map((c) => c.id));
+  const candidates = input.contractItems.filter((ci) => ci.status === "Active" && open.has(ci.contractId));
+  let agreementId = "";
+  return input.items.flatMap((dl, deliveryLineIndex) => {
+    const quantity = Number(dl.quantity);
+    if (!dl.productCode || !Number.isInteger(quantity) || quantity < 1) return [];
+    const item = candidates.find((ci) => ci.productId && dl.productId
+      ? ci.productId === dl.productId
+      : ci.productCode.trim().toLowerCase() === dl.productCode.trim().toLowerCase());
+    if (!item || (agreementId && item.contractId !== agreementId)) return [];
+    agreementId = item.contractId;
+    return [{ contractItemId: item.id, quantity, deliveryLineIndex }];
+  });
 }
 
 /**
@@ -72,27 +146,39 @@ export function buildContractReleaseRows(input: {
   releasedBy: string;
   remarks?: string;
   drNumber: number;
-  periodOf: (frequency: string) => { year: number; month: number; quarter: number };
+  /** From planAdvance; needed when a line carries an advance. */
+  advanceDates?: Map<string, string>;
+  periodOf: (frequency: string, date: string) => { year: number; month: number; quarter: number };
 }): ContractRelease[] {
   let n = Number.parseInt(String(input.lastReleaseId).replace(/^REL-/, ""), 10);
   if (!Number.isFinite(n)) n = 0;
-  return input.lines.map((line) => {
+  return input.lines.flatMap((line) => {
     const item = input.contractItems.find((ci) => ci.id === line.contractItemId)!;
-    const period = input.periodOf(item.frequency);
-    return {
-      id: `REL-${String(++n).padStart(4, "0")}`,
-      contractItemId: item.id,
-      contractId: item.contractId,
-      periodYear: period.year,
-      periodMonth: period.month,
-      periodQuarter: period.quarter,
-      frequency: item.frequency,
-      releaseDate: input.date,
-      quantity: line.quantity,
-      releasedBy: input.releasedBy,
-      remarks: input.remarks,
-      status: "Completed",
-      drNumber: input.drNumber,
+    const row = (releaseDate: string, quantity: number, remarks?: string): ContractRelease => {
+      const period = input.periodOf(item.frequency, releaseDate);
+      return {
+        id: `REL-${String(++n).padStart(4, "0")}`,
+        contractItemId: item.id,
+        contractId: item.contractId,
+        periodYear: period.year,
+        periodMonth: period.month,
+        periodQuarter: period.quarter,
+        frequency: item.frequency,
+        releaseDate,
+        quantity,
+        releasedBy: input.releasedBy,
+        remarks,
+        status: "Completed",
+        drNumber: input.drNumber,
+      };
     };
+    const rows: ContractRelease[] = [];
+    if (line.quantity > 0) rows.push(row(input.date, line.quantity, input.remarks));
+    const advance = line.advance ?? 0;
+    if (advance > 0) {
+      const note = `(advance, delivered ${input.date})`;
+      rows.push(row(input.advanceDates!.get(item.id)!, advance, input.remarks ? `${input.remarks} ${note}` : note));
+    }
+    return rows;
   });
 }
