@@ -7,8 +7,21 @@ import {
   getDatabaseSpreadsheetId,
 } from "@/lib/googleSheets";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
+import { dbQuery, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { driveFileId, savePdfFile } from "@/lib/drivePdf";
 
 const PO_PARENT_FOLDER_ID = "1-5k5r_any6YzR88q4rscLwY940-VdWDL";
+
+async function savePdfPg(poNumber: string | number, pdfBase64: string, userId: string) {
+  const key = String(poNumber).trim();
+  const [order] = await dbQuery<{ drive_file_link: string | null }>("select drive_file_link from aic.purchase_orders where po_number = $1", [key]);
+  if (!order) return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  const fileName = `${key.toUpperCase()}.pdf`;
+  const drive = await getDriveUploadClient();
+  const fileLink = await savePdfFile(drive, { fileId: driveFileId(order.drive_file_link), folderId: PO_PARENT_FOLDER_ID, name: fileName, pdf: Buffer.from(pdfBase64, "base64") });
+  await inTransaction(userId, () => txQuery("update aic.purchase_orders set drive_file_link = $2 where po_number = $1", [key, fileLink]));
+  return NextResponse.json({ success: true, fileLink, fileName, message: `Purchase Order saved to Google Drive as ${fileName}` });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -35,6 +48,8 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+
+    if (isPostgresBackend()) return await savePdfPg(body.poNumber, body.pdfBase64, session.userId);
 
     // Resolve the stored file link before uploading, so renamed documents keep their file ID.
     const sheets = await getSheetsClient();

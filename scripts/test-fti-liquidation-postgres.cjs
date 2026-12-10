@@ -370,7 +370,7 @@ run('fti-liquidation-postgres', [
     assert.equal(expenses.count, 2);
     assert.equal(Number(expenses.total), 3.5);
   })],
-  ['FTI PDF queue records pending while processing skips Drive', () => inRolledBack(async () => {
+  ['FTI PDF queue records pending', () => inRolledBack(async () => {
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const controlNo = `test-${randomUUID()}`;
     await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
@@ -379,10 +379,6 @@ run('fti-liquidation-postgres', [
     assert.equal(saved.pdf_status, 'PENDING');
     assert.equal(saved.pdf_retry_at, null);
     assert.equal(saved.pdf_attempts, 0);
-    const result = await ftiPdfJobs.processFTIPdfJobs(1);
-    assert.equal(result.completed, 0);
-    assert.equal(result.failedThisRun, 0);
-    assert.ok(result.pending >= 1);
   })],
   ['liquidation draft creates unique Other records with exact advance', () => inRolledBack(async () => {
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');

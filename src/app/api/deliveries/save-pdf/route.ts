@@ -3,10 +3,39 @@ import { Readable } from "stream";
 import { getDatabaseSpreadsheetId, getDriveUploadClient, getSheetsClient, resolveDriveFolderPath, MONTH_NAMES, escapeDriveQueryValue } from "@/lib/googleSheets";
 import { populateAndExportDeliveryReceiptFormPdf } from "@/lib/deliverySheets";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
-import { inTransaction, isPostgresBackend } from "@/lib/db/postgres";
-import { enqueueSideEffect } from "@/lib/db/outbox";
+import { dbQuery, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { driveFileId, savePdfFile } from "@/lib/drivePdf";
 
 const DR_PARENT_FOLDER_ID = "1AuGCBFxa-wp-SdfYXf_YTgY7wgtYHILo";
+
+/** The Sheets path below names and files the PDF the same way. */
+async function savePdfPg(body: { drNumber: number; companyName: string; deliveryDate?: string; pdfBase64?: string }, userId: string) {
+  const { pdfBase64 } = body;
+  if (typeof pdfBase64 !== "string" || !pdfBase64.startsWith("JVBERi0") || pdfBase64.length > 28_000_000) {
+    return NextResponse.json({ error: "A valid PDF under 20 MB is required." }, { status: 400 });
+  }
+  const drNumber = Number(body.drNumber);
+  const [receipt] = await dbQuery<{ drive_file_link: string | null }>("select drive_file_link from aic.delivery_receipts where dr_number = $1", [drNumber]);
+  if (!receipt) return NextResponse.json({ error: "Document not found." }, { status: 404 });
+
+  const date = body.deliveryDate ? new Date(body.deliveryDate + (body.deliveryDate.length === 10 ? "T00:00:00" : "")) : undefined;
+  const dated = date && !isNaN(date.getTime()) ? date : undefined;
+  const monthYear = dated ? `${String(dated.getMonth() + 1).padStart(2, "0")}-${dated.getFullYear()}` : "";
+  const fileName = `DR-${monthYear}-${drNumber}_${body.companyName.replace(/[/\\?%*:'|"<> ]+/g, "_")}.pdf`;
+
+  const drive = await getDriveUploadClient();
+  let folderId = DR_PARENT_FOLDER_ID;
+  if (dated) {
+    folderId = await resolveDriveFolderPath(drive, DR_PARENT_FOLDER_ID, String(dated.getFullYear()), MONTH_NAMES[dated.getMonth()])
+      .catch((error) => { console.warn("Failed to resolve the year/month folder; saving to the parent folder.", error); return DR_PARENT_FOLDER_ID; });
+  }
+  const fileLink = await savePdfFile(drive, { fileId: driveFileId(receipt.drive_file_link), folderId, name: fileName, pdf: Buffer.from(pdfBase64, "base64") });
+  await inTransaction(userId, async () => {
+    await txQuery("update aic.delivery_receipts set drive_file_link = $2 where dr_number = $1", [drNumber, fileLink]);
+    await txQuery("update aic.outbox set status = 'done', last_error = null where kind = 'dr.pdf' and document_key = $1 and status = 'pending'", [String(drNumber)]);
+  });
+  return NextResponse.json({ success: true, fileLink, fileName, message: `Delivery Receipt saved to Google Drive as ${fileName}` });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,12 +56,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // PostgreSQL: PDFs are exported by the outbox runner after commit; queue (or refresh) this DR's job.
-    if (isPostgresBackend()) {
-      // The browser-rendered PDF travels with the job, so the runner only has to upload it.
-      await inTransaction(session.userId, () => enqueueSideEffect("dr.pdf", String(Number(body.drNumber)), { companyName: body.companyName, deliveryDate: body.deliveryDate, pdfBase64: body.pdfBase64 ?? null }));
-      return NextResponse.json({ pdfStatus: "pending" }, { status: 202 });
-    }
+    if (isPostgresBackend()) return await savePdfPg(body, session.userId);
 
     // Resolve the stored file link before uploading, so renamed documents keep their file ID.
     const sheets = await getSheetsClient();

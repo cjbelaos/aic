@@ -1,11 +1,11 @@
-import { Readable } from "node:stream";
 import { getDatabaseSpreadsheetId, getSheetsClient, getDriveUploadClient } from "@/lib/googleSheets";
 import { withFTIWriteLock, isUncertainFTIWrite } from "@/lib/ftiWriteLock";
 import { ensureFTIWorkflowSchema, type FTIRow } from "@/lib/ftiRecalculation";
 import { getFTIRequestFull, invalidateFTICache } from "@/lib/ftiSheets";
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
 import { renderFTIPdf } from "@/lib/ftiPdf";
-import { isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { savePdfFile } from "@/lib/drivePdf";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 
 const folderId = "1Lzr8kqlrZ94RPVwhVfCgt2H6p5nFORzG";
@@ -46,22 +46,37 @@ export async function queueFTIPdf(controlNo: string) {
   });
 }
 
-export async function processFTIPdfJobs(limit = 3) {
+/** Stores a job's outcome: [pdf status, retry at, attempts], and the new file link when it succeeded. */
+async function recordPdfResult(controlNo: string, index: number, state: [string, string, number], link?: string) {
   if (isPostgresBackend()) {
-    // PostgreSQL: PDF export to Drive moves to the outbox (follow-on).
-    return { completed: 0, failedThisRun: 0, ...await getFTIPdfJobSummary() };
+    await txQuery(
+      `update aic.fti_requests set pdf_status = nullif($2, ''), pdf_retry_at = nullif($3, '')::timestamptz, pdf_attempts = $4,
+         fti_file_link = coalesce($5, fti_file_link) where control_no = $1`,
+      [controlNo, ...state, link ?? null],
+    );
+    return;
   }
+  const sheets = await getSheetsClient();
+  const data = [{ range: `FTIRequests!L${index + 2}:N${index + 2}`, values: [state] as (string | number)[][] }];
+  if (link) data.unshift({ range: `FTIRequests!E${index + 2}`, values: [[link]] });
+  await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: await getDatabaseSpreadsheetId(), requestBody: { valueInputOption: "RAW", data } });
+}
+
+/** One job under the FTI lock. On PostgreSQL the lock is a transaction, which needs an actor even from a cron call. */
+function underLock<T>(work: () => Promise<T>): Promise<T> {
+  return isPostgresBackend() ? inTransaction("system:fti-pdf", () => withFTIWriteLock(work)) : withFTIWriteLock(work);
+}
+
+export async function processFTIPdfJobs(limit = 3) {
   let completed = 0, failed = 0;
   const started = Date.now();
   for (let job = 0; job < limit && Date.now() - started < 30_000; job++) {
-    const processed = await withFTIWriteLock(async () => {
-      await ensureFTIWorkflowSchema();
+    const processed = await underLock(async () => {
+      if (!isPostgresBackend()) await ensureFTIWorkflowSchema();
       const rows = await readRequests();
       const index = rows.findIndex(r => pending(r) && (!r[12] || Date.parse(String(r[12])) <= Date.now()));
       if (index < 0) return false;
       const row = rows[index];
-      const sheets = await getSheetsClient();
-      const spreadsheetId = await getDatabaseSpreadsheetId();
       try {
         const full = await getFTIRequestFull(String(row[0]), true);
         if (!full) throw new Error("Queued FTI no longer exists.");
@@ -74,33 +89,16 @@ export async function processFTIPdfJobs(limit = 3) {
           signature = Buffer.from(image.data as ArrayBuffer);
         }
         const pdf = await renderFTIPdf(full, await getAllMiscellaneous(), signature);
-        let fileId = full.ftiFileLink?.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view(?:\?.*)?$/)?.[1];
+        const fileId = full.ftiFileLink?.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view(?:\?.*)?$/)?.[1];
         if (full.ftiFileLink && !fileId) throw new Error("Unsupported FTI PDF link; cannot safely replace it.");
-        const name = `FTI_${full.controlNo}.pdf`;
-        if (!fileId) {
-          const escapedName = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-          const existing = await drive.files.list({ q: `'${folderId}' in parents and name = '${escapedName}' and trashed = false`, fields: "files(id)" });
-          fileId = existing.data.files?.[0]?.id ?? undefined;
-        }
-        if (fileId) {
-          await drive.files.update({ fileId, media: { mimeType: "application/pdf", body: Readable.from(pdf) } }, { timeout: 15_000 });
-        } else {
-          const created = await drive.files.create({ requestBody: { name, parents: [folderId] }, media: { mimeType: "application/pdf", body: Readable.from(pdf) }, fields: "id" }, { timeout: 15_000, retry: false });
-          fileId = created.data.id ?? undefined;
-          if (!fileId) throw new Error("Drive did not return a PDF file ID.");
-        }
-        await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data: [
-          { range: `FTIRequests!E${index + 2}`, values: [[`https://drive.google.com/file/d/${fileId}/view`]] },
-          { range: `FTIRequests!L${index + 2}:N${index + 2}`, values: [["", "", 0]] },
-        ] } });
+        const link = await savePdfFile(drive, { fileId, folderId, name: `FTI_${full.controlNo}.pdf`, pdf });
+        await recordPdfResult(String(row[0]), index, ["", "", 0], link);
         completed++;
       } catch (error) {
         if (isUncertainFTIWrite(error)) throw error;
         const attempts = (Number(row[13]) || 0) + 1;
         const retryAt = new Date(Date.now() + Math.min(60, 2 ** Math.min(attempts, 6)) * 60_000).toISOString();
-        await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data: [
-          { range: `FTIRequests!L${index + 2}:N${index + 2}`, values: [["FAILED", retryAt, attempts]] },
-        ] } });
+        await recordPdfResult(String(row[0]), index, ["FAILED", retryAt, attempts]);
         failed++;
       } finally { invalidateFTICache(); }
       return true;

@@ -13,7 +13,9 @@ Testing is a trial only: staging DR numbers continue from the live ones, so real
 - **Contracts, contract items and notes are on PostgreSQL** (`test:contract-writes-postgres`). One new rule there: an item with a live release cannot be deleted (set it Inactive).
 - **Drive is blocked** whenever `DATA_BACKEND=postgres` (`protectExistingDriveFiles` in `src/lib/googleSheets.ts`, `test:staging-drive-block`): no update or delete (as before), and new files and copies go only to `STAGING_DRIVE_FOLDER_ID`; unset means uploads are refused. This replaces item 2 below. Chris must set the variable on aic-staging and redeploy.
 - **Cutover checklist for Google:** remove `protectExistingDriveFiles`, lift `protectLiveSheets` for whatever production still writes to Sheets (trackers), set `APP_ENV=production`, and set the Drive folder variables (`DR_SCAN_DRIVE_FOLDER_ID`, `SERVICE_INVOICE_SCAN_DRIVE_FOLDER_ID`, `SALES_INVOICE_SCAN_DRIVE_FOLDER_ID`, `PROFORMA_DRIVE_FOLDER_ID` and the `GOOGLE_DRIVE_*` ones).
-- **Still Sheets-only:** Purchase Order PDF save (errors on staging). Monthly summary and technician earnings read liquidation/FTI figures from Sheets (stale after cutover).
+- **DR, purchase order and FTI PDFs save on Supabase** (`src/lib/drivePdf.ts`, `test:pdf-saves-postgres`). On the test site each save files a new copy in the test folder. DR upload happens in the `save-pdf` request (the browser sends the PDF), not in the outbox. Not yet tried on staging itself.
+- **Also at go-live:** change `driveIsRestricted` with the Drive guard, and undo the two PostgreSQL skips that leave old files behind (`deleteReceiptFile`, `trashReplacedScan`).
+- **Still Sheets-only:** Monthly summary and technician earnings read liquidation/FTI figures from Sheets (stale after cutover).
 
 Done 10 Dec: test-site banner and email block on staging (`isStagingSite()` in `src/lib/staging.ts`). **Cutover must set `APP_ENV=production` on the production project**, or production shows the banner and sends no email. Printed pages carry no test mark. Items 1 and 5 below are done.
 
@@ -25,7 +27,7 @@ Before users test:
 4. **Data.** Staging's newest DR is from 7 Dec. Re-import a fresh snapshot just before testing (steps under "Resume here (paused 2026-11-28)"). This replaces staging data, including test entries.
 5. **Banner.** No test-site notice was found in the UI. Add one so nobody does real work on staging.
 
-Tell testers: DR PDFs are not saved to Drive; Sales Order and invoice trackers are not updated; bulk product rename has not been tried on staging.
+Tell testers: Sales Order and invoice trackers are not updated; bulk product rename has not been tried on staging.
 
 Also confirm:
 

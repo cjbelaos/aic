@@ -23,6 +23,7 @@ const { load } = require('./test-fti-recalculation.cjs');
     '@/lib/ftiRecalculation': { ensureFTIWorkflowSchema: async () => {} },
     '@/lib/ftiSheets': { getFTIRequestFull: async () => ({ controlNo: 'R1', status: row[2], totalAmount: total, ftiFileLink: row[4], details: [] }), invalidateFTICache: () => {} },
     '@/lib/miscellaneousSheets': { getAllMiscellaneous: async () => [] },
+    '@/lib/drivePdf': load('src/lib/drivePdf.ts'),
     '@/lib/ftiPdf': { renderFTIPdf: async full => { rendered.push(full.totalAmount); return Buffer.from('%PDF-fake'); } },
   });
   await api.processFTIPdfJobs(1);

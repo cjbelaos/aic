@@ -269,7 +269,8 @@ export async function getDriveUploadClient(): Promise<drive_v3.Drive> {
  * files, and it signs in to Drive as a real user. It never changes or deletes one, and new files
  * and copies go only to STAGING_DRIVE_FOLDER_ID, whatever folder the caller asked for (several are
  * live folders written into the code). Without that folder, uploading is refused.
- * Production on Supabase must remove this guard (see HANDOFF.md, cutover).
+ * Production on Supabase must remove this guard and change driveIsRestricted in drivePdf.ts
+ * (see HANDOFF.md, cutover).
  * The env vars are read directly so scripts can load this module without the database layer.
  */
 function protectExistingDriveFiles(drive: drive_v3.Drive): drive_v3.Drive {

@@ -92,14 +92,6 @@ run('dr-routes-postgres', [
     assert.equal(gone.status, 200);
     assert.equal((await q('select status from aic.delivery_receipts where dr_number = $1', [promoted.drNumber]))[0].status, 'deleted');
   })],
-  ['save-pdf queues the PDF job with the browser-rendered file', async () => inRolledBack(async () => {
-    const marker = `route-${randomUUID()}`;
-    const created = await (await post(h, body(marker))).json();
-    const res = await h.load('src/app/api/deliveries/save-pdf/route.ts').POST(new Request('http://t/api/deliveries/save-pdf', { method: 'POST', body: JSON.stringify({ drNumber: created.drNumber, companyName: 'X', deliveryDate: '2026-11-28', pdfBase64: 'JVBERi0xLjQK' }) }));
-    assert.equal(res.status, 202);
-    const [job] = await q("select payload->>'pdfBase64' as pdf from aic.outbox where kind = 'dr.pdf' and document_key = $1 and status = 'pending'", [String(created.drNumber)]);
-    assert.equal(job.pdf, 'JVBERi0xLjQK');
-  })],
   // Final review, Important 6: staging must never upload into the production scan folder.
   ['upload-scanned is refused on PostgreSQL until a staging scan folder is configured', async () => {
     delete process.env.DR_SCAN_DRIVE_FOLDER_ID;
