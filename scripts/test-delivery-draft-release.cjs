@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Isolated route regression harness. */
-// A draft DR records no contract release. Finalizing it through Edit (PUT) must.
+// Contract releases the server records itself: finalizing a draft through Edit (PUT),
+// and creating a DR (POST) when the browser sent no contract lines.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,7 +24,7 @@ const contract = { id: 'CTR-1', companyId: 'C1', agreementType: 'Contract', star
 const contractItem = { id: 'CTI-1', contractId: 'CTR-1', productId: 'P-1', productCode: 'FILTER', entitledQty: 1, frequency: 'Monthly', status: 'Active' };
 const line = { productId: 'P-1', productCode: 'FILTER', description: 'Filter', quantity: 1, unit: 'pc' };
 
-async function put({ stored = {}, body = {}, releases = [], appendFails = false }) {
+function setup({ stored = {}, releases = [], appendFails = false }) {
   const rows = [...releases];
   const draft = { drNumber: PLACEHOLDER, status: 'draft', companyId: 'C1', date: '2026-12-01', items: [line], preparedBy: 'Ana', comments: 'PMS', ...stored };
   const mocks = {
@@ -40,7 +41,9 @@ async function put({ stored = {}, body = {}, releases = [], appendFails = false 
         return { decision, result: await write(decision) };
       },
     },
+    '@/lib/productSheets': { getProducts: async () => [] },
     '@/lib/deliverySheets': {
+      processDeliveryReceipt: async (payload) => ({ ...payload, drNumber: 4300 }),
       getDeliveryReceipts: async () => [draft],
       updateDeliveryReceipt: async (drNumber, payload) => {
         const status = payload.status ?? draft.status;
@@ -60,12 +63,26 @@ async function put({ stored = {}, body = {}, releases = [], appendFails = false 
   };
   mocks['@/lib/contractReleases/lines'] = load('src/lib/contractReleases/lines.ts', mocks);
   mocks['@/lib/contractReleases/record'] = load('src/lib/contractReleases/record.ts', mocks);
+  return { mocks, rows, draft, added: () => rows.slice(releases.length) };
+}
+
+async function put({ body = {}, ...options }) {
+  const { mocks, draft, added } = setup(options);
   const route = load('src/app/api/deliveries/[id]/route.ts', mocks);
   const response = await route.PUT(
     new Request('http://test/api', { method: 'PUT', body: JSON.stringify(body) }),
     { params: Promise.resolve({ id: String(draft.drNumber) }) },
   );
-  return { status: response.status, json: await response.json(), added: rows.slice(releases.length) };
+  return { status: response.status, json: await response.json(), added: added() };
+}
+
+const newDr = { companyId: 'C1', date: '2026-12-02', preparedBy: 'Ana', deliveredBy: 'Ben', status: 'printed', items: [line], pdfFormat: 'html' };
+
+async function post(body) {
+  const { mocks, added } = setup({});
+  const route = load('src/app/api/deliveries/route.ts', mocks);
+  const response = await route.POST(new Request('http://test/api', { method: 'POST', body: JSON.stringify({ ...newDr, ...body }) }));
+  return { status: response.status, json: await response.json(), added: added() };
 }
 
 async function main() {
@@ -93,7 +110,22 @@ async function main() {
   assert.equal(r.status, 200);
   assert.match(r.json.contractReleaseError, /not counted/);
 
-  console.log('Delivery draft contract release tests passed.');
+  // Create: a browser that sent no contract lines (agreement not loaded) still counts.
+  for (const contractLines of [undefined, []]) {
+    r = await post({ contractLines });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.deepEqual(r.added.map((x) => [x.contractItemId, x.quantity, x.drNumber]), [['CTI-1', 1, 4300]]);
+    assert.equal(r.json.releasesRecorded, 1);
+  }
+  // Lines the browser did send are used as they are, never doubled.
+  r = await post({ contractLines: [{ contractItemId: 'CTI-1', quantity: 1, deliveryLineIndex: 0 }] });
+  assert.equal(r.added.length, 1);
+  // Drafts, no-charge DRs and other customers still record nothing.
+  assert.equal((await post({ status: 'draft' })).added.length, 0);
+  assert.equal((await post({ referenceMode: 'NO_CHARGE', noChargeReason: 'GIFT' })).added.length, 0);
+  assert.equal((await post({ companyId: 'C2' })).added.length, 0);
+
+  console.log('Delivery contract release tests passed.');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

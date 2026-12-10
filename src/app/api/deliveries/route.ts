@@ -23,7 +23,7 @@ import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { getContracts } from "@/lib/contractSheets";
 import { getContractItems } from "@/lib/contractItemSheets";
-import { validateContractLines } from "@/lib/contractReleases/lines";
+import { contractLinesForDelivery, validateContractLines } from "@/lib/contractReleases/lines";
 import { notCountedMessage, recordContractReleases } from "@/lib/contractReleases/record";
 import { manilaToday } from "@/lib/contractStatus";
 import type { ContractItem } from "@/types/contract";
@@ -166,11 +166,24 @@ export async function POST(request: Request) {
 
     // Contract entitlements released on this DR. Validated up front so a bad
     // line never leaves a DR behind; the rows are appended after the write.
-    const contractLines = isDraft ? [] : body.contractLines ?? [];
+    // A browser that sent none (e.g. its agreement list never loaded) does not
+    // decide that: the server matches the lines itself.
+    let contractLines = isDraft ? [] : body.contractLines ?? [];
     let contractItems: ContractItem[] = [];
-    if (contractLines.length) {
+    const matchHere = !contractLines.length && !isDraft && !body.salesOrderId && reference.mode !== "NO_CHARGE";
+    if (contractLines.length || matchHere) {
       const [contracts, items] = await Promise.all([getContracts(), getContractItems()]);
       contractItems = items;
+      if (matchHere) {
+        contractLines = contractLinesForDelivery({
+          companyId: body.companyId,
+          forCompanyId: body.forCompanyId,
+          items: body.items ?? [],
+          contractItems,
+          contracts,
+          today: manilaToday(),
+        });
+      }
       const check = validateContractLines({
         lines: contractLines,
         companyId: body.companyId,

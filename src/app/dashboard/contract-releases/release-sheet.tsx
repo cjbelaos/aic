@@ -161,7 +161,8 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     lines.forEach((r, index) => {
       if (r.contractItemId) contractLines.push({ contractItemId: r.contractItemId, quantity: r.quantity, deliveryLineIndex: index });
     });
-    if (!contractLines.length && !window.confirm(`None of these items are on ${agreement.contractId}, so this DR won't count toward the agreement. Create it anyway?`)) return;
+    const onAgreement = lines.some((r) => agreement.items.some((item) => item.productCode.toLowerCase() === r.productCode.toLowerCase()));
+    if (!contractLines.length && !onAgreement && !window.confirm(`None of these items are on ${agreement.contractId}, so this DR won't count toward the agreement. Create it anyway?`)) return;
     const payload: CreateDeliveryPayload = {
       companyId: customer.companyId,
       // The agreement's FOR client: strict matching requires it, and it fills "Delivered to".
