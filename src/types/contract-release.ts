@@ -52,6 +52,10 @@ export interface ItemLedger {
   openPeriods: number; // periods with shortfall > 0
   oldestOpen: string; // "YYYY-MM" of oldest open period, "" if none
   extraQty: number;
+  /** Starts of the next two periods after today; [] when none follows. */
+  upcoming: string[];
+  /** Already delivered in advance for upcoming[0]. */
+  advancedQty: number;
 }
 
 export interface BacklogCustomer {

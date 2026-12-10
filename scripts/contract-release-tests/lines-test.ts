@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { buildContractReleaseRows, validateContractLines } from "../../src/lib/contractReleases/lines.ts";
+import { buildContractReleaseRows, planAdvance, releaseRowCount, validateContractLines } from "../../src/lib/contractReleases/lines.ts";
+import type { ContractRelease } from "../../src/types/contract-release.ts";
 import type { Contract, ContractItem } from "../../src/types/contract.ts";
 import type { ContractLine, DeliveryItem } from "../../src/types/deliveryReceipt.ts";
 
@@ -70,4 +71,47 @@ assert.match(err(v([L("CTI-1", 1, 0)], { date: "6/1/2026" })), /date/);
   assert.equal(rows[0].contractId, "CTR-0001"); assert.equal(rows[1].quantity, 1); assert.equal(rows[0].drNumber, 5001);
   assert.equal(rows[0].status, "Completed"); assert.equal(rows[0].periodMonth, 6);
   assert.equal(buildContractReleaseRows({ lines: [L("CTI-1", 1, 0)], contractItems, lastReleaseId: "", date: "2026-06-01", releasedBy: "", drNumber: 1, periodOf: () => ({ year: 2026, month: 6, quarter: 2 }) })[0].id, "REL-0001");
+}
+
+// Advance for the next period.
+{
+  const L2 = (quantity: number, advance: number): ContractLine => ({ contractItemId: "CTI-1", quantity, advance, deliveryLineIndex: 0 });
+  // Validation: the DR line carries both parts; an advance alone is allowed.
+  assert.deepEqual(v([L2(2, 1)]), { ok: true });
+  assert.deepEqual(v([L2(0, 2)]), { ok: true });
+  assert.match(err(v([L2(2, 2)])), /quantity/);
+  assert.match(err(v([L2(0, 0)])), /quantity/);
+  assert.match(err(v([L2(1, -1)])), /quantity/);
+  assert.equal(releaseRowCount([L2(2, 1), L2(0, 1), L2(1, 0)]), 4);
+
+  // CTI-1: 2 a month from 2026-01; tracking starts with September.
+  const paid = ["2026-09-02", "2026-10-02", "2026-11-02"].map((releaseDate, i) =>
+    ({ id: `R${i}`, contractItemId: "CTI-1", contractId: "CTR-0001", releaseDate, quantity: 2, status: "Completed" }) as ContractRelease);
+  const plan = (lines: ContractLine[], releases = paid, extra: { date?: string; today?: string; contracts?: Contract[] } = {}) =>
+    planAdvance({ lines, contractItems, contracts: extra.contracts ?? contracts, releases, drStatus: new Map(), date: extra.date ?? "2026-11-20", today: extra.today ?? "2026-11-20" });
+  const ok = plan([L2(0, 2)]);
+  assert.ok("dates" in ok); assert.equal(ok.dates.get("CTI-1"), "2026-12-01");
+  // Everything owed on the item must be on the same DR.
+  assert.match((plan([L2(1, 2)], paid.slice(0, 2)) as { error: string }).error, /owed/);
+  assert.ok("dates" in plan([L2(2, 2)], paid.slice(0, 2)));
+  // No more than one period, counting what was already advanced.
+  assert.match((plan([L2(0, 3)]) as { error: string }).error, /advance/);
+  const advanced = [...paid, { ...paid[0], id: "R9", releaseDate: "2026-12-01", quantity: 1 }];
+  assert.ok("dates" in plan([L2(0, 1)], advanced));
+  assert.match((plan([L2(0, 2)], advanced) as { error: string }).error, /advance/);
+  assert.match((plan([L2(0, 1), L2(0, 2)]) as { error: string }).error, /advance/);
+  // The agreement ends before the next period.
+  assert.match((plan([L2(0, 1)], paid, { contracts: contracts.map(c => ({ ...c, endDate: "2026-11-30" })) }) as { error: string }).error, /next period/);
+
+  // A backdated DR whose next period has already started cannot carry an advance.
+  assert.match((plan([L2(0, 1)], paid, { today: "2026-12-05" }) as { error: string }).error, /already started/);
+
+  // Two rows: delivered now, and held at the next period's start.
+  const rows = buildContractReleaseRows({
+    lines: [L2(2, 1)], contractItems, lastReleaseId: "REL-0009", date: "2026-11-20", releasedBy: "Ana", remarks: "PMS", drNumber: 7,
+    advanceDates: new Map([["CTI-1", "2026-12-01"]]),
+    periodOf: (_frequency, date) => ({ year: 2026, month: Number(date.slice(5, 7)), quarter: 4 }),
+  });
+  assert.deepEqual(rows.map(r => [r.id, r.releaseDate, r.quantity, r.periodMonth]), [["REL-0010", "2026-11-20", 2, 11], ["REL-0011", "2026-12-01", 1, 12]]);
+  assert.equal(rows[1].remarks, "PMS (advance, delivered 2026-11-20)");
 }

@@ -26,6 +26,8 @@ export interface WarehouseSource {
 export interface ContractLine {
   contractItemId: string;
   quantity: number;
+  /** Extra on the same DR line, delivered early to count for the next period. */
+  advance?: number;
   /** Index into CreateDeliveryPayload.items. */
   deliveryLineIndex: number;
 }

@@ -58,7 +58,7 @@ function setup({ stored = {}, releases = [], appendFails = false }) {
       appendContractReleases: async (added) => { if (!appendFails) rows.push(...added); },
     },
     '@/lib/serviceInvoiceSheets': { regenerateStoredServiceInvoicePdfsForDr: async () => {} },
-    '@/lib/contractStatus': load('src/lib/contractStatus.ts'),
+    '@/lib/contractStatus': { ...load('src/lib/contractStatus.ts'), manilaToday: () => '2026-12-10' },
     '@/lib/utils/contractRelease.utils': load('src/lib/utils/contractRelease.utils.ts'),
   };
   mocks['@/lib/contractReleases/lines'] = load('src/lib/contractReleases/lines.ts', mocks);
@@ -78,8 +78,8 @@ async function put({ body = {}, ...options }) {
 
 const newDr = { companyId: 'C1', date: '2026-12-02', preparedBy: 'Ana', deliveredBy: 'Ben', status: 'printed', items: [line], pdfFormat: 'html' };
 
-async function post(body) {
-  const { mocks, added } = setup({});
+async function post(body, options = {}) {
+  const { mocks, added } = setup(options);
   const route = load('src/app/api/deliveries/route.ts', mocks);
   const response = await route.POST(new Request('http://test/api', { method: 'POST', body: JSON.stringify({ ...newDr, ...body }) }));
   return { status: response.status, json: await response.json(), added: added() };
@@ -124,6 +124,21 @@ async function main() {
   assert.equal((await post({ status: 'draft' })).added.length, 0);
   assert.equal((await post({ referenceMode: 'NO_CHARGE', noChargeReason: 'GIFT' })).added.length, 0);
   assert.equal((await post({ companyId: 'C2' })).added.length, 0);
+
+  // Advance: one DR line, two records, the second held at next month's start.
+  const paid = ['2026-09-02', '2026-10-02', '2026-11-02'].map((releaseDate, i) =>
+    ({ id: `REL-000${i}`, contractItemId: 'CTI-1', contractId: 'CTR-1', releaseDate, quantity: 1, status: 'Completed' }));
+  const advance = { items: [{ ...line, quantity: 2 }], contractLines: [{ contractItemId: 'CTI-1', quantity: 1, advance: 1, deliveryLineIndex: 0 }] };
+  r = await post(advance, { releases: paid });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.deepEqual(r.added.map((x) => [x.releaseDate, x.quantity, x.drNumber]), [['2026-12-02', 1, 4300], ['2027-01-01', 1, 4300]]);
+  assert.equal(r.json.releasesRecorded, 2);
+  assert.equal(r.json.contractReleaseError, undefined);
+  // Older months still owed: refused before any DR is written.
+  r = await post(advance, { releases: paid.slice(0, 1) });
+  assert.equal(r.status, 422, JSON.stringify(r.json));
+  assert.match(r.json.error, /owed/);
+  assert.equal(r.added.length, 0);
 
   console.log('Delivery contract release tests passed.');
 }

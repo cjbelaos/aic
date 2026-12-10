@@ -86,6 +86,11 @@ export function computeItemLedger(
   // Periods that began before release tracking have no records to prove them either way.
   const gen = generatePeriods(item.frequency, cycleStart, isContinuous(contract) ? "" : contract.endDate, today, cycleStart !== contract.startDate)
     .filter((p) => p.periodStart >= RELEASE_TRACKING_START);
+  const upcoming = generatePeriods(item.frequency, cycleStart, isContinuous(contract) ? "" : contract.endDate, `${Number(today.slice(0, 4)) + 3}-12-31`, cycleStart !== contract.startDate)
+    .map((p) => p.periodStart)
+    .filter((start) => start > today && start >= RELEASE_TRACKING_START)
+    .slice(0, 2);
+  let advancedQty = 0;
   const allocated = gen.map(() => 0);
   const relIds = gen.map(() => new Set<string>());
   const firsts: string[] = gen.map(() => "");
@@ -114,7 +119,9 @@ export function computeItemLedger(
       if (!firsts[i] || r.releaseDate < firsts[i]) firsts[i] = r.releaseDate;
       if (!lasts[i] || r.releaseDate > lasts[i]) lasts[i] = r.releaseDate;
     }
-    extraQty += remaining;
+    // Held for the next period (an advance): it pays that period once it starts.
+    if (r.releaseDate === upcoming[0]) advancedQty += remaining;
+    else extraQty += remaining;
   }
 
   const periods: LedgerPeriod[] = gen.map((g, i) => {
@@ -155,6 +162,8 @@ export function computeItemLedger(
     openPeriods: open.length,
     oldestOpen: open.length ? `${open[0].periodYear}-${pad(open[0].periodMonth)}` : "",
     extraQty,
+    upcoming,
+    advancedQty,
   };
 }
 

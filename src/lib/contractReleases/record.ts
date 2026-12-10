@@ -1,5 +1,5 @@
 import { appendContractReleases, generateReleaseId, getContractReleases } from "@/lib/contractReleaseSheets";
-import { buildContractReleaseRows } from "@/lib/contractReleases/lines";
+import { buildContractReleaseRows, releaseRowCount } from "@/lib/contractReleases/lines";
 import { getPeriodInfo } from "@/lib/utils/contractRelease.utils";
 import type { ContractItem } from "@/types/contract";
 import type { ContractLine } from "@/types/deliveryReceipt";
@@ -17,8 +17,10 @@ export async function recordContractReleases(input: {
   date: string;
   releasedBy: string;
   remarks?: string;
+  advanceDates?: Map<string, string>;
 }): Promise<number> {
-  const { drNumber, lines } = input;
+  const { drNumber } = input;
+  const expected = releaseRowCount(input.lines);
   const countFor = async () => (await getContractReleases()).filter((r) => r.drNumber === drNumber && r.status !== "Deleted").length;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
@@ -27,17 +29,17 @@ export async function recordContractReleases(input: {
       await appendContractReleases(buildContractReleaseRows({
         ...input,
         lastReleaseId: `REL-${Number.parseInt(nextId.slice(4), 10) - 1}`,
-        periodOf: (frequency) => getPeriodInfo(new Date(input.date + "T00:00:00"), frequency as ContractItem["frequency"]),
+        periodOf: (frequency, date) => getPeriodInfo(new Date(date + "T00:00:00"), frequency as ContractItem["frequency"]),
       }));
     } catch (e) {
       console.error(`DR ${drNumber} contract release write failed (attempt ${attempt}):`, e);
     }
     try {
       const count = await countFor();
-      if (count >= lines.length) return count;
+      if (count >= expected) return count;
       // Never write twice when some rows already landed: report instead.
       if (count > 0) {
-        console.error(`DR ${drNumber} has ${count} of ${lines.length} contract release rows.`);
+        console.error(`DR ${drNumber} has ${count} of ${expected} contract release rows.`);
         return count;
       }
     } catch (e) {

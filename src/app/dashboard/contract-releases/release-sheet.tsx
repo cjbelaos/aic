@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,7 +31,9 @@ import deliveryService from "@/lib/services/delivery.service";
 import productService from "@/lib/services/product.service";
 import userService from "@/lib/services/user.service";
 import { manilaToday } from "@/lib/contractStatus";
-import type { AgreementLedger, CustomerLedger } from "@/types/contract-release";
+import { releaseRowCount } from "@/lib/contractReleases/lines";
+import { monthLabel } from "./format";
+import type { AgreementLedger, CustomerLedger, ItemLedgerView } from "@/types/contract-release";
 import type {
   ContractLine,
   CreateDeliveryPayload,
@@ -49,6 +52,10 @@ interface Row {
   unit: string;
   owed: number;
   quantity: number;
+  /** Delivered early on the same DR, to count for the next period. */
+  advance: number;
+  /** The agreement item, for its owed and next-period figures; unset on extras. */
+  item?: ItemLedgerView;
   /** Warehouse parts the user chose; unset = all from the default warehouse. */
   sources?: WarehouseSource[];
 }
@@ -61,7 +68,17 @@ interface Props {
   onReleased: (res: DeliveryReceiptResponse) => void;
 }
 
-/** Releases one agreement's owed items on a single printed DR (no Sales Order). */
+/** The period an advance on this DR date would pay; "" when none follows. */
+const nextStart = (item: ItemLedgerView, date: string) =>
+  [...item.periods.map((p) => p.periodStart), ...item.upcoming].find((start) => start > date) ?? "";
+/** How much can still be advanced for that period. */
+const advanceRoom = (item: ItemLedgerView, date: string) => {
+  const next = nextStart(item, date);
+  return next > manilaToday() ? Math.max(0, item.entitledQty - (next === item.upcoming[0] ? item.advancedQty : 0)) : 0;
+};
+const total = (row: Row) => row.quantity + row.advance;
+
+/** Releases one agreement's owed items, and any advance, on a single printed DR (no Sales Order). */
 export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleased }: Props) {
   const warehouses = useActiveWarehouses();
   const [products, setProducts] = useState<Product[]>([]);
@@ -74,7 +91,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
   // The page mounts this sheet per agreement, so the rows start from what is owed.
   const [rows, setRows] = useState<Row[]>(() =>
     agreement.items
-      .filter((item) => item.owedNow > 0)
+      .filter((item) => item.owedNow > 0 || advanceRoom(item, manilaToday()) > 0)
       .map((item) => ({
         key: item.contractItemId,
         contractItemId: item.contractItemId,
@@ -84,6 +101,8 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
         unit: item.unit,
         owed: item.owedNow,
         quantity: item.owedNow,
+        advance: 0,
+        item,
       })),
   );
   const [saving, setSaving] = useState(false);
@@ -112,11 +131,11 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
   const productName = (id: string) => products.find((p) => p.id === id)?.name || rows.find((r) => r.productId === id)?.productName || id;
   const warehouseName = (id: string) => warehouses.find((w) => w.warehouseId === id)?.name || id;
 
-  const partsOf = (r: Row) => syncSingleSource(r.sources, r.quantity, warehouseId);
+  const partsOf = (r: Row) => syncSingleSource(r.sources, total(r), warehouseId);
   // Stock is checked per warehouse part, not per row.
   const stockLines = useMemo(
     () => rows
-      .filter((r) => r.productCode && r.quantity > 0)
+      .filter((r) => r.productCode && total(r) > 0)
       .flatMap((r) => partsOf(r).map((part) => ({ warehouseId: part.warehouseId, productId: productById(r), productCode: r.productCode, quantity: part.quantity }))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, products, warehouseId],
@@ -133,7 +152,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
   const addExtra = () =>
     setRows((rs) => [
       ...rs,
-      { key: `extra-${Date.now()}`, contractItemId: "", productId: "", productCode: "", productName: "", unit: "", owed: 0, quantity: 1 },
+      { key: `extra-${Date.now()}`, contractItemId: "", productId: "", productCode: "", productName: "", unit: "", owed: 0, quantity: 1, advance: 0 },
     ]);
 
   const pickExtraProduct = (key: string, code: string) => {
@@ -147,11 +166,15 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     if (DR_STOCK_DEDUCTION && !warehouseId) return void toast.error("Default warehouse is required.");
     if (!driver) return void toast.error("Delivered by is required.");
     if (!preparedBy.trim()) return void toast.error("Could not find your name for Prepared By. Sign in again.");
-    const lines = rows.filter((r) => r.productCode && r.quantity > 0);
+    const lines = rows.filter((r) => r.productCode && total(r) > 0);
     if (!lines.length) return void toast.error("Add at least one item with a quantity.");
-    if (lines.some((r) => !Number.isInteger(r.quantity))) return void toast.error("Quantities must be whole numbers.");
+    if (lines.some((r) => !Number.isInteger(r.quantity) || !Number.isInteger(r.advance))) return void toast.error("Quantities must be whole numbers.");
+    const short = lines.find((r) => r.advance > 0 && r.quantity < r.owed);
+    if (short) return void toast.error(`Release all ${short.owed} owed of ${short.productName} before advancing.`);
+    const over = lines.find((r) => r.item && r.advance > advanceRoom(r.item, date));
+    if (over) return void toast.error(`You can advance at most ${advanceRoom(over.item!, date)} of ${over.productName}.`);
 
-    if (DR_STOCK_DEDUCTION && !sourcesComplete(lines.map((r) => ({ quantity: r.quantity, sources: partsOf(r) })))) {
+    if (DR_STOCK_DEDUCTION && !sourcesComplete(lines.map((r) => ({ quantity: total(r), sources: partsOf(r) })))) {
       return void toast.error("Warehouse quantities must add up to each line's quantity.");
     }
     const approvalText = approvalPrompt(stock.check, stock.level, warehouseName, productName);
@@ -159,7 +182,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
 
     const contractLines: ContractLine[] = [];
     lines.forEach((r, index) => {
-      if (r.contractItemId) contractLines.push({ contractItemId: r.contractItemId, quantity: r.quantity, deliveryLineIndex: index });
+      if (r.contractItemId) contractLines.push({ contractItemId: r.contractItemId, quantity: r.quantity, ...(r.advance > 0 ? { advance: r.advance } : {}), deliveryLineIndex: index });
     });
     const onAgreement = lines.some((r) => agreement.items.some((item) => item.productCode.toLowerCase() === r.productCode.toLowerCase()));
     if (!contractLines.length && !onAgreement && !window.confirm(`None of these items are on ${agreement.contractId}, so this DR won't count toward the agreement. Create it anyway?`)) return;
@@ -180,7 +203,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
         productCode: r.productCode,
         unit: r.unit || "PC",
         description: r.productName,
-        quantity: r.quantity,
+        quantity: total(r),
         serialNumbers: [],
         sources: partsOf(r),
       })),
@@ -193,7 +216,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     setSaving(true);
     try {
       const res = await deliveryService.createAndPopulateSheet(payload);
-      if (contractLines.length && (res.contractReleaseError || (res.releasesRecorded ?? 0) < contractLines.length)) {
+      if (contractLines.length && (res.contractReleaseError || (res.releasesRecorded ?? 0) < releaseRowCount(contractLines))) {
         setNotCounted({
           res,
           message: res.contractReleaseError || `DR #${res.drNumber} was saved, but it was not counted toward the agreement. Do not release it again; send DR #${res.drNumber} to an admin.`,
@@ -306,14 +329,37 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
                 </div>
                 {r.contractItemId && r.quantity > r.owed && (
                   <p className="text-xs text-amber-600 dark:text-amber-400">
-                    More than owed ({r.owed}). The extra {r.quantity - r.owed} will not pay future periods.
+                    More than owed ({r.owed}). The extra {r.quantity - r.owed} will not pay future periods; use Advance for that.
                   </p>
+                )}
+                {r.item && advanceRoom(r.item, date) > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex min-h-9 items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={r.advance > 0}
+                        onCheckedChange={(checked) => update(r.key, { advance: checked === true ? advanceRoom(r.item!, date) : 0 })}
+                      />
+                      Advance for {monthLabel(nextStart(r.item, date))}
+                    </label>
+                    {r.advance > 0 && (
+                      <Input
+                        type="number"
+                        min={0}
+                        max={advanceRoom(r.item, date)}
+                        step={1}
+                        className="mr-10 w-20"
+                        value={r.advance}
+                        onChange={(e) => update(r.key, { advance: e.target.value === "" ? 0 : Number(e.target.value) })}
+                        aria-label={`Advance quantity for ${r.productName}`}
+                      />
+                    )}
+                  </div>
                 )}
                 {DR_STOCK_DEDUCTION && r.productCode && (
                   <LineSources
                     value={partsOf(r)}
                     onChange={(next) => update(r.key, { sources: storedSources(next, warehouseId) })}
-                    quantity={r.quantity}
+                    quantity={total(r)}
                     warehouses={warehouses}
                     check={stock.check}
                     productId={productById(r)}

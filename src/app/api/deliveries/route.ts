@@ -23,7 +23,8 @@ import { DR_STOCK_DEDUCTION } from "@/lib/inventory/deductionSwitch";
 import { activeWarehouseError, guardedDrWrite, inventoryErrorResponse } from "@/lib/inventory/drGuard";
 import { getContracts } from "@/lib/contractSheets";
 import { getContractItems } from "@/lib/contractItemSheets";
-import { contractLinesForDelivery, validateContractLines } from "@/lib/contractReleases/lines";
+import { contractLinesForDelivery, planAdvance, releaseRowCount, validateContractLines } from "@/lib/contractReleases/lines";
+import { getContractReleases } from "@/lib/contractReleaseSheets";
 import { notCountedMessage, recordContractReleases } from "@/lib/contractReleases/record";
 import { manilaToday } from "@/lib/contractStatus";
 import type { ContractItem } from "@/types/contract";
@@ -170,9 +171,11 @@ export async function POST(request: Request) {
     // decide that: the server matches the lines itself.
     let contractLines = isDraft ? [] : body.contractLines ?? [];
     let contractItems: ContractItem[] = [];
+    let contracts: Awaited<ReturnType<typeof getContracts>> = [];
     const matchHere = !contractLines.length && !isDraft && !body.salesOrderId && reference.mode !== "NO_CHARGE";
     if (contractLines.length || matchHere) {
-      const [contracts, items] = await Promise.all([getContracts(), getContractItems()]);
+      const [agreements, items] = await Promise.all([getContracts(), getContractItems()]);
+      contracts = agreements;
       contractItems = items;
       if (matchHere) {
         contractLines = contractLinesForDelivery({
@@ -196,6 +199,21 @@ export async function POST(request: Request) {
         today: manilaToday(),
       });
       if ("error" in check) return NextResponse.json({ error: check.error }, { status: 422 });
+    }
+    let advanceDates: Map<string, string> | undefined;
+    if (contractLines.some((line) => line.advance)) {
+      const [releases, receipts] = await Promise.all([getContractReleases(), getDeliveryReceipts()]);
+      const plan = planAdvance({
+        lines: contractLines,
+        contractItems,
+        contracts,
+        releases,
+        drStatus: new Map(receipts.map((receipt) => [receipt.drNumber, receipt.status])),
+        date: body.date,
+        today: manilaToday(),
+      });
+      if ("error" in plan) return NextResponse.json({ error: plan.error }, { status: 422 });
+      advanceDates = plan.dates;
     }
 
     let contractReleaseError: string | undefined;
@@ -222,9 +240,10 @@ export async function POST(request: Request) {
             date: body.date,
             releasedBy: body.preparedBy,
             remarks: body.comments,
+            advanceDates,
           });
           releasesRecorded = recorded;
-          if (recorded < contractLines.length) {
+          if (recorded < releaseRowCount(contractLines)) {
             contractReleaseError = notCountedMessage(saved.drNumber);
           }
         }

@@ -82,7 +82,7 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
         <p className="text-sm text-muted-foreground">No active agreements for this customer.</p>
       )}
       {customer.agreements.map((a) => {
-        const owed = a.items.some((i) => i.owedNow > 0);
+        const releasable = a.items.some((i) => i.owedNow > 0 || (i.upcoming.length > 0 && i.advancedQty < i.entitledQty));
         return (
           <Card key={a.contractId} className="min-w-0">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
@@ -96,8 +96,8 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
               <Button
                 size="sm"
                 onClick={() => onRelease(a)}
-                disabled={!owed}
-                title={owed ? undefined : "Nothing owed. Extra releases go through the Delivery Release page."}
+                disabled={!releasable}
+                title={releasable ? undefined : "Nothing owed or left to advance. Extra releases go through the Delivery Release page."}
               >
                 <Truck className="mr-1 h-4 w-4" /> Release…
               </Button>
@@ -124,6 +124,11 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                     )}
                     {item.openPeriods > 1 && (
                       <p className="text-xs text-muted-foreground">catch-up: {item.openPeriods} visits due</p>
+                    )}
+                    {item.advancedQty > 0 && (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                        {item.advancedQty}{item.unit ? ` ${item.unit}` : ""} advanced for {monthLabel(item.upcoming[0])}
+                      </p>
                     )}
                   </div>
                 );
