@@ -15,6 +15,7 @@ import {
 } from "@/lib/serviceInvoiceSheets";
 import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { getCustomers } from "@/lib/companySheets";
+import { billedPartyDetails } from "@/lib/deliveryPrintForm";
 import { resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { getOrderDetail } from "@/lib/salesOrders/service";
 import { getUserById } from "@/lib/userSheets";
@@ -100,10 +101,8 @@ export async function GET(
       (c) => c.companyId === customerId || c.id === customerId,
     );
     const companyName = company?.companyName || customerId;
-    const address = company?.address || "";
-    const tin = company?.tin || "";
-
     const metadata = parseInvoiceMetadata(invRow[19]);
+    const { address, tin } = billedPartyDetails(company, customers, metadata.serviceContext);
     const sourceId = ("salesOrderId" in references ? references.salesOrderId : undefined) || directSalesOrderId;
     let discountData = invoiceDiscountSnapshot(metadata.discountData);
     hydrateInvoiceDiscount(items, discountData);

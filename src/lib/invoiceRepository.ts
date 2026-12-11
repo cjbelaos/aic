@@ -10,6 +10,7 @@ import {
   getDriveUploadClient,
 } from "@/lib/googleSheets";
 import { getCustomers, getCompanies } from "@/lib/companySheets";
+import { billedPartyDetails } from "./deliveryPrintForm";
 import {
   type InvoicePaymentStatus,
   CreateServiceInvoicePayload,
@@ -734,8 +735,7 @@ async function processServiceInvoice(
     if (!company)
       throw new Error(`Customer "${payload.customerId}" not found.`);
     const companyName = company.companyName;
-    const address = company.address || "";
-    const tin = company.tin || "";
+    const { address, tin } = billedPartyDetails(company, customers, serviceContext);
 
     const assignedPic = invoiceKind === "service" || (copyExistingBilling && !payload.assignedPicUserId) ? { assignedPicUserId: "", assignedPicName: "" } : await resolveInvoicePic(payload.assignedPicUserId);
     const createdAt = new Date().toISOString();
@@ -1418,8 +1418,7 @@ async function populateAndExportServiceInvoiceFormPdf(
     (c) => c.companyId === customerId || c.id === customerId,
   );
   const companyName = company?.companyName || customerId;
-  const address = company?.address || "";
-  const tin = company?.tin || "";
+  const { address, tin } = billedPartyDetails(company, customers, parseInvoiceMetadata(invRow[19]).serviceContext);
 
   const preparedBy = await resolvePreparedByTitle(createdBy, preparedByHeader);
 
