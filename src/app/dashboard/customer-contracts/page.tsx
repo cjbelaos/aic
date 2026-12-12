@@ -213,6 +213,7 @@ const EMPTY_FORM: CustomerContractFormState = {
 /* ── Grouped Customer Data Structure for Display ────────── */
 interface GroupedCustomerContract extends ContractWithItems {
   companyName: string; // Denormalized for display
+  forCompanyName?: string; // FOR client's name, shown under the customer
 }
 
 /* ── List display helpers ───────────────────────────────── */
@@ -241,6 +242,7 @@ function ContractClientName({ contract, today }: { contract: GroupedCustomerCont
   return (
     <div className="max-w-64 space-y-1 whitespace-normal">
       <span className="block break-words text-sm font-semibold leading-snug">{contract.companyName}</span>
+      {contract.forCompanyName && <span className="block break-words text-xs text-muted-foreground">FOR: {contract.forCompanyName}</span>}
       {pending && (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
           <FileClock className="size-3.5" aria-hidden />
@@ -328,6 +330,7 @@ export default function CustomerContractsPage() {
     return data.map((contract) => ({
       ...contract,
       companyName: companyMap.get(contract.companyId) || "Unknown",
+      forCompanyName: contract.forCompanyId ? companyMap.get(contract.forCompanyId) || contract.forCompanyId : undefined,
       items: contract.items.filter((item) => item.contractId === contract.id),
     }));
   }, [data, companyMap]);
