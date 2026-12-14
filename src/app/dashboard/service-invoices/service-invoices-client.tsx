@@ -76,6 +76,7 @@ import {
   X,
   Check,
   FileStack,
+  FilePlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
@@ -150,6 +151,15 @@ function FormSection({ title, children }: { title: string; children: React.React
 function FieldError({ id, message }: { id?: string; message?: string }) {
   if (!message) return null;
   return <p id={id} role="alert" data-form-error className="text-sm text-destructive">{message}</p>;
+}
+
+function LoadFailure({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+      Could not load {what}.
+      <Button type="button" variant="outline" size="sm" className="h-7" onClick={onRetry}>Retry</Button>
+    </p>
+  );
 }
 
 const ITEM_GRID = "sm:grid-cols-[minmax(12rem,1fr)_6rem_7rem_7rem_2.25rem]";
@@ -377,6 +387,16 @@ export default function ServiceInvoicesClient({
   const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
   const [refDetailsOpen, setRefDetailsOpen] = useState(false);
   const [replaceConfirm, setReplaceConfirm] = useState<{ message: string; run: () => void | Promise<void> } | null>(null);
+  /** Lookup load failures, with a counter that re-runs the loaders on Retry. */
+  const [preparedByFailed, setPreparedByFailed] = useState(false);
+  const [drOptionsFailed, setDrOptionsFailed] = useState(false);
+  const [soOptionsFailed, setSoOptionsFailed] = useState(false);
+  const [optionsReload, setOptionsReload] = useState(0);
+  /** Edit dialog: inline errors after a failed save, plus a discard guard. */
+  const [editShowErrors, setEditShowErrors] = useState(false);
+  const [editDiscardOpen, setEditDiscardOpen] = useState(false);
+  const editBaseline = useRef("");
+  const editBaselineStage = useRef(0);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
@@ -576,9 +596,9 @@ export default function ServiceInvoicesClient({
     if (viewOnly) return;
     deliveryService
       .getAll()
-      .then((allDrs) => setDrOptions(billableDrOptions(allDrs)))
-      .catch(() => setDrOptions([]));
-  }, [viewOnly]);
+      .then((allDrs) => { setDrOptions(billableDrOptions(allDrs)); setDrOptionsFailed(false); })
+      .catch(() => { setDrOptions([]); setDrOptionsFailed(true); });
+  }, [viewOnly, optionsReload]);
 
   /* Read DR prefill from sessionStorage (set by DR preview modal "Create SI" button) */
   useEffect(() => {
@@ -634,7 +654,7 @@ export default function ServiceInvoicesClient({
         sessionStorage.removeItem(isSales ? "salesInvoicePrefill" : "siPrefill");
         setModalOpen(true);
       } catch {
-        toast.error("Failed to prepare the invoice from the delivery receipt. Please try Create SR again.");
+        toast.error("Failed to prepare the invoice from the delivery receipt. Please try again from the Delivery Receipt.");
       }
     })();
   }, [isSales, viewOnly]);
@@ -676,15 +696,16 @@ export default function ServiceInvoicesClient({
     (async () => {
       try {
         const response = await fetch("/api/auth/me");
-        if (response.ok) {
-          const data = await response.json();
-          setPreparedBy(String(data.result?.fullName || "").trim());
-        }
+        if (!response.ok) throw new Error("profile");
+        const data = await response.json();
+        const name = String(data.result?.fullName || "").trim();
+        setPreparedBy(name);
+        setPreparedByFailed(!name);
       } catch {
-        // Keep the field empty until the user's full name can be resolved.
+        setPreparedByFailed(true);
       }
     })();
-  }, []);
+  }, [optionsReload]);
 
   /* Derived options */
   const customerOptions = useMemo(
@@ -706,9 +727,10 @@ export default function ServiceInvoicesClient({
       setContracts(available);
       setDrSalesOrders(Object.fromEntries(drs.map(d => [String(d.drNumber), d.salesOrderId || ""])));
       setDrCustomers(Object.fromEntries(drs.map(d => [String(d.drNumber), d.companyId])));
-    }).catch(() => toast.error("Failed to load invoice billing options."));
+      setDrOptionsFailed(false);
+    }).catch(() => { setDrOptionsFailed(true); toast.error("Failed to load invoice billing options."); });
     return () => { cancelled = true; };
-  }, [modalOpen, editTarget]);
+  }, [modalOpen, editTarget, optionsReload]);
 
   useEffect(() => {
     if (!isSales || !modalOpen || !linkedSalesOrderId) return;
@@ -822,6 +844,7 @@ export default function ServiceInvoicesClient({
               row.order.orderStatus === "ON_HOLD",
           )
           .map((row) => row.order);
+        setSoOptionsFailed(false);
         setSalesOrderOptions(
           orders.map((order) => ({
             value: order.salesOrderId,
@@ -837,8 +860,9 @@ export default function ServiceInvoicesClient({
       .catch(() => {
         setSalesOrderOptions([]);
         setSalesOrdersById({});
+        setSoOptionsFailed(true);
       });
-  }, [modalOpen, editTarget]);
+  }, [modalOpen, editTarget, optionsReload]);
 
   useEffect(() => {
     if (!linkedSalesOrderId || linkedDrNumber) return;
@@ -1218,82 +1242,6 @@ export default function ServiceInvoicesClient({
               )}
               {!viewOnly && (
                 <>
-                  {canUploadScans && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                    onClick={() => handleUploadClick(row.original.invoiceNo)}
-                    disabled={uploading}
-                    title={`Upload scanned ${invoiceLabel}`}
-                    aria-label={`Upload scanned ${invoiceLabel} ${row.original.invoiceNo}`}
-                  >
-                    {uploading && uploadTarget === row.original.invoiceNo ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Upload className="h-4 w-4" />
-                    )}
-                  </Button>
-                  )}
-                  {!isSales && (row.original.serviceReportId ? (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                      onClick={() =>
-                        router.push(
-                          `/dashboard/service-reports/${row.original.serviceReportId}`,
-                        )
-                      }
-                      title={`View Service Report${reportTypeLabelFor(row.original.serviceReportId)}`}
-                      aria-label={`View Service Report for ${row.original.invoiceNo}`}
-                    >
-                      <FileText className="h-4 w-4" />
-                    </Button>
-                  ) : (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                          disabled={!row.original.assignedTechnicianUserId}
-                          title={
-                            row.original.assignedTechnicianUserId
-                              ? "Create Service Report"
-                              : "Assign a technician before creating a Service Report."
-                          }
-                          aria-label={
-                            row.original.assignedTechnicianUserId
-                              ? `Create Service Report for ${row.original.invoiceNo}`
-                              : "Assign a technician before creating a Service Report."
-                          }
-                        >
-                          <FileText className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() =>
-                            router.push(
-                              `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=GENERAL`,
-                            )
-                          }
-                        >
-                          Create General Service Report
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            router.push(
-                              `/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=WATER_TREATMENT`,
-                            )
-                          }
-                        >
-                          Create Water Treatment System Service Report
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ))}
                   {!locked && (
                     <Button
                       variant="ghost"
@@ -1306,7 +1254,7 @@ export default function ServiceInvoicesClient({
                       <Pencil className="h-4 w-4" />
                     </Button>
                   )}
-                  {((!isSales && row.original.salesOrderId) || !locked) && (
+                  {(canUploadScans || !isSales || !locked) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -1320,6 +1268,47 @@ export default function ServiceInvoicesClient({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        {canUploadScans && (
+                          <DropdownMenuItem
+                            disabled={uploading}
+                            onClick={() => handleUploadClick(row.original.invoiceNo)}
+                          >
+                            {uploading && uploadTarget === row.original.invoiceNo ? (
+                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            ) : (
+                              <Upload className="mr-2 h-4 w-4" />
+                            )}
+                            Upload scanned {invoiceLabel}
+                          </DropdownMenuItem>
+                        )}
+                        {!isSales && (row.original.serviceReportId ? (
+                          <DropdownMenuItem
+                            onClick={() => router.push(`/dashboard/service-reports/${row.original.serviceReportId}`)}
+                          >
+                            <FileText className="mr-2 h-4 w-4" />
+                            View Service Report{reportTypeLabelFor(row.original.serviceReportId)}
+                          </DropdownMenuItem>
+                        ) : (
+                          <>
+                            <DropdownMenuItem
+                              disabled={!row.original.assignedTechnicianUserId}
+                              onClick={() => router.push(`/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=GENERAL`)}
+                            >
+                              <FilePlus className="mr-2 h-4 w-4" />
+                              Create General Service Report
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={!row.original.assignedTechnicianUserId}
+                              onClick={() => router.push(`/dashboard/service-reports/new?invoiceNo=${encodeURIComponent(row.original.invoiceNo)}&type=WATER_TREATMENT`)}
+                            >
+                              <FilePlus className="mr-2 h-4 w-4" />
+                              Create Water Treatment Service Report
+                            </DropdownMenuItem>
+                            {!row.original.assignedTechnicianUserId && (
+                              <p className="px-2 pb-1 text-sm text-muted-foreground">Assign a technician to create a Service Report.</p>
+                            )}
+                          </>
+                        ))}
                         {!isSales && row.original.salesOrderId &&
                           (row.original.manualCompletionStatus === "COMPLETED" ? (
                             <DropdownMenuItem
@@ -1738,7 +1727,7 @@ export default function ServiceInvoicesClient({
         assignedTechnicianUserId: technicianId || undefined,
       };
       await serviceInvoiceService.createAndPopulateSheet(payload);
-      toast.success("Service invoice saved as draft.");
+      toast.success(invoiceLabel + " saved as draft.");
       setModalOpen(false);
       fetchList();
     } catch (err: any) {
@@ -1798,8 +1787,49 @@ export default function ServiceInvoicesClient({
       setEditTechnicianName(editTarget.assignedTechnicianName || "");
       setEditPoNo(editTarget.poNo || "");
       setEditTrNo(editTarget.trNo || "");
+      setEditShowErrors(false);
+      editBaseline.current = "";
+      editBaselineStage.current = 1;
     }
   }, [editTarget]);
+
+  /* Snapshot the freshly loaded edit form so closing can tell whether anything changed. */
+  const editFormKey = JSON.stringify([editDate, editStatus, editLineItems, editDrNumber, editSalesOrderId, editReferenceMode, editBillingMode, editContractId, editManualCategories, editTechnicianId, editAssignedPicUserId, editPoNo, editTrNo, editInvoiceNo, voidReason, editDiscountSettings, editBillingCustomer]);
+  useEffect(() => {
+    if (!editTarget) { editBaselineStage.current = 0; return; }
+    // Stage 1 is the commit that starts loading; stage 2 is the first commit with the loaded values.
+    if (editBaselineStage.current === 1) editBaselineStage.current = 2;
+    else if (editBaselineStage.current === 2) { editBaseline.current = editFormKey; editBaselineStage.current = 3; }
+  });
+  const requestCloseEdit = () => {
+    if (editSubmitting) return;
+    if (editBaselineStage.current === 3 && editFormKey !== editBaseline.current) setEditDiscardOpen(true);
+    else setEditTarget(null);
+  };
+  const validateEdit = () => {
+    const e: Record<string, string> = {};
+    if (editReferenceMode === "SALES_ORDER" && !editDrNumber && !editSalesOrderId) e.salesOrder = "Select a Sales Order or link a Delivery Receipt.";
+    if (editStatus !== "void") {
+      if (editBillingMode === "PMS_CONTRACT" && !editContractId) e.contract = "Select a PMS contract.";
+      if (editBillingMode === "REGULAR" && (isSales || (!editSalesOrderId && !drSalesOrders[editDrNumber])) && !editManualCategories.length) e.category = "Select at least one invoice category.";
+      if (editStatus === "created") {
+        if (editLineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
+        else if (editLineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
+      }
+    } else if (!voidReason.trim()) e.voidReason = "Enter a reason for voiding.";
+    if (isSales && !editAssignedPicUserId) e.pic = "Choose who delivers this invoice.";
+    if (!isSales && editStatus === "created" && !editTechnicianId) e.technician = "Select the service technician before finalizing.";
+    return e;
+  };
+  const editErrors = editShowErrors ? validateEdit() : {};
+  const rejectInvalidEdit = () => {
+    const messages = Object.values(validateEdit());
+    if (!messages.length) return false;
+    setEditShowErrors(true);
+    toast.error(messages.length > 1 ? `${messages[0]} ${messages.length - 1} more to fix.` : messages[0]);
+    requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
+    return true;
+  };
 
   const addEditLineItem = () =>
     setEditLineItems((prev) => [...prev, { ...EMPTY_LINE_ITEM }]);
@@ -1827,21 +1857,8 @@ export default function ServiceInvoicesClient({
   const handleEditSave = async () => {
     if (editDrLoading) { toast.error("Wait for DR items to load."); return; }
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
-    if (isSales && !editAssignedPicUserId) { toast.error("Assigned PIC is required for invoice delivery."); return; }
-    if (!isSales && editStatus === "created" && !editTechnicianId) { toast.error("Service Technician is required before finalizing."); return; }
     if (!editTarget) return;
-    if (
-      editReferenceMode === "SALES_ORDER" &&
-      !editDrNumber &&
-      !editSalesOrderId
-    ) {
-      toast.error("Select a Sales Order or link a Delivery Report.");
-      return;
-    }
-    if (editStatus !== "void") {
-      if (editBillingMode === "PMS_CONTRACT" && !editContractId) { toast.error("Select a PMS contract."); return; }
-      if (editBillingMode === "REGULAR" && (isSales || (!editSalesOrderId && !drSalesOrders[editDrNumber])) && !editManualCategories.length) { toast.error("Select an invoice category before saving."); return; }
-    }
+    if (rejectInvalidEdit()) return;
     setEditSubmitting(true);
     try {
       const payload = {
@@ -2515,6 +2532,7 @@ export default function ServiceInvoicesClient({
                 }}
               />
               <FieldError id="err-reference" message={createErrors.reference} />
+              <p className="text-sm text-muted-foreground">Choose Legacy SO / TR Number to type the reference yourself instead of linking a Sales Order.</p>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2542,6 +2560,7 @@ export default function ServiceInvoicesClient({
                     options={billingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (serviceBranch?.companyId || selectedCustomer) && !drSalesOrders[option.value]) : drOptions}
                     placeholder="Select Delivery Receipt"
                   />
+                  {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
                 </div>
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2568,6 +2587,7 @@ export default function ServiceInvoicesClient({
                           : "Not needed for legacy SO / TR number"
                     }
                   />
+                  {soOptionsFailed && <LoadFailure what="Sales Orders" onRetry={() => setOptionsReload((n) => n + 1)} />}
                   <FieldError id="err-salesOrder" message={createErrors.salesOrder} />
                 </div>
               </div>
@@ -2761,6 +2781,7 @@ export default function ServiceInvoicesClient({
                     className="bg-muted"
                     placeholder="Auto-filled from your profile"
                   />
+                  {preparedByFailed && <LoadFailure what="your name from your profile" onRetry={() => setOptionsReload((n) => n + 1)} />}
                   <FieldError id="err-preparedBy" message={createErrors.preparedBy} />
                 </div>
                 {isSales && (
@@ -2826,6 +2847,18 @@ export default function ServiceInvoicesClient({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={editDiscardOpen} onOpenChange={setEditDiscardOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
+            <AlertDialogDescription>The edits to {invoiceLabel.toLowerCase()} #{editTarget?.invoiceNo} will be lost.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setEditDiscardOpen(false); setEditTarget(null); }}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={pendingCustomer !== null} onOpenChange={(open) => { if (!open) setPendingCustomer(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -2855,13 +2888,9 @@ export default function ServiceInvoicesClient({
       {/* Edit Invoice Dialog */}
       <Dialog
         open={!!editTarget}
-        onOpenChange={(v) => !v && setEditTarget(null)}
+        onOpenChange={(v) => !v && requestCloseEdit()}
       >
-        <DialogContent
-          className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto"
-          onInteractOutside={(e) => e.preventDefault()}
-          onPointerDownOutside={(e) => e.preventDefault()}
-        >
+        <DialogContent className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               Edit {invoiceLabel} #{editTarget?.invoiceNo}
@@ -2950,6 +2979,7 @@ export default function ServiceInvoicesClient({
                   options={editBillingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (editServiceBranch?.companyId || editTarget?.customerId) && !drSalesOrders[option.value]) : drOptions}
                   placeholder="Select Delivery Receipt"
                 />
+                {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -2986,6 +3016,8 @@ export default function ServiceInvoicesClient({
                         : "Not needed for legacy SO / TR number"
                   }
                 />
+                {soOptionsFailed && <LoadFailure what="Sales Orders" onRetry={() => setOptionsReload((n) => n + 1)} />}
+                <FieldError id="err-edit-salesOrder" message={editErrors.salesOrder} />
               </div>
               </div>
             </FormSection>
@@ -3027,6 +3059,7 @@ export default function ServiceInvoicesClient({
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                {editTarget?.paymentStatus !== "unpaid" && <p className="text-sm text-muted-foreground">Void is unavailable once a payment is recorded.</p>}
               </div>
             </div>
 
@@ -3036,8 +3069,10 @@ export default function ServiceInvoicesClient({
                 <Textarea
                   id="void-reason"
                   value={voidReason}
+                  aria-invalid={!!editErrors.voidReason || undefined}
                   onChange={(event) => setVoidReason(event.target.value)}
                 />
+                <FieldError id="err-edit-voidReason" message={editErrors.voidReason} />
               </div>
             )}
             </FormSection>
@@ -3077,6 +3112,8 @@ export default function ServiceInvoicesClient({
                 setEditDiscountSettings(defaultDiscount());
               }}
             />
+            <FieldError id="err-edit-contract" message={editErrors.contract} />
+            <FieldError id="err-edit-category" message={editErrors.category} />
             {/* Items Section */}
             <div className="space-y-2">
               {correctedCopySource && editStatus === "draft" && invoiceItemsDiffer(editLineItems, correctedCopySource.items) && (
@@ -3112,7 +3149,9 @@ export default function ServiceInvoicesClient({
                 showPackage={!isSales && !!editTarget?.serviceContext}
                 onUpdate={updateEditLineItem}
                 onRemove={removeEditLineItem}
+                showErrors={editShowErrors}
               />
+              <FieldError id="err-edit-items" message={editErrors.items} />
               {editLineItems.length > 0 && editTarget && (
                 <InvoiceItemsTally
                   invoiceKind={invoiceKind}
@@ -3178,6 +3217,7 @@ export default function ServiceInvoicesClient({
               {isSales && <div className="space-y-1.5">
                 <Label>Assigned PIC *</Label>
                 <SearchableSelect value={editAssignedPicUserId} onValueChange={setEditAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
+                <FieldError id="err-edit-pic" message={editErrors.pic} />
                 <p className="text-sm text-muted-foreground">Responsible for delivering this invoice to the client.</p>
                 {deliveryUsersError && <p role="alert" className="text-sm text-destructive">{deliveryUsersError}</p>}
               </div>}
@@ -3213,6 +3253,7 @@ export default function ServiceInvoicesClient({
                     Delivered by (DR #{editDrNumber}): {editDrDeliveredByName || "—"}
                   </p>
                 )}
+                <FieldError id="err-edit-technician" message={editErrors.technician} />
                 {editTarget?.serviceReportId && editTechnicianId !== (editTarget.assignedTechnicianUserId || "") && (
                   <p role="alert" className="text-sm text-amber-600 dark:text-amber-400">
                     Service Report {editTarget.serviceReportId} is linked. Its &ldquo;Attended by&rdquo; keeps the technician who filled it in.
@@ -3228,19 +3269,17 @@ export default function ServiceInvoicesClient({
             </FormSection>
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 border-t bg-background px-6 py-4">
             <Button
               variant="outline"
-              onClick={() => setEditTarget(null)}
+              onClick={requestCloseEdit}
               disabled={editSubmitting}
             >
               Cancel
             </Button>
             <Button
               onClick={handleEditSave}
-              disabled={
-                editSubmitting || (editStatus === "void" && !voidReason.trim())
-              }
+              disabled={editSubmitting}
             >
               {editSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
