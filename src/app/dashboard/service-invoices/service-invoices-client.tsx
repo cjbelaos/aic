@@ -2340,9 +2340,7 @@ export default function ServiceInvoicesClient({
     <>
       <div className="space-y-6 min-w-0">
         <DocumentRegisterHeader
-          eyebrow="Invoice management"
           title={`${invoiceLabel}s`}
-          description="Review invoices, scanned copies, and payment status."
           loading={loading}
           actions={viewOnly ? undefined : (
             <div className="flex flex-wrap gap-2">

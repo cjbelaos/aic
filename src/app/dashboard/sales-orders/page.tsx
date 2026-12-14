@@ -142,7 +142,7 @@ export default function SalesOrdersPage(): React.ReactNode {
 
   return (
     <div className="p-3 sm:p-6 space-y-6 min-w-0">
-      <DocumentRegisterHeader eyebrow="Sales management" title={view === "services" ? "Services / Repair Orders" : "Sales Orders"} description="Create, deliver, and track customer orders from one register." loading={loading} actions={<Button onClick={() => router.push("/dashboard/sales-orders/new")}><Plus className="mr-2 h-4 w-4" />Create Order</Button>} cards={["all", ...ORDER_STATUSES].map(item => ({ label: item === "all" ? "Total" : item.replaceAll("_", " ").toLowerCase().replace(/^./, char => char.toUpperCase()), count: matchingRows.filter(row => item === "all" || row.order.orderStatus === item).length, selected: status === item, onClick: () => setStatus(item) }))} />
+      <DocumentRegisterHeader title={view === "services" ? "Services / Repair Orders" : "Sales Orders"} loading={loading} actions={<Button onClick={() => router.push("/dashboard/sales-orders/new")}><Plus className="mr-2 h-4 w-4" />Create Order</Button>} cards={["all", ...ORDER_STATUSES].map(item => ({ label: item === "all" ? "Total" : item.replaceAll("_", " ").toLowerCase().replace(/^./, char => char.toUpperCase()), count: matchingRows.filter(row => item === "all" || row.order.orderStatus === item).length, selected: status === item, onClick: () => setStatus(item) }))} />
 
       {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p> : null}
 

@@ -44,6 +44,15 @@
         ],
         "createdAt": "2026-12-02T08:49:11.997Z",
         "reason": "Claude: the only faint text is the intentional SAMPLE watermark on a demo slip"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "src/components/fti-print-document.tsx"
+        ],
+        "createdAt": "2026-12-14T14:36:17.151Z",
+        "reason": "Printed FTI header; user confirmed print outcomes must not change"
       }
     ]
   }

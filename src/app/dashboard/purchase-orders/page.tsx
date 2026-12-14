@@ -563,7 +563,7 @@ export default function PurchaseOrderPage() {
             return (
               <div className="flex flex-col text-xs">
                 <span className="text-foreground">{dateStr}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {timeStr}
                 </span>
               </div>
@@ -1117,7 +1117,7 @@ export default function PurchaseOrderPage() {
   return (
     <>
       <div className="p-3 sm:p-6 space-y-6 min-w-0">
-        <DocumentRegisterHeader eyebrow="Purchase management" title="Purchase Orders" description="Review supplier orders and manage documents." loading={loading} actions={<Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />Create New</Button>} cards={["all", ...Array.from(new Set(["draft", "created", "printed", "approved", "completed", "cancelled", ...orders.map(order => order.status || "created")]))].map(status => ({ label: status === "all" ? "Total" : status.charAt(0).toUpperCase() + status.slice(1), count: orders.filter(order => matchesDocumentSearch(registerSearch, [order.poNumber, order.date, order.supplierName, order.totalAmount, order.preparedBy, order.status]) && (status === "all" || (order.status || "created") === status)).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
+        <DocumentRegisterHeader title="Purchase Orders" loading={loading} actions={<Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />Create New</Button>} cards={["all", ...Array.from(new Set(["draft", "created", "printed", "approved", "completed", "cancelled", ...orders.map(order => order.status || "created")]))].map(status => ({ label: status === "all" ? "Total" : status.charAt(0).toUpperCase() + status.slice(1), count: orders.filter(order => matchesDocumentSearch(registerSearch, [order.poNumber, order.date, order.supplierName, order.totalAmount, order.preparedBy, order.status]) && (status === "all" || (order.status || "created") === status)).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
         <EntityTable
           mobileLayout={{ primary: ["poNumber", "supplierName", "status", "date", "itemCount", "totalAmount"], labels: { poNumber: "PO number", supplierName: "Supplier", status: "Status", date: "Order date", itemCount: "Items", totalAmount: "Total amount", preparedBy: "Prepared by", lastUpdated: "Last updated", actions: "Actions" } }}
           title="Purchase Orders"

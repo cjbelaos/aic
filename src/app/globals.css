@@ -292,3 +292,50 @@
 @media (prefers-reduced-motion: reduce) {
   .login-rise, .login-rise-late, .login-glow { animation: none; }
 }
+
+/* Compact desktop scale for the whole app (approved: 9px body, 8px secondary).
+   Change these numbers to make the app larger or smaller. Phones keep the default sizes. */
+@media screen and (min-width: 768px) {
+  :root {
+    --spacing: 0.175rem;
+    --text-xs: 8px;
+    --text-sm: 9px;
+    --text-base: 10px;
+    --text-lg: 11px;
+    --text-xl: 13px;
+    --text-2xl: 15px;
+    --text-3xl: 19px;
+    --text-4xl: 23px;
+  }
+  body { font-size: var(--text-sm); }
+}
+
+/* Printed and PDF documents keep the default sizes. Add print-scale to any new print root,
+   and give it an explicit text size: otherwise it inherits the compact page text. */
+@media screen and (min-width: 768px) {
+  :is(.print-scale, .liquidation-document) {
+    --spacing: 0.25rem;
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 1.875rem;
+    --text-4xl: 2.25rem;
+  }
+}
+
+/* Delivery Receipts register: fixed column widths and two compact lines per row. */
+@media screen and (min-width: 768px) {
+  .dr-register { margin-block: -8px; }
+  .dr-register td button[data-size], .dr-register td button[aria-haspopup="menu"] { height: 18px; }
+  .dr-register td button[aria-haspopup="menu"] { width: 18px; }
+  .dr-register td .serial-tags { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .dr-register td .serial-tags > * { flex-shrink: 0; }
+  .dr-register td .serial-tags > :first-child { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dr-register table { table-layout: fixed; }
+  .dr-register th { white-space: normal; }
+  .dr-register :is(th, td) { padding: 3px 6px; }
+  .dr-register td { white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+}

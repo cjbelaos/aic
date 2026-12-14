@@ -159,16 +159,16 @@ return (
                 Your login depends on Google credentials. If logging in fails
                 on localhost (for example “Invalid credentials” with the right
                 password), the{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   GOOGLE_REFRESH_TOKEN
                 </code>{" "}
                 in{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   .env.local
                 </code>{" "}
                 may be stale or the dev server is running an old route
                 definition — restart it with{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   npm run dev
                 </code>
                 .
@@ -232,15 +232,15 @@ return (
               </div>
               <p className="text-xs text-slate-500">
                 Copy this token and set it as{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   GOOGLE_REFRESH_TOKEN
                 </code>{" "}
                 in your{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   .env.local
                 </code>{" "}
                 file, then restart{" "}
-                <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">
+                <code className="rounded bg-slate-100 px-1 font-mono text-xs">
                   npm run dev
                 </code>
                 .

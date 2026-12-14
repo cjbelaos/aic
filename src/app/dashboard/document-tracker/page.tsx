@@ -671,7 +671,7 @@ export default function DocumentTrackerPage() {
             <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
             <span>{String(getValue() ?? "—")}</span>
             {row.original.assigneeType === "external" && (
-              <Badge variant="secondary" className="text-[10px]">External</Badge>
+              <Badge variant="secondary" className="text-xs">External</Badge>
             )}
           </div>
         ),

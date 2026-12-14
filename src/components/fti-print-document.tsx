@@ -131,7 +131,7 @@ export default function FTIPrintDocument({
   return (
     <div
       id={id}
-      className="bg-white text-black p-8 rounded border space-y-4 text-xs select-none min-w-[850px] mx-auto shadow-sm"
+      className="print-scale bg-white text-black p-8 rounded border space-y-4 text-xs select-none min-w-[850px] mx-auto shadow-sm"
       style={{ fontFamily: "Arial, sans-serif" }}
     >
       {/* ── Elegant Header with Logo ── */}

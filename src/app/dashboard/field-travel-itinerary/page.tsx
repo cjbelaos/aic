@@ -2399,7 +2399,7 @@ export default function FieldTravelItineraryPage() {
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Group</Label>
+                                <Label className="text-xs">Group</Label>
                                 <SearchableSelect
                                   value={seg.group}
                                   onValueChange={(v) => {
@@ -2434,7 +2434,7 @@ export default function FieldTravelItineraryPage() {
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Entry</Label>
+                                <Label className="text-xs">Entry</Label>
                                 <SearchableSelect
                                   value={seg.entry}
                                   onValueChange={(v) => {
@@ -2458,7 +2458,7 @@ export default function FieldTravelItineraryPage() {
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Exit</Label>
+                                <Label className="text-xs">Exit</Label>
                                 <SearchableSelect
                                   value={seg.exit}
                                   onValueChange={(v) => {

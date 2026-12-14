@@ -628,9 +628,7 @@ function CompaniesPageInner() {
   return (
     <>
       <DocumentRegisterHeader
-        eyebrow="Company management"
         title="Companies"
-        description="Manage customers, suppliers, and company contacts."
         loading={loading}
         actions={<Button onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Create New</Button>}
         cards={([

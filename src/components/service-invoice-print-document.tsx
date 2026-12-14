@@ -361,7 +361,7 @@ export default function ServiceInvoicePrintDocument({
         position: "relative",
         boxSizing: "border-box",
       }}
-      className="relative bg-white text-black mx-auto"
+      className="print-scale text-sm relative bg-white text-black mx-auto"
     >
       {totals.discount > 0 && <div style={{ position: "absolute", left: MARGIN_LEFT, top: 882, width: 240, fontSize: 12, fontWeight: 700, lineHeight: "14px" }}>
         <div>Subtotal: PHP {formatNumber(subtotalAmount)}</div>

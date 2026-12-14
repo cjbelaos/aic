@@ -972,7 +972,7 @@ export default function QuotationsPage() {
   return (
     <>
       <div className="p-3 sm:p-6 space-y-6 min-w-0">
-      <DocumentRegisterHeader eyebrow="Quotation management" title="Quotations" description="Review quotations and manage printable documents." loading={loading} actions={<Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
+      <DocumentRegisterHeader title="Quotations" loading={loading} actions={<Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
       {printableModal}
       {historyModal}
       <EntityTable

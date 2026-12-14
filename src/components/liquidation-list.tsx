@@ -867,7 +867,7 @@ export function LiquidationList() {
                           <TableCell className="text-xs">
                             {item.description}
                             {(item.siNumber || item.orNumber) && (
-                              <span className="block text-[10px] text-muted-foreground">
+                              <span className="block text-xs text-muted-foreground">
                                 {item.siNumber
                                   ? `SI: ${item.siNumber}`
                                   : `OR: ${item.orNumber}`}
@@ -893,11 +893,11 @@ export function LiquidationList() {
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <span className="text-[10px] text-blue-600 underline">
+                              <span className="text-xs text-blue-600 underline">
                                 View
                               </span>
                             ) : (
-                              <span className="text-[10px] text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 —
                               </span>
                             )}

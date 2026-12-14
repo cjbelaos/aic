@@ -122,9 +122,7 @@ export default function PurchaseRequestsPage() {
     <>
       <div className="min-w-0 space-y-4 p-3 sm:p-6">
         <DocumentRegisterHeader
-          eyebrow="Purchase management"
           title="Purchase Requests"
-          description="Items technicians need for confirmed sales orders."
           loading={loading}
           actions={<Button onClick={() => { setEditing(null); setFormOpen(true); }}><Plus className="mr-2 h-4 w-4" />New request</Button>}
           cards={(["all", ...STATUS_ORDER] as const).map((s) => ({

@@ -45,6 +45,9 @@ import {
 
 export { ArrowUpDown };
 
+/** Optional per-column classes for the desktop table (width, visibility). */
+type ColumnMeta = { className?: string } | undefined;
+
 interface EntityTableProps<TData> {
   title: string;
   hideMobileTitle?: boolean;
@@ -410,7 +413,7 @@ export function EntityTable<TData>({
                     const canSort = sortableHeaders && !header.isPlaceholder && header.column.getCanSort();
                     const direction = canSort ? header.column.getIsSorted() : false;
                     return (
-                      <TableHead key={header.id} className="font-semibold" aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : undefined}>
+                      <TableHead key={header.id} className={cn("font-semibold", (header.column.columnDef.meta as ColumnMeta)?.className)} aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : undefined}>
                         {canSort ? (
                           <Button type="button" variant="ghost" size="sm" className="h-auto gap-1.5 whitespace-normal px-0 py-2 text-left font-semibold" onClick={() => header.column.toggleSorting()}>
                             {label}
@@ -441,7 +444,7 @@ export function EntityTable<TData>({
                     className={`${onRowClick ? "cursor-pointer" : ""} ${getRowClassName?.(row.original) ?? ""}`}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
+                      <TableCell key={cell.id} className={(cell.column.columnDef.meta as ColumnMeta)?.className}>
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext(),

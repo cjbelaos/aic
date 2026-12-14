@@ -805,15 +805,15 @@ export default function DeliveryReleasePage() {
     const linkedHref = `/dashboard/service-invoices?viewDR=${receipt.drNumber}`;
     const linkedLabel = inline ? `${linked.length} linked` : "View linked invoices";
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={`flex flex-wrap items-center ${inline ? "gap-1" : "gap-2"}`}>
         {inline && active.map(invoice => <Badge key={invoice.invoiceNo} variant="secondary">{invoice.invoiceNo}</Badge>)}
         {inline && inactive.map(invoice => <Badge key={invoice.invoiceNo} variant="outline">{invoice.invoiceNo} — {invoice.status}</Badge>)}
         {linked.length > 0 && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
         {(!inline || active.length === 0) && canCreateInvoice(receipt) && (
-          <Button variant="outline" size="sm" onClick={() => {
+          <Button variant="outline" size="sm" aria-label={inline ? `Create Service Invoice for DR ${receipt.drNumber}` : undefined} title={inline ? "Create Service Invoice" : undefined} onClick={() => {
             sessionStorage.setItem("siPrefill", JSON.stringify({ drNumber: receipt.drNumber, companyName: receipt.companyName }));
             router.push("/dashboard/service-invoices");
-          }}>{active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
+          }}>{inline ? "+ Invoice" : active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
         )}
       </div>
     );
@@ -824,9 +824,11 @@ export default function DeliveryReleasePage() {
     () => [
       {
         accessorKey: "drNumber",
+        meta: { className: "w-[7%]" },
         header: ({ column }) => (
           <Button
             variant="ghost"
+            className="h-auto px-0"
             onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
           >
             DR No.
@@ -847,12 +849,14 @@ export default function DeliveryReleasePage() {
       {
         accessorKey: "date",
         header: "Date",
+        meta: { className: "w-[12%]" },
         cell: ({ row }) => {
           const raw = String(row.original.date ?? "");
           const d = new Date(raw + (raw.length === 10 ? "T00:00:00" : ""));
           const deliveredBy = String(row.original.deliveredBy ?? "").trim();
+          const updated = getReceiptActivityTime(row.original);
           return (
-            <div className="flex flex-col">
+            <div className="flex flex-col" title={updated ? `Last updated ${new Date(updated).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}` : undefined}>
               <span>{Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })}</span>
               {deliveredBy && <span className="text-xs text-muted-foreground">by {deliveredBy}</span>}
             </div>
@@ -862,21 +866,22 @@ export default function DeliveryReleasePage() {
       {
         accessorKey: "companyName",
         header: "Customer",
+        meta: { className: "w-[21%]" },
+        cell: ({ row }) => <div className="line-clamp-2" title={row.original.companyName}>{row.original.companyName}</div>,
       },
       {
         id: "reference",
         accessorFn: (row) => deliveryReferenceDisplay(row),
         header: "Reference and invoices",
+        meta: { className: "w-[17%]" },
         cell: ({ row }) => {
           const reference = deliveryReferenceDisplay(row.original);
           return (
-            <div className="flex flex-col items-start gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               {reference ? (
-                <div className="flex flex-col text-xs">
-                  <span className="font-medium tabular-nums break-words">{reference}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {deliveryReferenceKindLabel(row.original)}
-                  </span>
+                <div className="max-w-full truncate" title={`${reference} · ${deliveryReferenceKindLabel(row.original)}`}>
+                  <span className="font-medium tabular-nums">{reference}</span>{" "}
+                  <span className="text-xs text-muted-foreground">{deliveryReferenceKindLabel(row.original)}</span>
                 </div>
               ) : (
                 <span className="text-muted-foreground italic">Unlinked</span>
@@ -889,25 +894,28 @@ export default function DeliveryReleasePage() {
       {
         id: "itemCount",
         header: "Items",
+        meta: { className: "w-[23%]" },
         cell: ({ row }) => (
           <DeliveryItemSummary
+            onMore={() => setViewItemsTarget(row.original)}
             items={row.original.items ?? []}
             date={row.original.date}
             status={row.original.status}
             requiresSerial={lineRequiresSerial}
             nameFor={(item) => item.description?.trim() || productNameByCode[item.productCode] || item.productCode}
-            limit={3}
+            limit={1}
           />
         ),
       },
       {
         accessorKey: "status",
         header: "Status",
+        meta: { className: "w-[10%]" },
         cell: ({ row }) => {
           const status = String(row.original.status || "created");
           const config = receiptStatuses[status as keyof typeof receiptStatuses];
           return (
-            <div className="flex flex-col items-start gap-1.5">
+            <div className="flex flex-col items-start gap-0.5">
               <Badge variant={config?.variant ?? "outline"}>{config?.label ?? status}</Badge>
               {row.original.scannedFileLink ? (
                 <Badge asChild variant="secondary">
@@ -926,6 +934,8 @@ export default function DeliveryReleasePage() {
       {
         id: "lastUpdated",
         accessorFn: getReceiptActivityTime,
+        // Desktop shows this as a hover detail on Date; phones keep the field.
+        meta: { className: "hidden" },
         header: ({ column }) => (
           <Button
             variant="ghost"
@@ -959,7 +969,7 @@ export default function DeliveryReleasePage() {
             return (
               <div className="flex flex-col text-xs">
                 <span className="text-foreground">{dateStr}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {timeStr}
                 </span>
               </div>
@@ -972,6 +982,7 @@ export default function DeliveryReleasePage() {
       {
         id: "actions",
         header: "Actions",
+        meta: { className: "w-[10%]" },
         cell: ({ row }) => {
           const receipt = row.original;
           const locked = ["completed", "deleted", "cancelled"].includes(receipt.status);
@@ -979,15 +990,15 @@ export default function DeliveryReleasePage() {
           const draft = receipt.status === "draft";
           const uploadAllowed = canUploadScans && receipt.drNumber > 0 && !draft;
           return (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
               {draft ? (
-                <Button variant="outline" size="sm" onClick={() => openEdit(receipt)}>Resume draft</Button>
+                <Button variant="outline" size="sm" aria-label="Resume draft" onClick={() => openEdit(receipt)}>Resume</Button>
               ) : held ? (
-                <Button variant="outline" size="sm" onClick={() => openEdit(receipt)}>Review receipt</Button>
+                <Button variant="outline" size="sm" onClick={() => openEdit(receipt)}>Review</Button>
               ) : (
-                <Button variant="outline" size="sm" disabled={previewingDr !== null} onClick={() => void openPreview(receipt)}>
+                <Button variant="outline" size="sm" disabled={previewingDr !== null} aria-label={`Open receipt DR ${receipt.drNumber}`} onClick={() => void openPreview(receipt)}>
                   {previewingDr === receipt.drNumber && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Open receipt
+                  Open
                 </Button>
               )}
               <DropdownMenu>
@@ -1630,11 +1641,9 @@ export default function DeliveryReleasePage() {
         upload={deliveryService.uploadScanned}
         onSaved={fetchList}
       />
-      <div className="space-y-6 min-w-0">
+      <div className="dr-register space-y-3 min-w-0">
         <DocumentRegisterHeader
-          eyebrow="Delivery management"
           title="Delivery Receipts"
-          description="Review delivery receipts, signed scans, and linked invoices."
           loading={loading && receipts.length === 0}
           actions={<div className="flex flex-wrap gap-2">
             {canUploadScans && <Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button>}
@@ -1678,7 +1687,7 @@ export default function DeliveryReleasePage() {
                 </span>
                 <Select value={assignedToFilter} onValueChange={setAssignedToFilter}>
                   <SelectTrigger
-                    className="h-8 w-full sm:w-[200px]"
+                    className="h-8 w-full sm:w-[150px]"
                     aria-label="Delivered by"
                   >
                     <SelectValue placeholder="Everyone" />
@@ -1703,7 +1712,7 @@ export default function DeliveryReleasePage() {
                   disabled={!siLookup}
                 >
                   <SelectTrigger
-                    className="h-8 w-full sm:w-[200px]"
+                    className="h-8 w-full sm:w-[150px]"
                     aria-label="Filter delivery receipts by linked document type"
                   >
                     <SelectValue placeholder="Any invoice link" />
