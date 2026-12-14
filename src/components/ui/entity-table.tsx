@@ -54,6 +54,7 @@ interface EntityTableProps<TData> {
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
+  searchFirst?: boolean;
   sortableHeaders?: boolean;
   belowToolbar?: React.ReactNode;
   hideTransferButtons?: boolean;
@@ -92,6 +93,7 @@ export function EntityTable<TData>({
   searchValue,
   onSearchChange,
   searchPlaceholder,
+  searchFirst = false,
   sortableHeaders = false,
   belowToolbar,
   hideTransferButtons = false,
@@ -268,6 +270,20 @@ export function EntityTable<TData>({
     }
   };
 
+  const searchInput = !hideSearch && <Input
+    aria-label={searchPlaceholder ?? `Search ${title}`}
+    placeholder={searchPlaceholder ?? "Search..."}
+    value={searchValue ?? globalFilter}
+    onChange={(e) => {
+      if (onSearchChange) onSearchChange(e.target.value);
+      else setGlobalFilter(e.target.value);
+      if (pagination.pageIndex !== 0) {
+        setPagination((p) => ({ ...p, pageIndex: 0 }));
+      }
+    }}
+    className={cn("h-8 w-full", searchPlaceholder ? "sm:w-[270px]" : "sm:w-[220px]")}
+  />;
+
   return (
     <div className="space-y-4 min-w-0" data-mobile-list={!!mobileLayout}>
       {/* Header row */}
@@ -289,8 +305,8 @@ export function EntityTable<TData>({
       {/* Card */}
       <div className="rounded-md border bg-card p-4 space-y-4 overflow-hidden flex flex-col">
         {/* Toolbar */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          {/* Left */}
+        <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", searchFirst && "sm:flex-wrap")}>
+          {searchFirst && searchInput}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">
               Show
@@ -357,20 +373,7 @@ export function EntityTable<TData>({
             </>}
           </div>
 
-          {/* Right: search */}
-          {!hideSearch && <Input
-            aria-label={searchPlaceholder ?? `Search ${title}`}
-            placeholder={searchPlaceholder ?? "Search..."}
-            value={searchValue ?? globalFilter}
-            onChange={(e) => {
-              if (onSearchChange) onSearchChange(e.target.value);
-              else setGlobalFilter(e.target.value);
-              if (pagination.pageIndex !== 0) {
-                setPagination((p) => ({ ...p, pageIndex: 0 }));
-              }
-            }}
-            className={cn("h-8 w-full", searchPlaceholder ? "sm:w-[270px]" : "sm:w-[220px]")}
-          />}
+          {!searchFirst && searchInput}
         </div>
 
         {belowToolbar}

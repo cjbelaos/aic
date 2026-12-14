@@ -253,7 +253,7 @@ export default function DocumentTrackerPage() {
             label: `SR #${sr.invoiceNo} — ${sr.companyName || ""}`,
           }));
 
-        const salesOptions: DocumentOption[] = sales.filter(invoice => !handedOverNumbers.has(`sales_invoice:${invoice.invoiceNo}`) && !["deleted", "cancelled", "void", "draft"].includes(invoice.status)).map(invoice => ({ value: `sales_${invoice.invoiceNo}`, documentType: "sales_invoice", documentNumber: invoice.invoiceNo, customerName: invoice.companyName, date: invoice.date, label: `Sales Invoice #${invoice.invoiceNo} ? ${invoice.companyName}` }));
+        const salesOptions: DocumentOption[] = sales.filter(invoice => !handedOverNumbers.has(`sales_invoice:${invoice.invoiceNo}`) && !["deleted", "cancelled", "void", "draft"].includes(invoice.status)).map(invoice => ({ value: `sales_${invoice.invoiceNo}`, documentType: "sales_invoice", documentNumber: invoice.invoiceNo, customerName: invoice.companyName, date: invoice.date, label: `Sales Invoice #${invoice.invoiceNo} — ${invoice.companyName}` }));
         setDocumentOptions([...drOptions, ...srOptions, ...salesOptions]);
       }
     } catch (error) {

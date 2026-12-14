@@ -60,6 +60,10 @@ export async function POST(req: NextRequest) {
     if (!receipt) {
       return NextResponse.json({ error: `DR ${drNumber} not found.` }, { status: 404 });
     }
+    const expectedScan = formData.get("expectedScan");
+    if (typeof expectedScan === "string" && expectedScan !== (receipt.scannedFileLink || "")) {
+      return NextResponse.json({ error: "The signed scan changed. Refresh the register and review the current copy before uploading." }, { status: 409 });
+    }
 
     // Before anything is uploaded: a sheet that can't hold the link must not leave a Drive file behind.
     await ensureDeliveryReceiptScanColumns();

@@ -81,6 +81,7 @@ function errorMessage(error: unknown) {
 }
 
 export function BulkScanUploadDialog({
+  confirmDiscard = false,
   open,
   onOpenChange,
   profile,
@@ -91,6 +92,7 @@ export function BulkScanUploadDialog({
   upload,
   onSaved,
 }: {
+  confirmDiscard?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** How this document type's number is read and its pages named. */
@@ -101,12 +103,13 @@ export function BulkScanUploadDialog({
   numberLabel: string;
   /** Records the pages are matched against, keyed by document number. */
   records: Map<string, BatchInvoiceInfo>;
-  upload: (number: string, file: File) => Promise<{ fileLink: string; trackerWarning?: string; statusWarning?: string }>;
+  upload: (number: string, file: File, expectedScan?: string) => Promise<{ fileLink: string; trackerWarning?: string; statusWarning?: string }>;
   onSaved: () => void;
 }) {
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [progress, setProgress] = useState<{ file: number; files: number; done: number; total: number } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const filesRef = useRef(new Map<number, LoadedFile>());
   const nextFileIdRef = useRef(1);
   const mountedRef = useRef(true);
@@ -167,6 +170,10 @@ export function BulkScanUploadDialog({
 
   const handleOpenChange = (next: boolean) => {
     if (saving || reading) return; // keep the dialog open while work is running
+    if (!next && confirmDiscard && rows.some(row => !row.skipped && row.saveState !== "saved")) {
+      setDiscardOpen(true);
+      return;
+    }
     if (!next) reset();
     onOpenChange(next);
   };
@@ -236,7 +243,7 @@ export function BulkScanUploadDialog({
     const invoiceNo = row.invoiceNo.trim();
     updateRow(index, { saveState: "saving", error: undefined });
     try {
-      const result = await upload(invoiceNo, await extractPage(row.pageIndex, invoiceNo));
+      const result = await upload(invoiceNo, await extractPage(row.pageIndex, invoiceNo), invoiceInfo.get(invoiceNo)?.scanLink);
       const warning = [result.statusWarning, result.trackerWarning].filter(Boolean).join(" ");
       updateRow(index, { saveState: "saved", warning: warning || undefined });
       return true;
@@ -254,7 +261,8 @@ export function BulkScanUploadDialog({
     const failed = indexes.length - saved;
     if (failed) toast.error(`${saved} scan${saved === 1 ? "" : "s"} saved, ${failed} failed.`);
     else toast.success(`${saved} scan${saved === 1 ? "" : "s"} saved.`);
-    if (saved) onSaved();
+    // Refresh even when every row failed, so a conflicting scan shows up and needs Replace ticked again.
+    onSaved();
   };
 
   return (
@@ -431,6 +439,22 @@ export function BulkScanUploadDialog({
             </Button>
           </div>
         </DialogFooter>
+        <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Discard unsaved scan matches?</DialogTitle>
+              <DialogDescription>Saved scans stay attached. You will need to match the remaining pages again.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDiscardOpen(false)}>Keep matching</Button>
+              <Button variant="destructive" onClick={() => {
+                setDiscardOpen(false);
+                reset();
+                onOpenChange(false);
+              }}>Discard matches</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   );

@@ -97,7 +97,7 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                 size="sm"
                 onClick={() => onRelease(a)}
                 disabled={!releasable}
-                title={releasable ? undefined : "Nothing owed or left to advance. Extra releases go through the Delivery Release page."}
+                title={releasable ? undefined : "Nothing owed or left to advance. Extra releases go through the Delivery Receipts page."}
               >
                 <Truck className="mr-1 h-4 w-4" /> Release…
               </Button>

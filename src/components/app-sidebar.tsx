@@ -276,7 +276,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
         { href: "/dashboard/customer-contracts", label: "Customer Contracts", icon: FileSignature },
     ] },
     { label: "Sales & Collections", items: [
-        { href: "/dashboard/delivery-releases", label: "Delivery Release", icon: Truck },
+        { href: "/dashboard/delivery-releases", label: "Delivery Receipts", icon: Truck },
         { href: "/dashboard/service-invoices", label: "Service Invoices", icon: Receipt },
         { href: "/dashboard/sales-invoices", label: "Sales Invoices", icon: Receipt },
         { href: "/dashboard/proforma-invoices", label: "Proforma Invoices", icon: FileText },

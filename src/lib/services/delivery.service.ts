@@ -12,15 +12,17 @@ import { UpdateDeliveryPayload } from "@/lib/deliverySheets";
 const API_BASE_URL = "/api/deliveries";
 
 const deliveryService = {
-  getAll: async (): Promise<DeliveryReceiptSummary[]> => {
+  getAll: async ({ throwOnError = false } = {}): Promise<DeliveryReceiptSummary[]> => {
     try {
       const response = await axios.get<DeliveryReceiptSummary[]>(API_BASE_URL);
-      return Array.isArray(response.data) ? response.data : [];
+      if (!Array.isArray(response.data)) throw new Error("Invalid delivery receipt list.");
+      return response.data;
     } catch (error) {
       console.error(
         "Failed to fetch delivery receipts in service layer:",
         error,
       );
+      if (throwOnError) throw error;
       return [];
     }
   },
@@ -43,7 +45,7 @@ const deliveryService = {
         API_BASE_URL,
         { ...payload, pdfFormat: "html" },
       );
-      if (payload.status !== "draft") {
+      if (response.data.drNumber > 0 && ["created", "printed", "completed"].includes(response.data.status)) {
         try {
           const { generateDeliveryReceiptPdfBase64 } = await import("@/lib/deliveryReceiptPdf");
           const pdfBase64 = await generateDeliveryReceiptPdfBase64(response.data);
@@ -159,10 +161,12 @@ const deliveryService = {
   uploadScanned: async (
     drNumber: string,
     file: File,
+    expectedScan?: string,
   ): Promise<{ fileLink: string; fileName: string; trackerWarning?: string; statusWarning?: string }> => {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("drNumber", drNumber);
+    if (expectedScan !== undefined) formData.append("expectedScan", expectedScan);
     const response = await axios.post(`${API_BASE_URL}/upload-scanned`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });
