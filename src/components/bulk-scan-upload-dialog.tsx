@@ -314,17 +314,17 @@ export function BulkScanUploadDialog({
                           <img src={row.thumbnailUrl} alt={`Page ${row.pageIndex + 1}`} className="h-20 w-auto rounded border" />
                         </a>
                       </td>
-                      <td className="p-2">
+                      <td className="min-w-64 p-2">
                         <div className="flex items-center gap-2">
                           {/* eslint-disable-next-line @next/next/no-img-element -- local blob preview */}
-                          <img src={row.numberCropUrl} alt="Invoice number on the scan" className="h-10 w-auto rounded border bg-white" />
+                          <img src={row.numberCropUrl} alt="Invoice number on the scan" className="h-10 w-auto max-w-32 shrink rounded border bg-white object-contain" />
                           <Input
                             value={row.invoiceNo}
                             onChange={(event) => updateRow(index, { invoiceNo: event.target.value.replace(/\D/g, ""), uncertain: false })}
                             disabled={locked}
                             inputMode="numeric"
                             aria-label={`${numberLabel} for page ${row.pageIndex + 1} of ${row.fileName}`}
-                            className="h-8 w-24 tabular-nums"
+                            className="h-8 w-28 min-w-28 shrink-0 tabular-nums"
                           />
                         </div>
                       </td>
