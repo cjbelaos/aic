@@ -288,7 +288,7 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
     {mode === "PMS_CONTRACT" ? <>
       <Label>PMS contract *</Label>
       <SearchableSelect value={contractId} onValueChange={onContractChange} disabled={!customerId} options={options.map(c => ({ value: c.id, label: `${c.id}${c.description ? ` — ${c.description}` : ""} — ₱${Number(c.monthlyServiceFee).toLocaleString("en-PH")} / ${c.serviceFeeFrequency === "Quarterly" ? "quarter" : "month"}` }))} placeholder="Select PMS contract" />
-      {contractId && <Button type="button" variant="ghost" size="sm" className="h-6 px-0 text-xs" onClick={() => onContractChange("")}>Clear contract</Button>}
+      {contractId && <Button type="button" variant="ghost" size="sm" className="h-8 px-1 text-sm" onClick={() => onContractChange("")}>Clear contract</Button>}
       {!options.length && <p className="text-sm text-muted-foreground">No active contract with a service fee is available for this customer.</p>}
       {quarters && <div className="space-y-1.5 pt-1">
         <Label>Billing period</Label>
@@ -400,6 +400,11 @@ export default function ServiceInvoicesClient({
   const editBaseline = useRef("");
   const editBaselineStage = useRef(0);
   const [invoiceNo, setInvoiceNo] = useState("");
+  /** The next number after the highest saved one. Offered as a button, never filled in. */
+  const [suggestedInvoiceNo, setSuggestedInvoiceNo] = useState("");
+  const [listFailed, setListFailed] = useState(false);
+  const createBaseline = useRef("");
+  const createBaselineStage = useRef(0);
   const [selectedCustomer, setSelectedCustomer] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
     new Date().toISOString().split("T")[0],
@@ -537,8 +542,10 @@ export default function ServiceInvoicesClient({
     try {
       const data = await serviceInvoiceService.getAll();
       setInvoices(data);
+      setListFailed(false);
     } catch (err) {
       console.error("Error loading service invoices:", err);
+      setListFailed(true);
       toast.error("Failed to load service invoices.");
     } finally {
       setLoading(false);
@@ -976,7 +983,7 @@ export default function ServiceInvoicesClient({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 px-1 text-xs"
+                className="h-9 px-2 text-sm"
                 onClick={() => {
                   setPaymentTarget(row.original);
                   setPaymentValue(row.original.paymentStatus ?? "unpaid");
@@ -1521,7 +1528,8 @@ export default function ServiceInvoicesClient({
   /* Create modal handlers */
   const openCreateModal = useCallback(() => {
     // Service invoices default to the highest saved number + 1 (still editable).
-    setInvoiceNo(isSales ? "" : suggestNextInvoiceNo(invoices.map((i) => i.invoiceNo)));
+    setInvoiceNo("");
+    setSuggestedInvoiceNo(isSales ? "" : suggestNextInvoiceNo(invoices.map((i) => i.invoiceNo)));
     setSelectedCustomer("");
     setInvoiceDate(new Date().toISOString().split("T")[0]);
     setOrderItemsError("");
@@ -1542,6 +1550,7 @@ export default function ServiceInvoicesClient({
     setCreateCategories([]);
     setShowErrors(null);
     setRefDetailsOpen(false);
+    createBaselineStage.current = 1;
     setModalOpen(true);
   }, [isSales, invoices]);
 
@@ -1574,9 +1583,17 @@ export default function ServiceInvoicesClient({
     requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
     return true;
   };
-  const createDirty = !!(selectedCustomer || lineItems.length || linkedDrNumber || linkedSalesOrderId || referenceMode || poNo || trNo || createCategories.length);
+  const createFormKey = JSON.stringify([invoiceNo, selectedCustomer, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
+  useEffect(() => {
+    if (!modalOpen) { createBaselineStage.current = 0; return; }
+    // openCreateModal sets every field in one batch, so the first commit with the dialog open is the clean form.
+    if (createBaselineStage.current === 1) { createBaseline.current = createFormKey; createBaselineStage.current = 3; }
+  });
   const requestCloseCreate = () => {
     if (drafting || printing) return;
+    const createDirty = createBaselineStage.current === 3
+      ? createFormKey !== createBaseline.current
+      : !!(selectedCustomer || lineItems.length || linkedDrNumber || linkedSalesOrderId || referenceMode || poNo || trNo || createCategories.length);
     if (createDirty) setDiscardOpen(true);
     else setModalOpen(false);
   };
@@ -2179,6 +2196,11 @@ export default function ServiceInvoicesClient({
               onChange={setFilterPayments}
             />
           </div>
+          </div>
+        </div>
+        <details role="group" aria-label="More filters" open={!!(createdFrom || createdTo || filterDateFrom || filterDateTo || filterMonth || filterScanned.length)} className="space-y-3">
+          <summary className="cursor-pointer text-sm font-medium">More filters: scanned copy and dates</summary>
+          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
           <div>
             <Label>Scanned copy</Label>
             <FilterMultiSelect
@@ -2191,11 +2213,7 @@ export default function ServiceInvoicesClient({
               onChange={setFilterScanned}
             />
           </div>
-          </div>
-        </div>
-        <details role="group" aria-label="When" open={!!(createdFrom || createdTo || filterDateFrom || filterDateTo || filterMonth)} className="space-y-3">
-          <summary className="cursor-pointer text-sm font-medium">When: invoice and creation dates</summary>
-          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
+
           <div>
             <Label htmlFor="invoice-filter-from">Invoice date from</Label>
             <DatePickerInput
@@ -2402,6 +2420,9 @@ export default function ServiceInvoicesClient({
               </div>
             )}
 
+            {listFailed && !loading && (
+              <LoadFailure what={`${invoiceLabel.toLowerCase()}s`} onRetry={() => { setLoading(true); void fetchList(); }} />
+            )}
             <EntityTable
               title={`${invoiceLabel}s`}
               columns={columns}
@@ -2542,7 +2563,7 @@ export default function ServiceInvoicesClient({
                   <div className="flex items-center justify-between gap-2">
                     <Label id="lbl-dr-create">Linked DR (optional)</Label>
                     {linkedDrNumber && (
-                      <Button type="button" variant="ghost" size="sm" className="h-auto px-1" onClick={() => setLinkedDrNumber("")}>
+                      <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={() => setLinkedDrNumber("")}>
                         Remove DR
                       </Button>
                     )}
@@ -2574,7 +2595,7 @@ export default function ServiceInvoicesClient({
                       {referenceMode === "SALES_ORDER" && <span className="text-destructive">*</span>}
                     </Label>
                     {linkedSalesOrderId && !linkedDrNumber && (
-                      <Button type="button" variant="ghost" size="sm" className="h-auto px-1" onClick={() => setLinkedSalesOrderId("")}>
+                      <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={() => setLinkedSalesOrderId("")}>
                         Remove Sales Order
                       </Button>
                     )}
@@ -2617,6 +2638,11 @@ export default function ServiceInvoicesClient({
                     onChange={(e) => setInvoiceNo(e.target.value)}
                     placeholder="From the paper invoice"
                   />
+                  {!invoiceNo.trim() && suggestedInvoiceNo && (
+                    <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 px-2" onClick={() => setInvoiceNo(suggestedInvoiceNo)}>
+                      Use #{suggestedInvoiceNo}
+                    </Button>
+                  )}
                   <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
                 </div>
                 <div className="space-y-1.5 md:col-span-6">
@@ -2731,6 +2757,19 @@ export default function ServiceInvoicesClient({
                     discountSettings={discountSettings}
                   />
                 )}
+                <div className="space-y-1.5">
+                  <Label>Overall discount</Label>
+                  <InvoiceDiscountEditor invoiceKind={invoiceKind}
+                    orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId : undefined}
+                    items={lineItems}
+                    value={discountSettings}
+                    onChange={setDiscountSettings}
+                    onSelectLine={(index, salesOrderItemId) =>
+                      setLineItems((rows) => rows.map((row, i) => (i === index ? { ...row, salesOrderItemId } : row)))
+                    }
+                  />
+                </div>
+
               </div>
             </FormSection>
 
@@ -2750,21 +2789,9 @@ export default function ServiceInvoicesClient({
                       onClick={() => setRefDetailsOpen((open) => !open)}
                     >
                       <ChevronDown className={`mr-1 h-4 w-4 transition-transform ${refExpanded ? "" : "-rotate-90"}`} />
-                      Reference details: discount, PO and TR numbers
+                      Reference details: PO and TR numbers
                     </Button>
                     <div id="create-reference-details" hidden={!refExpanded} className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div className="space-y-1.5 md:col-span-2">
-                        <Label>Overall discount</Label>
-                        <InvoiceDiscountEditor invoiceKind={invoiceKind}
-                          orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId : undefined}
-                          items={lineItems}
-                          value={discountSettings}
-                          onChange={setDiscountSettings}
-                          onSelectLine={(index, salesOrderItemId) =>
-                            setLineItems((rows) => rows.map((row, i) => (i === index ? { ...row, salesOrderItemId } : row)))
-                          }
-                        />
-                      </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="create-po-no">PO Number</Label>
                         <Input
@@ -2865,7 +2892,7 @@ export default function ServiceInvoicesClient({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setDiscardOpen(false); setModalOpen(false); }}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { setDiscardOpen(false); setModalOpen(false); }}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2877,7 +2904,7 @@ export default function ServiceInvoicesClient({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setEditDiscardOpen(false); setEditTarget(null); }}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { setEditDiscardOpen(false); setEditTarget(null); }}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2889,7 +2916,7 @@ export default function ServiceInvoicesClient({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep invoice</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setVoidConfirmOpen(false); void handleEditSave(true); }}>Void invoice</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { setVoidConfirmOpen(false); void handleEditSave(true); }}>Void invoice</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -3162,6 +3189,7 @@ export default function ServiceInvoicesClient({
                   setEditContractId(id);
                   setEditLineItems([item]);
                 } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                if (JSON.stringify(editDiscountSettings) !== JSON.stringify(defaultDiscount())) toast.info("Discount cleared because the contract changed.");
                 setEditDiscountSettings(defaultDiscount());
               }}
             />
@@ -3214,10 +3242,6 @@ export default function ServiceInvoicesClient({
                   invoiceNo={editTarget.invoiceNo}
                 />
               )}
-            </div>
-            </FormSection>
-            <FormSection title="References and delivery">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="space-y-2">
                 <Label>Overall discount</Label>
                 <InvoiceDiscountEditor invoiceKind={invoiceKind}
@@ -3238,6 +3262,11 @@ export default function ServiceInvoicesClient({
                   }
                 />
               </div>
+
+            </div>
+            </FormSection>
+            <FormSection title="References and delivery">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
 
               <div className="space-y-1.5">
                 <Label>PO Number</Label>
