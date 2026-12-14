@@ -47,3 +47,7 @@ next-env.d.ts
 /build-log.txt
 /task_progress.md
 /tsc-out.txt
+
+# Impeccable skill copy (installed per machine)
+/.claude/skills/impeccable/
+/.claude/agents/impeccable-*.md

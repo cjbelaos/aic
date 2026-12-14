@@ -1,0 +1,50 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-11-25T14:16:18.610Z",
+        "reason": "Claude: Arial is the web-safe font stack in an HTML email body (src/lib/recommendedBy.ts), where custom fonts don't load in mail clients"
+      },
+      {
+        "rule": "all-caps-body",
+        "value": "*",
+        "files": [
+          "tmp/invoice-print-check/si-1773.html"
+        ],
+        "createdAt": "2026-11-27T02:10:00.067Z",
+        "reason": "Claude triage: generated test fixture of a printed invoice; uppercase item descriptions are the customer's invoice data, not UI copy"
+      },
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "tmp/proforma-print-check/proforma.html"
+        ],
+        "createdAt": "2026-11-28T02:43:09.343Z",
+        "reason": "Claude's call: generated A4 print preview written by test-proforma-invoices.cjs; text is sized for paper (12px = 9pt), so screen text-size minimums don't apply. Print sizes reviewed separately with the user."
+      },
+      {
+        "rule": "undersized-ui-text",
+        "value": "*",
+        "files": [
+          "tmp/proforma-print-check/proforma.html"
+        ],
+        "createdAt": "2026-11-28T02:43:09.492Z",
+        "reason": "Claude's call: generated A4 print preview written by test-proforma-invoices.cjs; text is sized for paper (12px = 9pt), so screen text-size minimums don't apply. Print sizes reviewed separately with the user."
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "output/sample-stock-release-ace-bohol.html"
+        ],
+        "createdAt": "2026-12-02T08:49:11.997Z",
+        "reason": "Claude: the only faint text is the intentional SAMPLE watermark on a demo slip"
+      }
+    ]
+  }
+}
