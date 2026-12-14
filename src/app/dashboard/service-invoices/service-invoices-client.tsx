@@ -387,6 +387,8 @@ export default function ServiceInvoicesClient({
   const [showErrors, setShowErrors] = useState<"draft" | "final" | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
+  const [editPendingCustomer, setEditPendingCustomer] = useState<string | null>(null);
+  const [finalizeOpen, setFinalizeOpen] = useState(false);
   const [refDetailsOpen, setRefDetailsOpen] = useState(false);
   const [replaceConfirm, setReplaceConfirm] = useState<{ title?: string; message: string; keepLabel?: string; confirmLabel?: string; run: () => void | Promise<void> } | null>(null);
   const [voidTarget, setVoidTarget] = useState<ServiceInvoiceSummary | null>(null);
@@ -1075,7 +1077,7 @@ export default function ServiceInvoicesClient({
       },
       {
         accessorKey: isSales ? "assignedPicName" : "assignedTechnicianName",
-        header: isSales ? "Assigned PIC" : "Assigned Technician",
+        header: isSales ? "Assigned PIC" : "Service Technician",
         cell: ({ getValue }) => String(getValue() || "Unassigned"),
       },
       {
@@ -1636,6 +1638,13 @@ export default function ServiceInvoicesClient({
 
   const removeLineItem = (index: number) => {
     setLineItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const requestFinalize = () => {
+    if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
+    if (drLoading || drLoadError) { toast.error(drLoadError || "Wait for the DR items to load."); return; }
+    if (rejectInvalid(true)) return;
+    setFinalizeOpen(true);
   };
 
   const handleSaveInvoice = async () => {
@@ -2358,6 +2367,7 @@ export default function ServiceInvoicesClient({
               count: matchingInvoices.filter(
                 (invoice) => status === "all" || invoice.status === status,
               ).length,
+              amount: status === "created" ? `₱${matchingInvoices.filter((invoice) => invoice.status === "created").reduce((sum, invoice) => sum + invoiceTotals(invoice).grandTotal, 0).toLocaleString("en-PH", { maximumFractionDigits: 0 })}` : undefined,
               selected:
                 status === "all"
                   ? filterStatuses.length === 0
@@ -2419,7 +2429,7 @@ export default function ServiceInvoicesClient({
                   invoiceNo: "Invoice",
                   date: "Date",
                   companyName: "Customer",
-                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Technician", preparedBy: "Prepared by",
+                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Service Technician", preparedBy: "Prepared by",
                   total: "Total",
                   status: "Status",
                   lastUpdated: "Updated",
@@ -2872,7 +2882,7 @@ export default function ServiceInvoicesClient({
               {drafting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save as Draft
             </Button>
-            <Button onClick={handleSaveInvoice} disabled={drafting || printing}>
+            <Button onClick={requestFinalize} disabled={drafting || printing}>
               {printing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
               Finalize Invoice
             </Button>
@@ -2914,6 +2924,34 @@ export default function ServiceInvoicesClient({
           <AlertDialogFooter>
             <AlertDialogCancel>Keep customer</AlertDialogCancel>
             <AlertDialogAction onClick={() => { if (pendingCustomer) applyCustomer(pendingCustomer); setPendingCustomer(null); }}>Change and unlink</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={finalizeOpen} onOpenChange={setFinalizeOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Finalize {invoiceLabel.toLowerCase()} #{invoiceNo.trim()}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {customerOptions.find((option) => option.value === selectedCustomer)?.label || "Selected customer"} · ₱{invoiceTotals({ items: lineItems, discountSettings, invoiceKind } as Parameters<typeof invoiceTotals>[0]).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Check that this matches the number and total on the paper invoice.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setFinalizeOpen(false); void handleSaveInvoice(); }}>Finalize</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={editPendingCustomer !== null} onOpenChange={(open) => { if (!open) setEditPendingCustomer(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change customer and unlink DR #{editDrNumber}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The linked Delivery Receipt belongs to the current customer. Changing the customer removes the link. Items already on the invoice stay.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep customer</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (editPendingCustomer) { setEditBillingCustomer(editPendingCustomer); setEditDrNumber(""); setEditServiceBranch(null); } setEditPendingCustomer(null); }}>Change and unlink</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -3078,7 +3116,7 @@ export default function ServiceInvoicesClient({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
               <div className="space-y-1.5">
                 <Label id="lbl-edit-customer" htmlFor="edit-customer">Customer</Label>
-                {editTarget?.serviceContext ? <SearchableSelect value={editBillingCustomer} options={customerOptions} onValueChange={setEditBillingCustomer} triggerProps={{ "aria-labelledby": "lbl-edit-customer" }} /> : <Input id="edit-customer" value={editTarget?.companyName ?? ""} readOnly className="bg-muted" />}
+                {editTarget?.serviceContext ? <SearchableSelect value={editBillingCustomer} options={customerOptions} onValueChange={(customer) => { if (!isSales && editDrNumber && customer !== editBillingCustomer) { setEditPendingCustomer(customer); return; } setEditBillingCustomer(customer); }} triggerProps={{ "aria-labelledby": "lbl-edit-customer" }} /> : <Input id="edit-customer" value={editTarget?.companyName ?? ""} readOnly className="bg-muted" />}
                 {editServiceBranch && <p className="text-sm">Service location: {editServiceBranch.companyName}</p>}
               </div>
               <div className="space-y-2">
@@ -3672,7 +3710,7 @@ export default function ServiceInvoicesClient({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Void {invoiceLabel.toLowerCase()} — #{voidTarget?.invoiceNo}</DialogTitle>
-            <DialogDescription>The invoice stays on record, marked void with the reason you enter.</DialogDescription>
+            <DialogDescription>{voidTarget ? `${voidTarget.companyName} · ₱${invoiceTotals(voidTarget).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. ` : ""}The invoice stays on record, marked void with the reason you enter.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="quick-void-reason">Reason for voiding <span className="text-destructive">*</span></Label>
