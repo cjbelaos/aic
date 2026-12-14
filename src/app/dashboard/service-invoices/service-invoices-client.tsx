@@ -100,6 +100,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { REPORT_TYPE_LABELS } from "@/lib/serviceReports/labels";
@@ -386,7 +387,8 @@ export default function ServiceInvoicesClient({
   const [discardOpen, setDiscardOpen] = useState(false);
   const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
   const [refDetailsOpen, setRefDetailsOpen] = useState(false);
-  const [replaceConfirm, setReplaceConfirm] = useState<{ message: string; run: () => void | Promise<void> } | null>(null);
+  const [replaceConfirm, setReplaceConfirm] = useState<{ title?: string; message: string; keepLabel?: string; confirmLabel?: string; run: () => void | Promise<void> } | null>(null);
+  const [voidConfirmOpen, setVoidConfirmOpen] = useState(false);
   /** Lookup load failures, with a counter that re-runs the loaders on Retry. */
   const [preparedByFailed, setPreparedByFailed] = useState(false);
   const [drOptionsFailed, setDrOptionsFailed] = useState(false);
@@ -959,8 +961,9 @@ export default function ServiceInvoicesClient({
       },
       {
         accessorKey: "paymentStatus",
-        header: "Payment status",
+        header: "Payment and scan",
         cell: ({ row }) => (
+          <div className="space-y-2">
           <div className="space-y-1">
             <Badge
               variant={
@@ -983,12 +986,6 @@ export default function ServiceInvoicesClient({
               </Button>
             )}
           </div>
-        ),
-      },
-      {
-        accessorKey: "scannedStatus",
-        header: "Scanned copy",
-        cell: ({ row }) => (
           <div>
             {row.original.scannedStatus === "scanned" && row.original.scannedFileLink ? (
               <Badge asChild variant="default">
@@ -1029,6 +1026,7 @@ export default function ServiceInvoicesClient({
                 confirm.
               </p>
             )}
+          </div>
           </div>
         ),
       },
@@ -1202,7 +1200,7 @@ export default function ServiceInvoicesClient({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                className="h-10 w-10 text-muted-foreground hover:text-foreground"
                 onClick={async () => {
                   setPreviewing(row.original.invoiceNo);
                   try {
@@ -1230,7 +1228,7 @@ export default function ServiceInvoicesClient({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-blue-600 hover:text-blue-800"
+                  className="h-10 w-10 text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
                   onClick={() =>
                     window.open(row.original.driveFileLink, "_blank")
                   }
@@ -1246,7 +1244,7 @@ export default function ServiceInvoicesClient({
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                      className="h-10 w-10 text-muted-foreground hover:text-foreground"
                       onClick={() => setEditTarget(row.original)}
                       title="Edit"
                       aria-label={`Edit ${invoiceLabel} ${row.original.invoiceNo}`}
@@ -1260,7 +1258,7 @@ export default function ServiceInvoicesClient({
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          className="h-10 w-10 text-muted-foreground hover:text-foreground"
                           title="More actions"
                           aria-label={`More actions for ${invoiceLabel} ${row.original.invoiceNo}`}
                         >
@@ -1354,6 +1352,8 @@ export default function ServiceInvoicesClient({
                             </DropdownMenuItem>
                           )}
                         {!locked && (
+                          <>
+                          <DropdownMenuSeparator />
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
                             disabled={row.original.paymentStatus !== "unpaid"}
@@ -1367,6 +1367,7 @@ export default function ServiceInvoicesClient({
                               </span>
                             )}
                           </DropdownMenuItem>
+                          </>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -1808,12 +1809,15 @@ export default function ServiceInvoicesClient({
   };
   const validateEdit = () => {
     const e: Record<string, string> = {};
+    if (editTarget?.status === "draft" && editTarget.invoiceNo.startsWith("DRAFT-") && editStatus === "created" && !editInvoiceNo.trim())
+      e.invoiceNo = "Enter the invoice number from the paper invoice before finalizing.";
     if (editReferenceMode === "SALES_ORDER" && !editDrNumber && !editSalesOrderId) e.salesOrder = "Select a Sales Order or link a Delivery Receipt.";
     if (editStatus !== "void") {
       if (editBillingMode === "PMS_CONTRACT" && !editContractId) e.contract = "Select a PMS contract.";
       if (editBillingMode === "REGULAR" && (isSales || (!editSalesOrderId && !drSalesOrders[editDrNumber])) && !editManualCategories.length) e.category = "Select at least one invoice category.";
       if (editStatus === "created") {
-        if (editLineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
+        if (editLineItems.length === 0) e.items = "Add at least one item.";
+        else if (editLineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
         else if (editLineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
       }
     } else if (!voidReason.trim()) e.voidReason = "Enter a reason for voiding.";
@@ -1854,11 +1858,12 @@ export default function ServiceInvoicesClient({
     );
 
   /* Edit save handler */
-  const handleEditSave = async () => {
+  const handleEditSave = async (confirmedVoid = false) => {
     if (editDrLoading) { toast.error("Wait for DR items to load."); return; }
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
     if (!editTarget) return;
     if (rejectInvalidEdit()) return;
+    if (editStatus === "void" && editTarget.status !== "void" && !confirmedVoid) { setVoidConfirmOpen(true); return; }
     setEditSubmitting(true);
     try {
       const payload = {
@@ -2188,8 +2193,8 @@ export default function ServiceInvoicesClient({
           </div>
           </div>
         </div>
-        <div role="group" aria-label="When" className="space-y-3">
-          <h3 className="text-sm font-medium">When</h3>
+        <details role="group" aria-label="When" open={!!(createdFrom || createdTo || filterDateFrom || filterDateTo || filterMonth)} className="space-y-3">
+          <summary className="cursor-pointer text-sm font-medium">When: invoice and creation dates</summary>
           <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
           <div>
             <Label htmlFor="invoice-filter-from">Invoice date from</Label>
@@ -2274,8 +2279,8 @@ export default function ServiceInvoicesClient({
             />
           </div>
           </div>
-          <p className="text-xs text-muted-foreground">Choosing an invoice month replaces the invoice date range, and the other way around.</p>
-        </div>
+          <p className="text-sm text-muted-foreground">Choosing an invoice month replaces the invoice date range, and the other way around.</p>
+        </details>
         </div>
       </div>
       {(filterChips.length > 0 || search) && (
@@ -2389,7 +2394,7 @@ export default function ServiceInvoicesClient({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="border-blue-300 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+                  className="border-blue-300 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-900/40 dark:hover:text-blue-200"
                   onClick={() => router.replace(invoicePath)}
                 >
                   Show all {invoiceLabel}s
@@ -2412,8 +2417,7 @@ export default function ServiceInvoicesClient({
               mobileLayout={{
                 primary: ["invoiceNo", "companyName", "status"],
                 labels: {
-                  paymentStatus: "Payment status",
-                  scannedStatus: "Scanned copy",
+                  paymentStatus: "Payment and scan",
                   category: "Category",
                   invoiceNo: "Invoice",
                   date: "Date",
@@ -2536,7 +2540,7 @@ export default function ServiceInvoicesClient({
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <Label>Linked DR (optional)</Label>
+                    <Label id="lbl-dr-create">Linked DR (optional)</Label>
                     {linkedDrNumber && (
                       <Button type="button" variant="ghost" size="sm" className="h-auto px-1" onClick={() => setLinkedDrNumber("")}>
                         Remove DR
@@ -2558,13 +2562,14 @@ export default function ServiceInvoicesClient({
                       select();
                     }}
                     options={billingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (serviceBranch?.companyId || selectedCustomer) && !drSalesOrders[option.value]) : drOptions}
+                    triggerProps={{ "aria-labelledby": "lbl-dr-create" }}
                     placeholder="Select Delivery Receipt"
                   />
                   {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
                 </div>
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <Label>
+                    <Label id="lbl-so-create">
                       Sales Order{" "}
                       {referenceMode === "SALES_ORDER" && <span className="text-destructive">*</span>}
                     </Label>
@@ -2578,6 +2583,7 @@ export default function ServiceInvoicesClient({
                     value={linkedSalesOrderId}
                     onValueChange={setLinkedSalesOrderId}
                     options={salesOrderOptions}
+                    triggerProps={{ "aria-labelledby": "lbl-so-create" }}
                     disabled={!!linkedDrNumber || referenceMode !== "SALES_ORDER" || billingMode === "PMS_CONTRACT"}
                     placeholder={
                       linkedDrNumber
@@ -2614,7 +2620,7 @@ export default function ServiceInvoicesClient({
                   <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
                 </div>
                 <div className="space-y-1.5 md:col-span-6">
-                  <Label>
+                  <Label id="lbl-customer-create">
                     Customer Name <span className="text-destructive">*</span>
                   </Label>
                   <SearchableSelect
@@ -2627,15 +2633,17 @@ export default function ServiceInvoicesClient({
                       applyCustomer(customer);
                     }}
                     options={customerOptions}
+                    triggerProps={{ "aria-labelledby": "lbl-customer-create" }}
                     placeholder="Select Customer"
                   />
                   <FieldError id="err-customer" message={createErrors.customer} />
                 </div>
                 <div className="space-y-1.5 md:col-span-3">
-                  <Label>
+                  <Label htmlFor="create-date">
                     Date <span className="text-destructive">*</span>
                   </Label>
                   <DatePickerInput
+                    id="create-date"
                     value={invoiceDate}
                     onChange={(selectedDate) => {
                       const contract = contracts.find(c => c.id === selectedContractId);
@@ -2663,6 +2671,7 @@ export default function ServiceInvoicesClient({
                   catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
                 }}
                 onModeChange={(mode) => {
+                  const apply = () => {
                   try {
                     const contract = contracts.find(c => c.id === selectedContractId && c.companyId === (serviceBranch?.companyId || selectedCustomer));
                     const items = mode === "PMS_CONTRACT" && contract ? [pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [];
@@ -2672,6 +2681,18 @@ export default function ServiceInvoicesClient({
                     setReferenceMode("TR_NUMBER"); setPoNo(""); setTrNo("");
                     setDiscountSettings(defaultDiscount());
                   } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                  };
+                  if (lineItems.length || linkedDrNumber || linkedSalesOrderId || poNo || trNo) {
+                    setReplaceConfirm({
+                      title: "Change billing type?",
+                      message: "Switching the billing type clears the items, linked DR or Sales Order, and PO/TR numbers entered so far.",
+                      keepLabel: "Keep billing type",
+                      confirmLabel: "Change and clear",
+                      run: apply,
+                    });
+                    return;
+                  }
+                  apply();
                 }}
                 onContractChange={(id) => {
                   if (!id) { setSelectedContractId(""); setLineItems([]); return; }
@@ -2786,15 +2807,15 @@ export default function ServiceInvoicesClient({
                 </div>
                 {isSales && (
                   <div className="space-y-1.5">
-                    <Label>Assigned PIC <span className="text-destructive">*</span></Label>
-                    <SearchableSelect value={assignedPicUserId} onValueChange={setAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
+                    <Label id="lbl-pic-create">Assigned PIC <span className="text-destructive">*</span></Label>
+                    <SearchableSelect value={assignedPicUserId} onValueChange={setAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} triggerProps={{ "aria-labelledby": "lbl-pic-create" }} placeholder="Select invoice delivery PIC" />
                     <p className="text-sm text-muted-foreground">Responsible for delivering this invoice to the client.</p>
                     <FieldError id="err-pic" message={createErrors.pic} />
                     {deliveryUsersError && <p role="alert" className="text-sm text-destructive">{deliveryUsersError}</p>}
                   </div>
                 )}
                 <div hidden={isSales} className="w-full space-y-1.5">
-                  <Label>
+                  <Label id="lbl-tech-create">
                     Service Technician <span className="text-destructive">*</span>
                   </Label>
                   <SearchableSelect
@@ -2806,6 +2827,7 @@ export default function ServiceInvoicesClient({
                     options={deliveryUsers}
                     disabled={deliveryUsersLoading || !!deliveryUsersError}
                     placeholder={deliveryUsersLoading ? "Loading eligible users..." : "Select Service Technician"}
+                    triggerProps={{ "aria-labelledby": "lbl-tech-create" }}
                     emptyText="No eligible application users found."
                   />
                   {linkedDrNumber && (
@@ -2859,6 +2881,18 @@ export default function ServiceInvoicesClient({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={voidConfirmOpen} onOpenChange={setVoidConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Void {invoiceLabel.toLowerCase()} #{editTarget?.invoiceNo}?</AlertDialogTitle>
+            <AlertDialogDescription>The invoice will be marked void with the reason you entered: &ldquo;{voidReason.trim()}&rdquo;.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep invoice</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setVoidConfirmOpen(false); void handleEditSave(true); }}>Void invoice</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={pendingCustomer !== null} onOpenChange={(open) => { if (!open) setPendingCustomer(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -2876,12 +2910,12 @@ export default function ServiceInvoicesClient({
       <AlertDialog open={replaceConfirm !== null} onOpenChange={(open) => { if (!open) setReplaceConfirm(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Replace current items?</AlertDialogTitle>
+            <AlertDialogTitle>{replaceConfirm?.title ?? "Replace current items?"}</AlertDialogTitle>
             <AlertDialogDescription>{replaceConfirm?.message}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep current items</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { const run = replaceConfirm?.run; setReplaceConfirm(null); void run?.(); }}>Replace</AlertDialogAction>
+            <AlertDialogCancel>{replaceConfirm?.keepLabel ?? "Keep current items"}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const run = replaceConfirm?.run; setReplaceConfirm(null); void run?.(); }}>{replaceConfirm?.confirmLabel ?? "Replace"}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2905,12 +2939,15 @@ export default function ServiceInvoicesClient({
                 </p>
                 {editTarget.status === "draft" && (
                   <>
-                    <Label>New number from physical form</Label>
+                    <Label htmlFor="edit-invoice-no">New number from the paper invoice</Label>
                     <Input
+                      id="edit-invoice-no"
                       value={editInvoiceNo}
                       onChange={(event) => setEditInvoiceNo(event.target.value)}
                       placeholder="Required when finalizing"
+                      aria-invalid={!!editErrors.invoiceNo || undefined}
                     />
+                    <FieldError id="err-edit-invoiceNo" message={editErrors.invoiceNo} />
                   </>
                 )}
               </div>
@@ -2934,7 +2971,7 @@ export default function ServiceInvoicesClient({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>Linked DR (optional)</Label>
+                  <Label id="lbl-dr-edit">Linked DR (optional)</Label>
                   {editDrNumber && (
                     <Button
                       type="button"
@@ -2977,13 +3014,14 @@ export default function ServiceInvoicesClient({
                     void select();
                   }}
                   options={editBillingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (editServiceBranch?.companyId || editTarget?.customerId) && !drSalesOrders[option.value]) : drOptions}
+                  triggerProps={{ "aria-labelledby": "lbl-dr-edit" }}
                   placeholder="Select Delivery Receipt"
                 />
                 {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>
+                  <Label id="lbl-so-edit">
                     Sales Order{" "}
                     {editReferenceMode === "SALES_ORDER" && (
                       <span className="text-destructive">*</span>
@@ -3005,6 +3043,7 @@ export default function ServiceInvoicesClient({
                   value={editSalesOrderId}
                   onValueChange={setEditSalesOrderId}
                   options={salesOrderOptions}
+                  triggerProps={{ "aria-labelledby": "lbl-so-edit" }}
                   disabled={
                     !!editDrNumber || editReferenceMode !== "SALES_ORDER"
                   }
@@ -3030,8 +3069,9 @@ export default function ServiceInvoicesClient({
                 {editServiceBranch && <p className="text-sm">Service location: {editServiceBranch.companyName}</p>}
               </div>
               <div className="space-y-2">
-                <Label>Date</Label>
+                <Label htmlFor="edit-date">Date</Label>
                 <DatePickerInput
+                  id="edit-date"
                   value={editDate}
                   onChange={(selectedDate) => {
                     const contract = contracts.find(c => c.id === editContractId);
@@ -3043,9 +3083,9 @@ export default function ServiceInvoicesClient({
                 />
               </div>
               <div className="space-y-2">
-                <Label>Status</Label>
+                <Label htmlFor="edit-status">Status</Label>
                 <Select value={editStatus} onValueChange={setEditStatus}>
-                  <SelectTrigger>
+                  <SelectTrigger id="edit-status">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3089,6 +3129,7 @@ export default function ServiceInvoicesClient({
                 catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
               }}
               onModeChange={(mode) => {
+                const apply = () => {
                 try {
                   const contract = contracts.find(c => c.id === editContractId && c.companyId === (editServiceBranch?.companyId || editTarget?.customerId));
                   // Keep existing non-PMS charges when detaching an accidental contract link.
@@ -3099,6 +3140,18 @@ export default function ServiceInvoicesClient({
                   setEditDrNumber(""); setEditSalesOrderId(""); setEditReferenceMode("TR_NUMBER");
                   setEditLineItems(items);
                 } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                };
+                if (editLineItems.length || editDrNumber || editSalesOrderId) {
+                  setReplaceConfirm({
+                    title: "Change billing type?",
+                    message: "Switching the billing type clears the linked DR or Sales Order and replaces the billing items.",
+                    keepLabel: "Keep billing type",
+                    confirmLabel: "Change and clear",
+                    run: apply,
+                  });
+                  return;
+                }
+                apply();
               }}
               onContractChange={(id) => {
                 if (!id) { setEditContractId(""); setEditLineItems([]); return; }
@@ -3215,14 +3268,14 @@ export default function ServiceInvoicesClient({
                 />
               </div>
               {isSales && <div className="space-y-1.5">
-                <Label>Assigned PIC *</Label>
-                <SearchableSelect value={editAssignedPicUserId} onValueChange={setEditAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
+                <Label id="lbl-pic-edit">Assigned PIC *</Label>
+                <SearchableSelect value={editAssignedPicUserId} onValueChange={setEditAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} triggerProps={{ "aria-labelledby": "lbl-pic-edit" }} placeholder="Select invoice delivery PIC" />
                 <FieldError id="err-edit-pic" message={editErrors.pic} />
                 <p className="text-sm text-muted-foreground">Responsible for delivering this invoice to the client.</p>
                 {deliveryUsersError && <p role="alert" className="text-sm text-destructive">{deliveryUsersError}</p>}
               </div>}
               <div hidden={isSales} className="space-y-1.5">
-                <Label>
+                <Label id="lbl-tech-edit">
                   Service Technician <span className="text-destructive">*</span>
                 </Label>
                 <SearchableSelect
@@ -3241,6 +3294,7 @@ export default function ServiceInvoicesClient({
                       ? "Loading eligible users..."
                       : "Select Service Technician"
                   }
+                  triggerProps={{ "aria-labelledby": "lbl-tech-edit" }}
                   emptyText="No eligible application users found."
                 />
                 {editTechnicianId && editTechnicianName && !deliveryUsersLoading && !deliveryUsers.some((user) => user.value === editTechnicianId) && (
@@ -3278,13 +3332,13 @@ export default function ServiceInvoicesClient({
               Cancel
             </Button>
             <Button
-              onClick={handleEditSave}
+              onClick={() => handleEditSave()}
               disabled={editSubmitting}
             >
               {editSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              Save Changes
+              {editStatus === "void" ? "Void invoice" : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
