@@ -51,3 +51,6 @@ next-env.d.ts
 # Impeccable skill copy (installed per machine)
 /.claude/skills/impeccable/
 /.claude/agents/impeccable-*.md
+
+# Generated sample printouts
+/output/
