@@ -283,6 +283,7 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
         {invoiceKind === "service" && <SelectItem value="PMS_CONTRACT">PMS (preventive maintenance) contract billing</SelectItem>}
       </SelectContent>
     </Select>
+    <p className="text-sm text-muted-foreground">Changing the billing type clears the items and any linked DR or Sales Order.</p>
     </div>
     <div className="min-w-0 space-y-1.5">
     {mode === "PMS_CONTRACT" ? <>
@@ -388,9 +389,10 @@ export default function ServiceInvoicesClient({
   const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
   const [refDetailsOpen, setRefDetailsOpen] = useState(false);
   const [replaceConfirm, setReplaceConfirm] = useState<{ title?: string; message: string; keepLabel?: string; confirmLabel?: string; run: () => void | Promise<void> } | null>(null);
-  const [voidConfirmOpen, setVoidConfirmOpen] = useState(false);
+  const [voidTarget, setVoidTarget] = useState<ServiceInvoiceSummary | null>(null);
+  const [quickVoidReason, setQuickVoidReason] = useState("");
+  const [voiding, setVoiding] = useState(false);
   const [endTarget, setEndTarget] = useState<ServiceInvoiceSummary | null>(null);
-  const startVoidRef = useRef(false);
   /** Lookup load failures, with a counter that re-runs the loaders on Retry. */
   const [preparedByFailed, setPreparedByFailed] = useState(false);
   const [drOptionsFailed, setDrOptionsFailed] = useState(false);
@@ -1006,6 +1008,7 @@ export default function ServiceInvoicesClient({
                 >
                   Scanned
                   <ExternalLink className="ml-1 h-3 w-3" />
+                  <span className="sr-only">(opens in new tab)</span>
                 </a>
               </Badge>
             ) : (
@@ -1229,7 +1232,7 @@ export default function ServiceInvoicesClient({
                   <Eye className="h-4 w-4" />
                 )}
               </Button>
-              {row.original.driveFileLink && (
+              {viewOnly && row.original.driveFileLink && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -1238,7 +1241,7 @@ export default function ServiceInvoicesClient({
                     window.open(row.original.driveFileLink, "_blank")
                   }
                   title="View stored attachment"
-                  aria-label="View stored attachment"
+                  aria-label="View stored attachment (opens in new tab)"
                 >
                   <ExternalLink className="h-4 w-4" />
                 </Button>
@@ -1257,7 +1260,7 @@ export default function ServiceInvoicesClient({
                       <Pencil className="h-4 w-4" />
                     </Button>
                   )}
-                  {(canUploadScans || !isSales || !locked) && (
+                  {(canUploadScans || !isSales || !locked || !!row.original.driveFileLink) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -1271,6 +1274,12 @@ export default function ServiceInvoicesClient({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        {row.original.driveFileLink && (
+                          <DropdownMenuItem onClick={() => window.open(row.original.driveFileLink, "_blank")}>
+                            <ExternalLink className="mr-2 h-4 w-4" />
+                            View stored attachment (opens in new tab)
+                          </DropdownMenuItem>
+                        )}
                         {canUploadScans && (
                           <DropdownMenuItem
                             disabled={uploading}
@@ -1749,8 +1758,7 @@ export default function ServiceInvoicesClient({
       setEditServiceBranch(editTarget.serviceContext?.serviceCompanyId ? { companyId: editTarget.serviceContext.drCompanyId || editTarget.serviceContext.serviceCompanyId, companyName: editTarget.serviceContext.serviceCompanyName || "" } : null);
       setEditBillingCustomer(editTarget.customerId);
       setEditDate(editTarget.date);
-      setEditStatus(startVoidRef.current ? "void" : editTarget.status || "created");
-      startVoidRef.current = false;
+      setEditStatus(editTarget.status || "created");
       setVoidReason("");
       setEditManualCategories(editTarget.manualCategories ?? []);
       setEditBillingMode(editTarget.billingMode ?? (editTarget.contractId ? "PMS_CONTRACT" : "REGULAR"));
@@ -1806,7 +1814,7 @@ export default function ServiceInvoicesClient({
         else if (editLineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
         else if (editLineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
       }
-    } else if (!voidReason.trim()) e.voidReason = "Enter a reason for voiding.";
+    }
     if (isSales && !editAssignedPicUserId) e.pic = "Choose who delivers this invoice.";
     if (!isSales && editStatus === "created" && !editTechnicianId) e.technician = "Select the service technician before finalizing.";
     return e;
@@ -1844,12 +1852,11 @@ export default function ServiceInvoicesClient({
     );
 
   /* Edit save handler */
-  const handleEditSave = async (confirmedVoid = false) => {
+  const handleEditSave = async () => {
     if (editDrLoading) { toast.error("Wait for DR items to load."); return; }
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
     if (!editTarget) return;
     if (rejectInvalidEdit()) return;
-    if (editStatus === "void" && editTarget.status !== "void" && !confirmedVoid) { setVoidConfirmOpen(true); return; }
     setEditSubmitting(true);
     try {
       const payload = {
@@ -2412,7 +2419,7 @@ export default function ServiceInvoicesClient({
                   invoiceNo: "Invoice",
                   date: "Date",
                   companyName: "Customer",
-                  assignedPicName: "Assigned PIC", preparedBy: "Prepared by",
+                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Technician", preparedBy: "Prepared by",
                   total: "Total",
                   status: "Status",
                   lastUpdated: "Updated",
@@ -2508,13 +2515,14 @@ export default function ServiceInvoicesClient({
         </DialogContent>
       </Dialog>
       <Dialog open={modalOpen} onOpenChange={(open) => { if (open) setModalOpen(true); else requestCloseCreate(); }}>
-        <DialogContent className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[80vw]">
+          <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle>Create {invoiceLabel}</DialogTitle>
             <DialogDescription className="sr-only">Fill in the invoice details, then save as a draft or finalize.</DialogDescription>
           </DialogHeader>
           <p role="alert" className="sr-only">{Object.keys(createErrors).length ? `${Object.keys(createErrors).length} to fix. ${Object.values(createErrors)[0]}` : ""}</p>
 
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           <div className="space-y-6">
             <FormSection title="Source document">
               <InvoiceReferenceTypeSelector
@@ -2528,7 +2536,6 @@ export default function ServiceInvoicesClient({
                 }}
               />
               <FieldError id="err-reference" message={createErrors.reference} />
-              <p className="text-sm text-muted-foreground">Choose Legacy SO / TR Number to type the reference yourself instead of linking a Sales Order.</p>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2617,8 +2624,8 @@ export default function ServiceInvoicesClient({
                     placeholder="From the paper invoice"
                   />
                   {!invoiceNo.trim() && suggestedInvoiceNo && (
-                    <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 px-2" onClick={() => setInvoiceNo(suggestedInvoiceNo)}>
-                      Use #{suggestedInvoiceNo}
+                    <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setInvoiceNo(suggestedInvoiceNo)}>
+                      Use suggested #{suggestedInvoiceNo}
                     </Button>
                   )}
                   <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
@@ -2721,6 +2728,13 @@ export default function ServiceInvoicesClient({
                     <Plus className="mr-1 h-4 w-4" /> Add Item
                   </Button>
                 </div>
+                {lineItems.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {billingMode === "PMS_CONTRACT"
+                      ? "Select a PMS contract to add its charge."
+                      : "No items yet. Add one, or link a Delivery Receipt or Sales Order above to fill them in."}
+                  </p>
+                )}
                 <InvoiceItemRows
                   items={lineItems}
                   showPackage={!isSales}
@@ -2737,7 +2751,7 @@ export default function ServiceInvoicesClient({
                     discountSettings={discountSettings}
                   />
                 )}
-                <div className="space-y-1.5">
+                <div hidden={lineItems.length === 0} className="space-y-1.5">
                   <Label>Overall discount</Label>
                   <InvoiceDiscountEditor invoiceKind={invoiceKind}
                     orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId : undefined}
@@ -2849,7 +2863,8 @@ export default function ServiceInvoicesClient({
             </FormSection>
           </div>
 
-          <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 border-t bg-background px-6 py-4">
+          </div>
+          <DialogFooter className="border-t px-6 py-4">
             <Button variant="outline" onClick={requestCloseCreate} disabled={drafting || printing}>
               Cancel
             </Button>
@@ -2888,18 +2903,6 @@ export default function ServiceInvoicesClient({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={voidConfirmOpen} onOpenChange={setVoidConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Void {invoiceLabel.toLowerCase()} #{editTarget?.invoiceNo}?</AlertDialogTitle>
-            <AlertDialogDescription>The invoice will be marked void with the reason you entered: &ldquo;{voidReason.trim()}&rdquo;.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep invoice</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => { setVoidConfirmOpen(false); void handleEditSave(true); }}>Void invoice</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <AlertDialog open={pendingCustomer !== null} onOpenChange={(open) => { if (!open) setPendingCustomer(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -2931,8 +2934,8 @@ export default function ServiceInvoicesClient({
         open={!!editTarget}
         onOpenChange={(v) => !v && requestCloseEdit()}
       >
-        <DialogContent className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[80vw]">
+          <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle>
               Edit {invoiceLabel} #{editTarget?.invoiceNo}
             </DialogTitle>
@@ -2940,6 +2943,7 @@ export default function ServiceInvoicesClient({
           </DialogHeader>
           <p role="alert" className="sr-only">{Object.keys(editErrors).length ? `${Object.keys(editErrors).length} to fix. ${Object.values(editErrors)[0]}` : ""}</p>
 
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           <div className="space-y-6">
             {editTarget?.invoiceNo.startsWith("DRAFT-") && (
               <div className="space-y-2">
@@ -3100,30 +3104,11 @@ export default function ServiceInvoicesClient({
                   <SelectContent>
                     <SelectItem value="created">Created</SelectItem>
                     <SelectItem value="draft">Draft</SelectItem>
-                    <SelectItem
-                      value="void"
-                      disabled={editTarget?.paymentStatus !== "unpaid"}
-                    >
-                      Void
-                    </SelectItem>
                   </SelectContent>
                 </Select>
-                {editTarget?.paymentStatus !== "unpaid" && <p className="text-sm text-muted-foreground">Void is unavailable once a payment is recorded.</p>}
               </div>
             </div>
 
-            {editStatus === "void" && (
-              <div className="space-y-2">
-                <Label htmlFor="void-reason">Reason for voiding *</Label>
-                <Textarea
-                  id="void-reason"
-                  value={voidReason}
-                  aria-invalid={!!editErrors.voidReason || undefined}
-                  onChange={(event) => setVoidReason(event.target.value)}
-                />
-                <FieldError id="err-edit-voidReason" message={editErrors.voidReason} />
-              </div>
-            )}
             </FormSection>
             <FormSection title="Billing and items">
             <InvoiceBillingFields invoiceKind={invoiceKind}
@@ -3225,7 +3210,7 @@ export default function ServiceInvoicesClient({
                   invoiceNo={editTarget.invoiceNo}
                 />
               )}
-              <div className="space-y-2">
+              <div hidden={editLineItems.length === 0} className="space-y-2">
                 <Label>Overall discount</Label>
                 <InvoiceDiscountEditor invoiceKind={invoiceKind}
                   orderId={
@@ -3337,7 +3322,8 @@ export default function ServiceInvoicesClient({
             </FormSection>
           </div>
 
-          <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 border-t bg-background px-6 py-4">
+          </div>
+          <DialogFooter className="border-t px-6 py-4">
             <Button
               variant="outline"
               onClick={requestCloseEdit}
@@ -3352,7 +3338,7 @@ export default function ServiceInvoicesClient({
               {editSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              {editStatus === "void" ? "Void invoice" : "Save Changes"}
+              {editTarget?.status === "draft" && editStatus === "created" ? "Finalize invoice" : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3367,7 +3353,7 @@ export default function ServiceInvoicesClient({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Payment status - #{paymentTarget?.invoiceNo}
+              Payment status — #{paymentTarget?.invoiceNo}
             </DialogTitle>
           </DialogHeader>
           <Label htmlFor="payment-status">Payment status</Label>
@@ -3429,7 +3415,7 @@ export default function ServiceInvoicesClient({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Cancel invoice and replace - #{cancelTarget?.invoiceNo}
+              Cancel invoice and replace — #{cancelTarget?.invoiceNo}
             </DialogTitle>
             <DialogDescription>
               This cancels the invoice and creates an editable corrected draft. Only unpaid invoices can be cancelled, and the cancellation cannot be undone.
@@ -3629,7 +3615,7 @@ export default function ServiceInvoicesClient({
       <Dialog open={!!endTarget} onOpenChange={(open) => !open && setEndTarget(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>End {invoiceLabel.toLowerCase()} #{endTarget?.invoiceNo}</DialogTitle>
+            <DialogTitle>End {invoiceLabel.toLowerCase()} — #{endTarget?.invoiceNo}</DialogTitle>
             <DialogDescription>Choose how to end this invoice. Only unpaid invoices can be ended.</DialogDescription>
           </DialogHeader>
           {endTarget && (() => {
@@ -3640,7 +3626,7 @@ export default function ServiceInvoicesClient({
                 title: "Void",
                 text: "Keeps the invoice on record, marked void with the reason you enter.",
                 disabled: paid,
-                run: () => { startVoidRef.current = true; setEditTarget(endTarget); setEndTarget(null); },
+                run: () => { setVoidTarget(endTarget); setQuickVoidReason(""); setEndTarget(null); },
               },
               ...(endTarget.status === "created" && !endTarget.replacementInvoiceNo ? [{
                 key: "replace",
@@ -3654,29 +3640,74 @@ export default function ServiceInvoicesClient({
                 title: "Delete",
                 text: "Removes the invoice. This cannot be undone.",
                 disabled: paid,
+                destructive: true,
                 run: () => { setDeleteTarget(endTarget); setEndTarget(null); },
               },
             ];
             return (
               <div className="space-y-2">
                 {options.map((option) => (
-                  <Button
-                    key={option.key}
-                    type="button"
-                    variant="outline"
-                    disabled={option.disabled}
-                    onClick={option.run}
-                    className="h-auto w-full flex-col items-start gap-1 whitespace-normal px-4 py-3 text-left"
-                  >
-                    <span className="font-medium">{option.title}</span>
-                    <span className="text-sm font-normal text-muted-foreground">
-                      {paid ? "Locked: payment recorded." : option.text}
-                    </span>
-                  </Button>
+                  <div key={option.key}>
+                    {"destructive" in option && option.destructive && <hr className="my-3" />}
+                    <Button
+                      type="button"
+                      variant={"destructive" in option && option.destructive ? "destructive" : "outline"}
+                      disabled={option.disabled}
+                      onClick={option.run}
+                      className="h-auto w-full flex-col items-start gap-1 whitespace-normal px-4 py-3 text-left"
+                    >
+                      <span className="font-medium">{option.title}</span>
+                      <span className={`text-sm font-normal ${"destructive" in option && option.destructive ? "opacity-90" : "text-muted-foreground"}`}>
+                        {paid ? "Locked: payment recorded." : option.text}
+                      </span>
+                    </Button>
+                  </div>
                 ))}
               </div>
             );
           })()}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!voidTarget} onOpenChange={(open) => !open && !voiding && setVoidTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Void {invoiceLabel.toLowerCase()} — #{voidTarget?.invoiceNo}</DialogTitle>
+            <DialogDescription>The invoice stays on record, marked void with the reason you enter.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="quick-void-reason">Reason for voiding <span className="text-destructive">*</span></Label>
+            <Textarea
+              id="quick-void-reason"
+              autoFocus
+              value={quickVoidReason}
+              onChange={(event) => setQuickVoidReason(event.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={voiding} onClick={() => setVoidTarget(null)}>Keep invoice</Button>
+            <Button
+              variant="destructive"
+              disabled={voiding || !quickVoidReason.trim()}
+              onClick={async () => {
+                if (!voidTarget) return;
+                setVoiding(true);
+                try {
+                  await serviceInvoiceService.update(voidTarget.invoiceNo, { status: "void", statusReason: quickVoidReason.trim() });
+                  toast.success(`${invoiceLabel} #${voidTarget.invoiceNo} voided.`);
+                  setVoidTarget(null);
+                  fetchList();
+                } catch (error) {
+                  const failure = error as { response?: { data?: { error?: string } }; message?: string };
+                  toast.error(failure.response?.data?.error || failure.message || "Failed to void invoice.");
+                } finally {
+                  setVoiding(false);
+                }
+              }}
+            >
+              {voiding && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Void invoice
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       <ConfirmDeleteDialog
