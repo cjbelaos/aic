@@ -1632,12 +1632,22 @@ export default function DeliveryReleasePage() {
       />
       <div className="space-y-6 min-w-0">
         <DocumentRegisterHeader
-          title="Delivery receipts"
+          eyebrow="Delivery management"
+          title="Delivery Receipts"
+          description="Review delivery receipts, signed scans, and linked invoices."
+          loading={loading && receipts.length === 0}
           actions={<div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={openCreateModal}><Plus className="h-4 w-4" />New delivery receipt</Button>
-            {canUploadScans && <Button size="sm" variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="h-4 w-4" />Bulk upload scans</Button>}
+            {canUploadScans && <Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button>}
+            <Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />Create New</Button>
           </div>}
-          cards={[]}
+          cards={[
+            { label: "Total", count: filteredReceipts.length, selected: registerStatus === "all", onClick: () => setRegisterStatus("all") },
+            ...(["created", "printed", "completed", "draft", "pending_approval", "rejected", "cancelled", "deleted"] as const)
+              .map(status => ({ status, count: filteredReceipts.filter(receipt => (receipt.status || "created") === status).length }))
+              // The everyday statuses always show; the rest only when there is something in them.
+              .filter(({ status, count }) => count > 0 || registerStatus === status || ["created", "completed", "draft", "cancelled"].includes(status))
+              .map(({ status, count }) => ({ label: receiptStatuses[status].label, count, selected: registerStatus === status, onClick: () => setRegisterStatus(status) })),
+          ]}
         />
         {listError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
           <span>{receipts.length ? "Couldn’t refresh delivery receipts. Showing the last loaded results." : "Couldn’t load delivery receipts."}</span>
@@ -1662,13 +1672,6 @@ export default function DeliveryReleasePage() {
           emptyState={<span role="status">{listError && !receipts.length ? "Retry to load the register." : invoiceLookupError && linkedDocumentFilter !== "all" ? "Retry the invoice lookup to use this filter." : hasFilters ? "No delivery receipts match your filters." : "No delivery receipts yet."}</span>}
           toolbarFilters={
             <>
-              <Select value={registerStatus} onValueChange={setRegisterStatus}>
-                <SelectTrigger aria-label="Receipt status" className="h-8 w-full sm:w-auto"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All statuses</SelectItem>
-                  {Object.entries(receiptStatuses).map(([status, { label }]) => <SelectItem key={status} value={status}>{label}</SelectItem>)}
-                </SelectContent>
-              </Select>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground whitespace-nowrap">
                   Delivered by
