@@ -17,7 +17,7 @@ export function DocumentRegisterHeader({ eyebrow, title, description, actions, c
       <div><h1 className="text-2xl font-semibold tracking-tight">{title}</h1><p className="text-sm text-muted-foreground">{description}</p></div>
       <div className="flex w-full flex-wrap gap-2 sm:w-auto">{actions}</div>
     </div>
-    <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3" aria-label="Filter by document status" aria-busy={loading}>
+    <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3" role="group" aria-label="Filter by document status" aria-busy={loading}>
       {cards.map(card => <button key={card.label} type="button" disabled={loading} aria-pressed={card.selected} onClick={card.onClick} className={cn("min-w-0 rounded-md border px-3 py-2 text-left transition-colors sm:min-w-28 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", card.selected ? "border-ring bg-muted" : "border-transparent bg-muted/60 hover:bg-muted")}><span className="block text-xs text-muted-foreground">{card.label}</span><strong className="text-xl tabular-nums">{loading ? "—" : card.count}</strong></button>)}
     </div>
   </section>;
