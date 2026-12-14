@@ -1,5 +1,5 @@
 /**
- * Renames every record's Scanned copy in Drive to `{DR|SR|SI}-{MM}-{DD}-{YYYY}-{No.}-{Customer}.{ext}`
+ * Renames every record's scanned copy in Drive using the shared scan filename rules
  * and moves Sales Invoice scans into the Sales Invoice scan folder.
  *
  *   npm run scans:rename          dry run: writes a CSV to tmp/ and changes nothing
@@ -147,7 +147,9 @@ const plans = await mapLimit(records, 8, async (record) => {
     date: record.date,
     number: record.number,
     customer: customerName(record.companyId),
-    extension: names.scanExtension(plan.currentName, file.mimeType ?? undefined),
+    extension: record.prefix === "SI" && file.mimeType === "application/pdf"
+      ? ".pdf"
+      : names.scanExtension(plan.currentName, file.mimeType ?? undefined),
   }).name;
   const parents = file.parents ?? [];
   const needsMove = record.prefix === "SI" && !(parents.length === 1 && parents[0] === SALES_INVOICE_SCAN_FOLDER_ID);

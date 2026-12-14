@@ -1,5 +1,6 @@
 /**
- * File names for scanned copies in Drive: `{DR|SR|SI}-{MM}-{DD}-{YYYY}-{No.}-{Customer}.{ext}`.
+ * Sales Invoice PDFs use `SI-{No.}-{Customer} (MM-DD-YYYY).pdf`.
+ * Other scans use `{DR|SR|SI}-{MM}-{DD}-{YYYY}-{No.}-{Customer}.{ext}`.
  * Dependency-free so the rename script can load it too.
  */
 
@@ -47,8 +48,12 @@ export function scannedCopyFileName(input: {
 }): { name: string; usedToday: boolean } {
   const parts = scanDateParts(input.date);
   const date = parts ?? scanDateParts(input.today ?? manilaIsoDate())!;
+  const formattedDate = `${date.mm}-${date.dd}-${date.yyyy}`;
+  const number = sanitizeFileNamePart(input.number);
   const customer = sanitizeFileNamePart(input.customer);
-  const base = [input.prefix, date.mm, date.dd, date.yyyy, sanitizeFileNamePart(input.number), customer].filter(Boolean).join("-");
+  const base = input.prefix === "SI" && input.extension === ".pdf"
+    ? `${[input.prefix, number, customer].filter(Boolean).join("-")} (${formattedDate})`
+    : [input.prefix, formattedDate, number, customer].filter(Boolean).join("-");
   return { name: `${base}${input.extension}`, usedToday: !parts };
 }
 

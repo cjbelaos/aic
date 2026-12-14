@@ -44,7 +44,15 @@ assert.equal(
 );
 assert.deepEqual(
   n.scannedCopyFileName({ prefix: 'SI', date: '', number: '77', customer: 'COMP-131', extension: '.pdf', today: '2026-11-28' }),
-  { name: 'SI-11-28-2026-77-COMP-131.pdf', usedToday: true },
+  { name: 'SI-77-COMP-131 (11-28-2026).pdf', usedToday: true },
+);
+assert.equal(
+  n.scannedCopyFileName({ prefix: 'SI', date: '12/14/2026', number: '2306', customer: 'HOLY ROSARY OF CABUYAO HOSPITAL INC.', extension: '.pdf' }).name,
+  'SI-2306-HOLY ROSARY OF CABUYAO HOSPITAL INC. (12-14-2026).pdf',
+);
+assert.equal(
+  n.scannedCopyFileName({ prefix: 'SI', date: '12/14/2026', number: '2306', customer: 'Fixture Customer', extension: '.jpg' }).name,
+  'SI-12-14-2026-2306-Fixture Customer.jpg',
 );
 
 // Drive links.

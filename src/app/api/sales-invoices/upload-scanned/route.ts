@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
       date: String(invoiceRow[1] ?? ""),
       number: invoiceNo,
       customer: customerName,
-      extension: scanExtension(file.name, file.type),
+      extension: file.type === "application/pdf" ? ".pdf" : scanExtension(file.name, file.type),
     });
 
     // 2. Upload the scanned file to Drive.

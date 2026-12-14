@@ -138,13 +138,13 @@ async function main() {
     );
     const actor = { userId: "admin", fullName: "Admin User" };
     const auth = { requireAuthenticatedSession: async () => actor, isAdminUser: () => true };
-    const uploadFolders = [];
+    const uploads = [];
     const google = {
       getSheetsClient: async () => sheets,
       getDatabaseSpreadsheetId: async () => "in-memory",
       getDriveUploadClient: async () => ({
         files: { create: async ({ requestBody }) => {
-          uploadFolders.push(...requestBody.parents);
+          uploads.push(requestBody);
           return { data: { id: "sales-scan" } };
         } },
         permissions: { create: async () => {} },
@@ -159,6 +159,7 @@ async function main() {
     const { POST } = load("src/app/api/sales-invoices/upload-scanned/route.ts", {
       "@/lib/googleSheets": google,
       "@/lib/auth/session": auth,
+      "@/lib/scanUploadAccess": load("src/lib/scanUploadAccess.ts", { "@/lib/auth/session": auth }),
       "@/lib/salesInvoiceSheets": sales,
       "@/lib/documentHandoverSheets": tracker,
       "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
@@ -172,7 +173,12 @@ async function main() {
     const scan = await response.json();
     assert.equal(scan.fileLink, "https://drive.google.com/file/d/sales-scan/view");
     assert.equal(scan.trackerWarning, undefined);
-    assert.deepEqual(uploadFolders, ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"]);
+    assert.equal(scan.fileName, "SI-1001-Fixture Customer (01-01-2024).pdf");
+    assert.deepEqual(uploads, [{
+      name: scan.fileName,
+      parents: ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"],
+      mimeType: "application/pdf",
+    }]);
     assert.equal(JSON.parse(db.SalesInvoices[1][19]).scannedFileLink, scan.fileLink);
     assert.equal(db.DocumentHandover[1][9], "handed_over", "Same-number Service Invoice is unaffected");
     assert.equal(db.DocumentHandover[2][9], "returned", "Sales Invoice scan returns its tracker entry");
