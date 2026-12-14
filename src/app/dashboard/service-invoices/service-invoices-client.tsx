@@ -40,12 +40,14 @@ import {
   MANUAL_INVOICE_CATEGORIES,
   SALES_INVOICE_CATEGORIES,
   matchesInvoiceFilters,
+  UNASSIGNED_TECHNICIAN,
 } from "@/lib/serviceInvoiceFilters";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { EntityTable, ArrowUpDown } from "@/components/ui/entity-table";
@@ -70,7 +72,7 @@ import {
   FileText,
   CheckCircle2,
   RotateCcw,
-  Recycle,
+  MoreHorizontal,
   X,
   Check,
   FileStack,
@@ -1069,6 +1071,7 @@ export default function ServiceInvoicesClient({
                 }}
                 disabled={previewing !== null}
                 title="View invoice details"
+                aria-label={`View ${invoiceLabel} ${row.original.invoiceNo}`}
               >
                 {previewing === row.original.invoiceNo ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1085,6 +1088,7 @@ export default function ServiceInvoicesClient({
                     window.open(row.original.driveFileLink, "_blank")
                   }
                   title="View stored attachment"
+                  aria-label="View stored attachment"
                 >
                   <ExternalLink className="h-4 w-4" />
                 </Button>
@@ -1099,6 +1103,7 @@ export default function ServiceInvoicesClient({
                     onClick={() => handleUploadClick(row.original.invoiceNo)}
                     disabled={uploading}
                     title={`Upload scanned ${invoiceLabel}`}
+                    aria-label={`Upload scanned ${invoiceLabel} ${row.original.invoiceNo}`}
                   >
                     {uploading && uploadTarget === row.original.invoiceNo ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -1107,32 +1112,6 @@ export default function ServiceInvoicesClient({
                     )}
                   </Button>
                   )}
-                  {!isSales && row.original.salesOrderId &&
-                    (row.original.manualCompletionStatus === "COMPLETED" ? (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-amber-600 hover:text-amber-800"
-                        onClick={() => {
-                          setReversalTarget(row.original);
-                          setReversalDate(new Date().toISOString().split("T")[0]);
-                          setReversalNotes("");
-                        }}
-                        title="Reverse manual service completion"
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-emerald-600 hover:text-emerald-800"
-                        onClick={() => openManualCompletion(row.original)}
-                        title="Mark service complete"
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                      </Button>
-                    ))}
                   {!isSales && (row.original.serviceReportId ? (
                     <Button
                       variant="ghost"
@@ -1144,6 +1123,7 @@ export default function ServiceInvoicesClient({
                         )
                       }
                       title={`View Service Report${reportTypeLabelFor(row.original.serviceReportId)}`}
+                      aria-label={`View Service Report for ${row.original.invoiceNo}`}
                     >
                       <FileText className="h-4 w-4" />
                     </Button>
@@ -1158,6 +1138,11 @@ export default function ServiceInvoicesClient({
                           title={
                             row.original.assignedTechnicianUserId
                               ? "Create Service Report"
+                              : "Assign a technician before creating a Service Report."
+                          }
+                          aria-label={
+                            row.original.assignedTechnicianUserId
+                              ? `Create Service Report for ${row.original.invoiceNo}`
                               : "Assign a technician before creating a Service Report."
                           }
                         >
@@ -1187,51 +1172,92 @@ export default function ServiceInvoicesClient({
                     </DropdownMenu>
                   ))}
                   {!locked && (
-                    <>
-                      {row.original.status === "created" &&
-                        !row.original.replacementInvoiceNo && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                            title="Cancel and create corrected copy"
-                            aria-label="Cancel and create corrected copy"
-                            disabled={
-                              !!correctingInvoiceNo ||
-                              row.original.paymentStatus !== "unpaid"
-                            }
-                            onClick={() => {
-                              setCancelTarget(row.original);
-                              setCancelReason("");
-                            }}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                      onClick={() => setEditTarget(row.original)}
+                      title="Edit"
+                      aria-label={`Edit ${invoiceLabel} ${row.original.invoiceNo}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  )}
+                  {((!isSales && row.original.salesOrderId) || !locked) && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          title="More actions"
+                          aria-label={`More actions for ${invoiceLabel} ${row.original.invoiceNo}`}
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {!isSales && row.original.salesOrderId &&
+                          (row.original.manualCompletionStatus === "COMPLETED" ? (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setReversalTarget(row.original);
+                                setReversalDate(new Date().toISOString().split("T")[0]);
+                                setReversalNotes("");
+                              }}
+                            >
+                              <RotateCcw className="mr-2 h-4 w-4 text-amber-600" />
+                              Reverse manual service completion
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem
+                              onClick={() => openManualCompletion(row.original)}
+                            >
+                              <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-600" />
+                              Mark service complete
+                            </DropdownMenuItem>
+                          ))}
+                        {!locked &&
+                          row.original.status === "created" &&
+                          !row.original.replacementInvoiceNo && (
+                            <DropdownMenuItem
+                              disabled={
+                                !!correctingInvoiceNo ||
+                                row.original.paymentStatus !== "unpaid"
+                              }
+                              onClick={() => {
+                                setCancelTarget(row.original);
+                                setCancelReason("");
+                              }}
+                            >
+                              {correctingInvoiceNo === row.original.invoiceNo ? (
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                              ) : null}
+                              Cancel invoice and replace
+                              {row.original.paymentStatus !== "unpaid" && (
+                                <span className="ml-2 text-xs text-muted-foreground">
+                                  Locked: payment recorded
+                                </span>
+                              )}
+                            </DropdownMenuItem>
+                          )}
+                        {!locked && (
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            disabled={row.original.paymentStatus !== "unpaid"}
+                            onClick={() => setDeleteTarget(row.original)}
                           >
-                            {correctingInvoiceNo === row.original.invoiceNo ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Recycle className="h-4 w-4" aria-hidden="true" />
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete
+                            {row.original.paymentStatus !== "unpaid" && (
+                              <span className="ml-2 text-xs text-muted-foreground">
+                                Locked: payment recorded
+                              </span>
                             )}
-                          </Button>
+                          </DropdownMenuItem>
                         )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                        onClick={() => setEditTarget(row.original)}
-                        title="Edit"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => setDeleteTarget(row.original)}
-                        disabled={row.original.paymentStatus !== "unpaid"}
-                        title="Delete"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   )}
                 </>
               )}
@@ -1265,6 +1291,7 @@ export default function ServiceInvoicesClient({
   const [filterCategories, setFilterCategories] = useState<string[]>([]);
   const [filterPayments, setFilterPayments] = useState<string[]>([]);
   const [filterScanned, setFilterScanned] = useState<string[]>([]);
+  const [filterTechnicians, setFilterTechnicians] = useState<string[]>([]);
   const [filterStatuses, setFilterStatuses] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const invalidRange = !!(
@@ -1283,6 +1310,31 @@ export default function ServiceInvoicesClient({
       ].sort((a, b) => a.label.localeCompare(b.label)),
     [invoices],
   );
+  const createdPresetValue = (() => {
+    if (!createdFrom && !createdTo) return "";
+    for (const key of ["today", "week", "month"] as const) {
+      const range = reportRange(key);
+      if (range.startDate === createdFrom && range.endDate === createdTo) return key;
+    }
+    return "";
+  })();
+  const technicianFilterOptions = useMemo(() => {
+    const names = new Map<string, string>();
+    let hasUnassigned = false;
+    for (const invoice of invoices) {
+      if (invoice.assignedTechnicianUserId)
+        names.set(
+          invoice.assignedTechnicianUserId,
+          invoice.assignedTechnicianName || invoice.assignedTechnicianUserId,
+        );
+      else hasUnassigned = true;
+    }
+    const options = [...names].map(([value, label]) => ({ value, label }));
+    options.sort((a, b) => a.label.localeCompare(b.label));
+    if (hasUnassigned)
+      options.push({ value: UNASSIGNED_TECHNICIAN, label: "Unassigned" });
+    return options;
+  }, [invoices]);
   const matchingInvoices = useMemo(
     () =>
       invoices.filter((invoice) => {
@@ -1296,6 +1348,7 @@ export default function ServiceInvoicesClient({
           categories: filterCategories,
           paymentStatuses: filterPayments,
           scannedStatuses: filterScanned,
+          technicians: filterTechnicians,
           dateFrom: filterDateFrom,
           dateTo: filterDateTo,
           month: filterMonth,
@@ -1317,6 +1370,7 @@ export default function ServiceInvoicesClient({
       filterCategories,
       filterPayments,
       filterScanned,
+      filterTechnicians,
     ],
   );
   const displayInvoices = useMemo(
@@ -1347,6 +1401,7 @@ export default function ServiceInvoicesClient({
     `Categories: ${filterCategories.join(", ") || "All"}`,
     `Payment statuses: ${filterPayments.map((value) => PAYMENT_LABELS[value as keyof typeof PAYMENT_LABELS]).join(", ") || "All"}`,
     `Scanned copies: ${filterScanned.join(", ") || "All"}`,
+    `Technicians: ${filterTechnicians.map((value) => technicianFilterOptions.find((option) => option.value === value)?.label || value).join(", ") || "All"}`,
     `Search: ${search || "None"}`,
     `Delivery receipt: ${viewDrRaw || "All"}`,
   ];
@@ -1803,6 +1858,7 @@ export default function ServiceInvoicesClient({
     setFilterStatuses([]);
     setFilterPayments([]);
     setFilterScanned([]);
+    setFilterTechnicians([]);
     setFilterDateFrom("");
     setFilterDateTo("");
     setFilterMonth("");
@@ -1836,6 +1892,14 @@ export default function ServiceInvoicesClient({
       label: `Payment: ${PAYMENT_LABELS[value as keyof typeof PAYMENT_LABELS]}`,
       remove: () =>
         setFilterPayments((values) => values.filter((item) => item !== value)),
+    })),
+    ...filterTechnicians.map((value) => ({
+      key: `technician-${value}`,
+      label: `Technician: ${technicianFilterOptions.find((option) => option.value === value)?.label || value}`,
+      remove: () =>
+        setFilterTechnicians((values) =>
+          values.filter((item) => item !== value),
+        ),
     })),
     ...filterScanned.map((value) => ({
       key: `scan-${value}`,
@@ -1917,7 +1981,10 @@ export default function ServiceInvoicesClient({
         hidden={!filtersOpen}
         className="rounded-md border bg-muted/20 p-4"
       >
-        <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
+        <div className="space-y-5">
+        <div role="group" aria-label="Who" className="space-y-3">
+          <h3 className="text-sm font-medium">Who</h3>
+          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
           <div>
             <Label>Customer</Label>
             <FilterMultiSelect
@@ -1927,6 +1994,76 @@ export default function ServiceInvoicesClient({
               onChange={setFilterCustomers}
             />
           </div>
+          {!isSales && (
+            <div>
+                <Label>Assigned technician</Label>
+                <FilterMultiSelect
+                  label="Assigned technician"
+                  values={filterTechnicians}
+                  options={technicianFilterOptions}
+                  onChange={setFilterTechnicians}
+                />
+              </div>
+          )}
+          </div>
+        </div>
+        <div role="group" aria-label="What" className="space-y-3">
+          <h3 className="text-sm font-medium">What</h3>
+          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
+          <div>
+            <Label>Invoice category</Label>
+            <FilterMultiSelect
+              label="Invoice category"
+              values={filterCategories}
+              options={[...categoryChoices, "Uncategorized"].map(
+                (value) => ({ value, label: value }),
+              )}
+              onChange={setFilterCategories}
+            />
+          </div>
+          <div>
+            <Label>Invoice status</Label>
+            <FilterMultiSelect
+              label="Invoice status"
+              values={filterStatuses}
+              options={["created", "draft", "cancelled", "void"].map(
+                (value) => ({
+                  value,
+                  label: value.charAt(0).toUpperCase() + value.slice(1),
+                }),
+              )}
+              onChange={setFilterStatuses}
+            />
+          </div>
+          <div>
+            <Label>Payment status</Label>
+            <FilterMultiSelect
+              label="Payment status"
+              values={filterPayments}
+              options={Object.entries(PAYMENT_LABELS).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+              onChange={setFilterPayments}
+            />
+          </div>
+          <div>
+            <Label>Scanned copy</Label>
+            <FilterMultiSelect
+              label="Scanned copy"
+              values={filterScanned}
+              options={[
+                { value: "scanned", label: "Scanned" },
+                { value: "not_scanned", label: "Not scanned" },
+              ]}
+              onChange={setFilterScanned}
+            />
+          </div>
+          </div>
+        </div>
+        <div role="group" aria-label="When" className="space-y-3">
+          <h3 className="text-sm font-medium">When</h3>
+          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
           <div>
             <Label htmlFor="invoice-filter-from">Invoice date from</Label>
             <DatePickerInput
@@ -1964,44 +2101,10 @@ export default function ServiceInvoicesClient({
             />
           </div>
           <div>
-            <Label>Payment status</Label>
-            <FilterMultiSelect
-              label="Payment status"
-              values={filterPayments}
-              options={Object.entries(PAYMENT_LABELS).map(([value, label]) => ({
-                value,
-                label,
-              }))}
-              onChange={setFilterPayments}
-            />
-          </div>
-          <div>
-            <Label>Scanned copy</Label>
-            <FilterMultiSelect
-              label="Scanned copy"
-              values={filterScanned}
-              options={[
-                { value: "scanned", label: "Scanned" },
-                { value: "not_scanned", label: "Not scanned" },
-              ]}
-              onChange={setFilterScanned}
-            />
-          </div>
-          <div>
-            <Label>Invoice category</Label>
-            <FilterMultiSelect
-              label="Invoice category"
-              values={filterCategories}
-              options={[...categoryChoices, "Uncategorized"].map(
-                (value) => ({ value, label: value }),
-              )}
-              onChange={setFilterCategories}
-            />
-          </div>
-          <div>
             <Label>Creation period (PH)</Label>
             <SearchableSelect
-              placeholder="Choose a preset..."
+              value={createdPresetValue}
+              placeholder={createdFrom || createdTo ? "Custom range" : "Choose a preset..."}
               searchPlaceholder="Search creation periods..."
               options={[
                 { value: "all", label: "All creation dates" },
@@ -2043,20 +2146,9 @@ export default function ServiceInvoicesClient({
               onChange={(selectedDate) => setCreatedTo(selectedDate)}
             />
           </div>
-          <div>
-            <Label>Invoice status</Label>
-            <FilterMultiSelect
-              label="Invoice status"
-              values={filterStatuses}
-              options={["created", "draft", "cancelled", "void"].map(
-                (value) => ({
-                  value,
-                  label: value.charAt(0).toUpperCase() + value.slice(1),
-                }),
-              )}
-              onChange={setFilterStatuses}
-            />
           </div>
+          <p className="text-xs text-muted-foreground">Choosing an invoice month replaces the invoice date range, and the other way around.</p>
+        </div>
         </div>
       </div>
       {(filterChips.length > 0 || search) && (
@@ -2115,7 +2207,7 @@ export default function ServiceInvoicesClient({
         <DocumentRegisterHeader
           eyebrow="Invoice management"
           title={`${invoiceLabel}s`}
-          description="Review invoices, scanned copies, and payment labels."
+          description="Review invoices, scanned copies, and payment status."
           loading={loading}
           actions={viewOnly ? undefined : (
             <div className="flex flex-wrap gap-2">
@@ -2173,7 +2265,7 @@ export default function ServiceInvoicesClient({
                   className="border-blue-300 text-blue-700 hover:bg-blue-100 hover:text-blue-800"
                   onClick={() => router.replace(invoicePath)}
                 >
-                  Show All SRs
+                  Show all {invoiceLabel}s
                 </Button>
               </div>
             )}
@@ -2299,6 +2391,7 @@ export default function ServiceInvoicesClient({
           className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto"
           onInteractOutside={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
         >
           <DialogHeader>
             <DialogTitle>Create {invoiceLabel}</DialogTitle>
@@ -2661,7 +2754,7 @@ export default function ServiceInvoicesClient({
             </div>
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 border-t bg-background px-6 py-4">
             <Button
               variant="outline"
               onClick={() => setModalOpen(false)}
@@ -2680,7 +2773,6 @@ export default function ServiceInvoicesClient({
             <Button
               onClick={handleSaveInvoice}
               disabled={drafting || printing}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
             >
               {printing ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -3212,10 +3304,13 @@ export default function ServiceInvoicesClient({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Cancel and create corrected copy - #{cancelTarget?.invoiceNo}
+              Cancel invoice and replace - #{cancelTarget?.invoiceNo}
             </DialogTitle>
+            <DialogDescription>
+              This cancels the invoice and creates an editable corrected draft. Only unpaid invoices can be cancelled, and the cancellation cannot be undone.
+            </DialogDescription>
           </DialogHeader>
-          <Label htmlFor="cancel-reason">Reason *</Label>
+          <Label htmlFor="cancel-reason">Reason (required)</Label>
           <Textarea
             id="cancel-reason"
             value={cancelReason}
@@ -3230,6 +3325,7 @@ export default function ServiceInvoicesClient({
               Back
             </Button>
             <Button
+              variant="destructive"
               disabled={!!correctingInvoiceNo || !cancelReason.trim()}
               onClick={async () => {
                 if (!cancelTarget) return;
@@ -3258,7 +3354,7 @@ export default function ServiceInvoicesClient({
                 }
               }}
             >
-              Cancel and create corrected copy
+              Cancel invoice and replace
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -12,8 +12,11 @@ export interface InvoiceFilters {
   statuses?: readonly string[];
   paymentStatuses?: readonly string[];
   scannedStatuses?: readonly string[];
+  technicians?: readonly string[];
   search?: string;
 }
+
+export const UNASSIGNED_TECHNICIAN = "__unassigned__";
 
 export function invoiceCategory(salesOrderId: string | undefined, contractId: string | undefined, categories: ReadonlyMap<string, string>): string {
   if (salesOrderId) return categories.get(salesOrderId) || "Uncategorized";
@@ -40,11 +43,12 @@ export function categoryForInvoice(invoice: { salesOrderId?: string; contractId?
   return automatic !== "Uncategorized" ? automatic : manualCategoryLabel(invoice.manualCategories ?? []);
 }
 
-export function matchesInvoiceFilters(invoice: { customerId: string; category?: string; manualCategories?: string[]; categorySource?: string; paymentStatus?: "unpaid" | "partial" | "full"; scannedStatus?: string; date: string; createdAt?: string; status?: string; invoiceNo?: string; companyName?: string; preparedBy?: string; poNo?: string; trNo?: string; drNumber?: number; items?: { description: string }[] }, filters: InvoiceFilters): boolean {
+export function matchesInvoiceFilters(invoice: { customerId: string; category?: string; manualCategories?: string[]; categorySource?: string; paymentStatus?: "unpaid" | "partial" | "full"; scannedStatus?: string; assignedTechnicianUserId?: string; date: string; createdAt?: string; status?: string; invoiceNo?: string; companyName?: string; preparedBy?: string; poNo?: string; trNo?: string; drNumber?: number; items?: { description: string }[] }, filters: InvoiceFilters): boolean {
   if (invoice.status === "deleted") return false;
   if ((filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) || (filters.createdFrom && filters.createdTo && filters.createdFrom > filters.createdTo)) return false;
   if (filters.paymentStatuses?.length && !filters.paymentStatuses.includes(paymentStatusFor(invoice.status || "", invoice))) return false;
   if (filters.scannedStatuses?.length && !filters.scannedStatuses.includes(invoice.scannedStatus || "not_scanned")) return false;
+  if (filters.technicians?.length && !filters.technicians.includes(invoice.assignedTechnicianUserId || UNASSIGNED_TECHNICIAN)) return false;
   if (filters.statuses?.length && !filters.statuses.includes(invoice.status || "")) return false;
   if (filters.createdFrom || filters.createdTo) {
     const timestamp = new Date(invoice.createdAt || "");
