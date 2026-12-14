@@ -105,6 +105,16 @@ import { REPORT_TYPE_LABELS } from "@/lib/serviceReports/labels";
 import type { ServiceReportType } from "@/types/serviceReport";
 import { ServiceInvoicePreviewModal } from "@/components/service-invoice-preview-modal";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { suggestNextInvoiceNo } from "@/lib/nextInvoiceNo";
 import {
@@ -126,6 +136,107 @@ const EMPTY_LINE_ITEM: LineItem = {
   quantity: 1,
   unitPrice: 0,
 };
+
+function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-4 border-t pt-5 first:border-t-0 first:pt-0">
+      <h3 className="text-base font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** Field-level error. The data attribute lets a failed save scroll to the first one. */
+function FieldError({ id, message }: { id?: string; message?: string }) {
+  if (!message) return null;
+  return <p id={id} role="alert" data-form-error className="text-sm text-destructive">{message}</p>;
+}
+
+const ITEM_GRID = "sm:grid-cols-[minmax(12rem,1fr)_6rem_7rem_7rem_2.25rem]";
+
+/** Line-item rows shared by Create and Edit. Rows stack as cards on phones. */
+function InvoiceItemRows({ items, showPackage, showErrors, onUpdate, onRemove }: {
+  items: LineItem[];
+  showPackage: boolean;
+  showErrors?: boolean;
+  onUpdate: (index: number, field: keyof LineItem, value: string | number | boolean) => void;
+  onRemove: (index: number) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <div className="space-y-2">
+      <div className={`hidden gap-2 px-1 text-sm font-medium text-muted-foreground sm:grid ${ITEM_GRID}`}>
+        <div>Item / Description</div>
+        <div>Qty</div>
+        <div>Unit Price</div>
+        <div className="text-right">Amount</div>
+        <div />
+      </div>
+      {items.map((item, idx) => {
+        const badQty = !!showErrors && !(Number(item.quantity) > 0);
+        return (
+          <div key={idx} className={`grid grid-cols-2 gap-2 rounded-md border p-3 sm:items-start sm:rounded-none sm:border-0 sm:p-0 ${ITEM_GRID}`}>
+            <div className="col-span-2 space-y-1 sm:col-span-1">
+              <Label className="sm:sr-only" htmlFor={`item-desc-${idx}`}>Item / Description</Label>
+              <Input
+                id={`item-desc-${idx}`}
+                className="uppercase"
+                value={item.description}
+                placeholder="Description (saved in capitals)"
+                onChange={(e) => onUpdate(idx, "description", e.target.value.toUpperCase())}
+              />
+              {showPackage && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={!!item.includedInPackage} onChange={(e) => onUpdate(idx, "includedInPackage", e.target.checked)} />
+                  Included in package
+                </label>
+              )}
+            </div>
+            <div className="space-y-1">
+              <Label className="sm:sr-only" htmlFor={`item-qty-${idx}`}>Qty</Label>
+              <Input
+                id={`item-qty-${idx}`}
+                type="number"
+                min="1"
+                aria-invalid={badQty || undefined}
+                value={item.quantity}
+                onChange={(e) => onUpdate(idx, "quantity", parseFloat(e.target.value) || 0)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="sm:sr-only" htmlFor={`item-price-${idx}`}>Unit Price</Label>
+              <Input
+                id={`item-price-${idx}`}
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={item.includedInPackage}
+                value={item.includedInPackage ? "" : item.unitPrice}
+                onChange={(e) => onUpdate(idx, "unitPrice", parseFloat(e.target.value) || 0)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 sm:block sm:pt-2 sm:text-right">
+              <span className="text-sm text-muted-foreground sm:hidden">Amount</span>
+              <span className="text-sm tabular-nums text-muted-foreground">
+                {item.includedInPackage ? "" : (item.quantity * item.unitPrice).toLocaleString("en-PH", { style: "currency", currency: "PHP" })}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="col-span-2 justify-self-end text-destructive sm:col-span-1"
+              aria-label={`Remove item ${idx + 1}`}
+              onClick={() => onRemove(idx)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Quarter labels for a quarterly PMS invoice: the invoice date's quarter and the next (advance). */
 function pmsQuarterLabels(date: string, contract: Contract | undefined): { current: string; advance: string } | undefined {
@@ -158,7 +269,7 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
       <SelectTrigger className="w-full" aria-label="Billing type"><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem value="REGULAR">Regular invoice</SelectItem>
-        {invoiceKind === "service" && <SelectItem value="PMS_CONTRACT">PMS contract billing</SelectItem>}
+        {invoiceKind === "service" && <SelectItem value="PMS_CONTRACT">PMS (preventive maintenance) contract billing</SelectItem>}
       </SelectContent>
     </Select>
     </div>
@@ -167,7 +278,7 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
       <Label>PMS contract *</Label>
       <SearchableSelect value={contractId} onValueChange={onContractChange} disabled={!customerId} options={options.map(c => ({ value: c.id, label: `${c.id}${c.description ? ` — ${c.description}` : ""} — ₱${Number(c.monthlyServiceFee).toLocaleString("en-PH")} / ${c.serviceFeeFrequency === "Quarterly" ? "quarter" : "month"}` }))} placeholder="Select PMS contract" />
       {contractId && <Button type="button" variant="ghost" size="sm" className="h-6 px-0 text-xs" onClick={() => onContractChange("")}>Clear contract</Button>}
-      {!options.length && <p className="text-xs text-muted-foreground">No active contract with a service fee is available for this customer.</p>}
+      {!options.length && <p className="text-sm text-muted-foreground">No active contract with a service fee is available for this customer.</p>}
       {quarters && <div className="space-y-1.5 pt-1">
         <Label>Billing period</Label>
         <Select value={advance ? "advance" : "current"} onValueChange={value => onAdvanceChange(value === "advance")}>
@@ -178,10 +289,16 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
           </SelectContent>
         </Select>
       </div>}
-      <p className="text-xs text-muted-foreground">Contract charge only. Bill additional services and parts separately.</p>
-    </> : automatic && invoiceKind === "service" ? <><Label>Invoice category</Label><p className="text-xs text-muted-foreground">Category follows the linked Sales Order.</p></> : <>
-      <InvoiceCategoryPicker categories={invoiceKind === "sales" ? SALES_INVOICE_CATEGORIES : MANUAL_INVOICE_CATEGORIES} values={categories} onChange={values => onCategoriesChange(values.includes("PMS") && values.length > 1 ? (values.at(-1) === "PMS" ? ["PMS"] : values.filter(value => value !== "PMS")) : values)} />
-      <p className="text-xs text-muted-foreground">{invoiceKind === "sales" ? "Select one or more categories (required)." : "Select one or more. Bill non-contract PMS separately from other categories."}</p>
+      <p className="text-sm text-muted-foreground">Contract charge only. Bill additional services and parts separately.</p>
+    </> : automatic && invoiceKind === "service" ? <><Label>Invoice category</Label><p className="text-sm text-muted-foreground">Category follows the linked Sales Order.</p></> : <>
+      <InvoiceCategoryPicker categories={invoiceKind === "sales" ? SALES_INVOICE_CATEGORIES : MANUAL_INVOICE_CATEGORIES} values={categories} onChange={values => {
+        if (values.includes("PMS") && values.length > 1) {
+          const pmsPicked = values.at(-1) === "PMS";
+          toast.info(pmsPicked ? "PMS is billed on its own, so the other categories were cleared." : "PMS can't be combined with other categories, so PMS was removed.");
+          onCategoriesChange(pmsPicked ? ["PMS"] : values.filter(value => value !== "PMS"));
+        } else onCategoriesChange(values);
+      }} />
+      <p className="text-sm text-muted-foreground">{invoiceKind === "sales" ? "Select one or more categories (required)." : "Select one or more. Bill non-contract PMS separately from other categories."}</p>
     </>}
     </div>
   </div>;
@@ -254,6 +371,12 @@ export default function ServiceInvoicesClient({
 
   /* Create modal state */
   const [modalOpen, setModalOpen] = useState(false);
+  /** Inline errors appear after a failed save and clear themselves as fields are fixed. */
+  const [showErrors, setShowErrors] = useState<"draft" | "final" | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
+  const [refDetailsOpen, setRefDetailsOpen] = useState(false);
+  const [replaceConfirm, setReplaceConfirm] = useState<{ message: string; run: () => void | Promise<void> } | null>(null);
   const [invoiceNo, setInvoiceNo] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState("");
   const [invoiceDate, setInvoiceDate] = useState(
@@ -1032,7 +1155,7 @@ export default function ServiceInvoicesClient({
             return (
               <div className="flex flex-col text-xs">
                 <span className="text-foreground">{dateStr}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {timeStr}
                 </span>
               </div>
@@ -1427,8 +1550,53 @@ export default function ServiceInvoicesClient({
     setSelectedContractId("");
     setBillingMode("REGULAR");
     setCreateCategories([]);
+    setShowErrors(null);
+    setRefDetailsOpen(false);
     setModalOpen(true);
   }, [isSales, invoices]);
+
+  /** Errors in form order. Drafts only need the fields that identify the invoice. */
+  const validateCreate = (final: boolean) => {
+    const e: Record<string, string> = {};
+    if (!referenceMode) e.reference = "Choose Sales Order or Legacy SO / TR Number.";
+    else if (referenceMode === "SALES_ORDER" && !linkedDrNumber && !linkedSalesOrderId)
+      e.salesOrder = "Select a Sales Order or link a Delivery Receipt.";
+    if (!selectedCustomer) e.customer = "Select a customer.";
+    if (final && !invoiceNo.trim()) e.invoiceNo = "Enter the invoice number from the paper invoice.";
+    if (billingMode === "PMS_CONTRACT" && !selectedContractId) e.contract = "Select a PMS contract.";
+    if (billingMode === "REGULAR" && (isSales || (!linkedSalesOrderId && !drSalesOrders[linkedDrNumber])) && !createCategories.length)
+      e.category = "Select at least one invoice category.";
+    if (final && lineItems.length === 0) e.items = "Add at least one item.";
+    else if (final && lineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
+    if (final && !preparedBy.trim()) e.preparedBy = "Prepared by is required.";
+    if (isSales && !assignedPicUserId) e.pic = "Choose who delivers this invoice.";
+    if (final && !isSales && !technicianId) e.technician = "Select the service technician before finalizing.";
+    return e;
+  };
+  const createErrors = showErrors ? validateCreate(showErrors === "final") : {};
+  /** Reports the first error by toast, marks every error inline and scrolls to the first. Returns true when invalid. */
+  const rejectInvalid = (final: boolean) => {
+    const errors = validateCreate(final);
+    const messages = Object.values(errors);
+    if (!messages.length) return false;
+    setShowErrors(final ? "final" : "draft");
+    toast.error(messages.length > 1 ? `${messages[0]} ${messages.length - 1} more to fix.` : messages[0]);
+    requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
+    return true;
+  };
+  const createDirty = !!(selectedCustomer || lineItems.length || linkedDrNumber || linkedSalesOrderId || referenceMode || poNo || trNo || createCategories.length);
+  const requestCloseCreate = () => {
+    if (drafting || printing) return;
+    if (createDirty) setDiscardOpen(true);
+    else setModalOpen(false);
+  };
+  const applyCustomer = (customer: string) => {
+    setSelectedCustomer(customer);
+    setSelectedContractId("");
+    if (billingMode === "PMS_CONTRACT") setLineItems([]);
+    setLinkedDrNumber("");
+    setLinkedSalesOrderId("");
+  };
 
   /* Deep link from a Sales Order: /dashboard/service-invoices?salesOrderId=… */
   const salesOrderPrefillId = searchParams.get("salesOrderId");
@@ -1488,45 +1656,8 @@ export default function ServiceInvoicesClient({
 
   const handleSaveInvoice = async () => {
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
-    if (isSales && !assignedPicUserId) { toast.error("Assigned PIC is required for invoice delivery."); return; }
-    if (billingMode === "PMS_CONTRACT" && !selectedContractId) {
-      toast.error("Select a PMS contract."); return;
-    }
-    if (billingMode === "REGULAR" && (isSales || (!linkedSalesOrderId && !drSalesOrders[linkedDrNumber])) && !createCategories.length) {
-      toast.error("Select an invoice category before saving."); return;
-    }
-    if (!referenceMode) {
-      toast.error("Choose Sales Order or Legacy TR Number first.");
-      return;
-    }
-    if (
-      referenceMode === "SALES_ORDER" &&
-      !linkedDrNumber &&
-      !linkedSalesOrderId
-    ) {
-      toast.error("Select a Sales Order or link a Delivery Report.");
-      return;
-    }
-    if (!invoiceNo.trim()) {
-      toast.error("Invoice No. is required.");
-      return;
-    }
-    if (!selectedCustomer) {
-      toast.error("Please select a customer.");
-      return;
-    }
-    if (!preparedBy.trim()) {
-      toast.error("Prepared by is required.");
-      return;
-    }
     if (drLoading || drLoadError) { toast.error(drLoadError || "Wait for the DR items to load."); return; }
-    if (lineItems.length === 0) {
-      toast.error("Please add at least one item.");
-      return;
-    }
-
-
-    if (!isSales && !technicianId) { toast.error("Service Technician is required before finalizing."); return; }
+    if (rejectInvalid(true)) return;
     setPrinting(true);
     try {
       const payload = {
@@ -1556,7 +1687,7 @@ export default function ServiceInvoicesClient({
         assignedTechnicianUserId: technicianId || undefined,
       };
       const res = await serviceInvoiceService.createAndPopulateSheet(payload);
-      toast.success("Service invoice recorded!");
+      toast.success(`${invoiceLabel} #${payload.invoiceNo} recorded for ${customerOptions.find((option) => option.value === selectedCustomer)?.label ?? "the customer"}.`);
       if (res.trackerAssignmentWarning)
         toast.warning(res.trackerAssignmentWarning);
       setModalOpen(false);
@@ -1575,29 +1706,7 @@ export default function ServiceInvoicesClient({
   const handleSaveDraft = async () => {
     if (drLoading || drLoadError) { toast.error(drLoadError || "Wait for the DR items to load."); return; }
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
-    if (isSales && !assignedPicUserId) { toast.error("Assigned PIC is required for invoice delivery."); return; }
-    if (billingMode === "PMS_CONTRACT" && !selectedContractId) {
-      toast.error("Select a PMS contract."); return;
-    }
-    if (billingMode === "REGULAR" && (isSales || (!linkedSalesOrderId && !drSalesOrders[linkedDrNumber])) && !createCategories.length) {
-      toast.error("Select an invoice category before saving."); return;
-    }
-    if (!referenceMode) {
-      toast.error("Choose Sales Order or Legacy TR Number first.");
-      return;
-    }
-    if (
-      referenceMode === "SALES_ORDER" &&
-      !linkedDrNumber &&
-      !linkedSalesOrderId
-    ) {
-      toast.error("Select a Sales Order or link a Delivery Report.");
-      return;
-    }
-    if (!selectedCustomer) {
-      toast.error("Please select a customer.");
-      return;
-    }
+    if (rejectInvalid(false)) return;
 
     setDrafting(true);
     try {
@@ -2021,7 +2130,8 @@ export default function ServiceInvoicesClient({
               onChange={setFilterCategories}
             />
           </div>
-          <div>
+          {/* On the Invoices tab the status cards above the list are the status filter. */}
+          {activeTab !== "invoices" && <div>
             <Label>Invoice status</Label>
             <FilterMultiSelect
               label="Invoice status"
@@ -2034,7 +2144,7 @@ export default function ServiceInvoicesClient({
               )}
               onChange={setFilterStatuses}
             />
-          </div>
+          </div>}
           <div>
             <Label>Payment status</Label>
             <FilterMultiSelect
@@ -2250,11 +2360,11 @@ export default function ServiceInvoicesClient({
           )}
           <TabsContent value="invoices" className="space-y-6">
             {viewDrRaw && (
-              <div className="bg-blue-50 border border-blue-200 p-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-blue-800">
+              <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 p-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-blue-800 dark:text-blue-200">
                   Showing {invoiceLabel}s linked to DR #
                   <span className="font-semibold">{viewDrRaw}</span>
-                  <span className="text-blue-700/70">
+                  <span className="text-blue-700/70 dark:text-blue-300/70">
                     {" "}
                     ({displayInvoices.length} found)
                   </span>
@@ -2386,404 +2496,362 @@ export default function ServiceInvoicesClient({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent
-          className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto"
-          onInteractOutside={(e) => e.preventDefault()}
-          onPointerDownOutside={(e) => e.preventDefault()}
-          onEscapeKeyDown={(e) => e.preventDefault()}
-        >
+      <Dialog open={modalOpen} onOpenChange={(open) => { if (open) setModalOpen(true); else requestCloseCreate(); }}>
+        <DialogContent className="sm:max-w-[80vw] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Create {invoiceLabel}</DialogTitle>
           </DialogHeader>
 
           <div className="space-y-6">
-            {/* Row 1: Invoice No., Customer, Date */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-              <div className="space-y-2 md:col-span-3">
-                <Label>
-                  Invoice No.{" "}
-                  <span className="text-destructive text-xs">
-                    (required unless draft)
-                  </span>
-                </Label>
-                <Input
-                  value={invoiceNo}
-                  onChange={(e) => setInvoiceNo(e.target.value)}
-                  placeholder="From the paper invoice"
-                />
-              </div>
-              <div className="space-y-1.5 md:col-span-6">
-                <Label>
-                  Customer Name <span className="text-destructive">*</span>
-                </Label>
-                <SearchableSelect
-                  value={selectedCustomer}
-                  onValueChange={(customer) => {
-                    setSelectedCustomer(customer);
-                    if (!isSales && linkedDrNumber) return;
-                    setSelectedContractId("");
-                    if (billingMode === "PMS_CONTRACT") setLineItems([]);
-                    setLinkedDrNumber("");
-                    setLinkedSalesOrderId("");
-                  }}
-                  options={customerOptions}
-                  placeholder="Select Customer"
-                />
-              </div>
-              <div className="space-y-2 md:col-span-3">
-                <Label>
-                  Date <span className="text-destructive">*</span>
-                </Label>
-                <DatePickerInput
-                  value={invoiceDate}
-                  onChange={(selectedDate) => {
-                    const contract = contracts.find(c => c.id === selectedContractId);
-                    try {
-                      // Keep the chosen billing period (this quarter or advance) across date changes.
-                      if (billingMode === "PMS_CONTRACT" && contract) setLineItems([pmsInvoiceItem(selectedDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), isAdvancePmsItem(lineItems[0], invoiceDate, contract))]);
-                      setInvoiceDate(selectedDate);
-                    } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-                  }}
-                />
-              </div>
-              {/* The assigned technician is edited next to the Linked DR below. */}
-            </div>
-
-            <InvoiceBillingFields invoiceKind={invoiceKind}
-              mode={billingMode} contractId={selectedContractId} customerId={serviceBranch?.companyId || selectedCustomer}
-              contracts={contracts} categories={createCategories} onCategoriesChange={setCreateCategories}
-              automatic={!!linkedSalesOrderId || !!drSalesOrders[linkedDrNumber]}
-              date={invoiceDate} pmsItem={lineItems[0]}
-              onAdvanceChange={(advance) => {
-                const contract = contracts.find(c => c.id === selectedContractId);
-                if (!contract) return;
-                try { setLineItems([pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), advance)]); }
-                catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-              }}
-              onModeChange={(mode) => {
-                try {
-                  const contract = contracts.find(c => c.id === selectedContractId && c.companyId === (serviceBranch?.companyId || selectedCustomer));
-                  const items = mode === "PMS_CONTRACT" && contract ? [pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [];
-                  setBillingMode(mode);
-                  setLineItems(items);
-                  setLinkedDrNumber(""); setLinkedSalesOrderId("");
-                  setReferenceMode("TR_NUMBER"); setPoNo(""); setTrNo("");
-                  setDiscountSettings(defaultDiscount());
-                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-              }}
-              onContractChange={(id) => {
-                if (!id) { setSelectedContractId(""); setLineItems([]); return; }
-                const contract = contracts.find(c => c.id === id && c.companyId === (serviceBranch?.companyId || selectedCustomer));
-                if (!contract) return;
-                try {
-                  const item = pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract));
-                  setSelectedContractId(id);
-                  setLineItems([item]);
-                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-              }}
-            />
-
-            {/* Items Section */}
-            <div className="space-y-2">
-              <div className="flex justify-between items-center">
-                <Label className="text-base font-semibold">Items</Label>
-                <Button size="sm" variant="outline" onClick={addLineItem} disabled={billingMode === "PMS_CONTRACT"}>
-                  <Plus className="h-4 w-4 mr-1" /> Add Item
-                </Button>
-              </div>
-
-              {/* Header Labels */}
-              {lineItems.length > 0 && (
-                <div className="flex gap-2 items-center text-xs font-semibold text-muted-foreground px-1">
-                  <div className="flex-1 min-w-[200px]">Item / Description</div>
-                  <div className="w-24 shrink-0">Qty</div>
-                  <div className="w-28 shrink-0">Unit Price</div>
-                  <div className="w-28 shrink-0 text-right">Amount</div>
-                  {/* Spacer for delete button alignment */}
-                  <div className="w-9 shrink-0" />
+            <FormSection title="Source document">
+              <InvoiceReferenceTypeSelector
+                mode={referenceMode}
+                disabled={!!linkedDrNumber || billingMode === "PMS_CONTRACT"}
+                onChange={(mode) => {
+                  setReferenceMode(mode);
+                  setLinkedSalesOrderId("");
+                  setPoNo("");
+                  setTrNo("");
+                }}
+              />
+              <FieldError id="err-reference" message={createErrors.reference} />
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="w-full space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label>Linked DR (optional)</Label>
+                    {linkedDrNumber && (
+                      <Button type="button" variant="ghost" size="sm" className="h-auto px-1" onClick={() => setLinkedDrNumber("")}>
+                        Remove DR
+                      </Button>
+                    )}
+                  </div>
+                  <SearchableSelect
+                    value={linkedDrNumber}
+                    disabled={!referenceMode}
+                    onValueChange={(value) => {
+                      const select = () => {
+                        setLinkedDrNumber(value);
+                        if (value) setLinkedSalesOrderId("");
+                      };
+                      if (!isSales && value !== linkedDrNumber && lineItems.length) {
+                        setReplaceConfirm({ message: "Replace the current items with the selected DR items?", run: select });
+                        return;
+                      }
+                      select();
+                    }}
+                    options={billingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (serviceBranch?.companyId || selectedCustomer) && !drSalesOrders[option.value]) : drOptions}
+                    placeholder="Select Delivery Receipt"
+                  />
                 </div>
-              )}
+                <div className="w-full space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label>
+                      Sales Order{" "}
+                      {referenceMode === "SALES_ORDER" && <span className="text-destructive">*</span>}
+                    </Label>
+                    {linkedSalesOrderId && !linkedDrNumber && (
+                      <Button type="button" variant="ghost" size="sm" className="h-auto px-1" onClick={() => setLinkedSalesOrderId("")}>
+                        Remove Sales Order
+                      </Button>
+                    )}
+                  </div>
+                  <SearchableSelect
+                    value={linkedSalesOrderId}
+                    onValueChange={setLinkedSalesOrderId}
+                    options={salesOrderOptions}
+                    disabled={!!linkedDrNumber || referenceMode !== "SALES_ORDER" || billingMode === "PMS_CONTRACT"}
+                    placeholder={
+                      linkedDrNumber
+                        ? "Supplied by linked DR"
+                        : referenceMode === "SALES_ORDER"
+                          ? "Select Sales Order"
+                          : "Not needed for legacy SO / TR number"
+                    }
+                  />
+                  <FieldError id="err-salesOrder" message={createErrors.salesOrder} />
+                </div>
+              </div>
+              {!isSales && serviceBranch && <p className="text-sm">Service location: {serviceBranch.companyName}</p>}
+              {drLoading && <p role="status" className="text-sm">Loading DR items...</p>}
+              {drLoadError && <p role="alert" className="text-sm text-destructive">{drLoadError}</p>}
+            </FormSection>
 
-              {lineItems.map((item, idx) => (
-                <div key={idx} className="flex gap-2 items-center">
-                  <div className="flex-1 min-w-[200px]">
+            <FormSection title="Customer and dates">
+              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-12">
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label htmlFor="create-invoice-no">
+                    Invoice No.{" "}
+                    <span className="text-sm font-normal text-muted-foreground">(required unless draft)</span>
+                  </Label>
                   <Input
-                    className="flex-1 uppercase"
-                    value={item.description}
-                    placeholder="DESCRIPTION (in all caps)"
-                    onChange={(e) =>
-                      updateLineItem(
-                        idx,
-                        "description",
-                        e.target.value.toUpperCase(),
-                      )
-                    }
+                    id="create-invoice-no"
+                    value={invoiceNo}
+                    aria-invalid={!!createErrors.invoiceNo || undefined}
+                    aria-describedby={createErrors.invoiceNo ? "err-invoiceNo" : undefined}
+                    onChange={(e) => setInvoiceNo(e.target.value)}
+                    placeholder="From the paper invoice"
                   />
-                    {!isSales && <label className="flex items-center gap-2 text-xs mt-1"><input type="checkbox" checked={!!item.includedInPackage} onChange={e => updateLineItem(idx, "includedInPackage", e.target.checked)} />Included in package</label>}
-                  </div>
-                  <Input
-                    className="w-24 shrink-0"
-                    type="number"
-                    min="1"
-                    value={item.quantity}
-                    onChange={(e) =>
-                      updateLineItem(
-                        idx,
-                        "quantity",
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
+                  <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
+                </div>
+                <div className="space-y-1.5 md:col-span-6">
+                  <Label>
+                    Customer Name <span className="text-destructive">*</span>
+                  </Label>
+                  <SearchableSelect
+                    value={selectedCustomer}
+                    onValueChange={(customer) => {
+                      if (!isSales && linkedDrNumber && customer !== selectedCustomer) {
+                        setPendingCustomer(customer);
+                        return;
+                      }
+                      applyCustomer(customer);
+                    }}
+                    options={customerOptions}
+                    placeholder="Select Customer"
                   />
-                  <Input
-                    className="w-28 shrink-0"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    disabled={item.includedInPackage}
-                    value={item.includedInPackage ? "" : item.unitPrice}
-                    onChange={(e) =>
-                      updateLineItem(
-                        idx,
-                        "unitPrice",
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
+                  <FieldError id="err-customer" message={createErrors.customer} />
+                </div>
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label>
+                    Date <span className="text-destructive">*</span>
+                  </Label>
+                  <DatePickerInput
+                    value={invoiceDate}
+                    onChange={(selectedDate) => {
+                      const contract = contracts.find(c => c.id === selectedContractId);
+                      try {
+                        // Keep the chosen billing period (this quarter or advance) across date changes.
+                        if (billingMode === "PMS_CONTRACT" && contract) setLineItems([pmsInvoiceItem(selectedDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), isAdvancePmsItem(lineItems[0], invoiceDate, contract))]);
+                        setInvoiceDate(selectedDate);
+                      } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                    }}
                   />
-                  <div className="w-28 shrink-0 text-right tabular-nums text-sm text-muted-foreground">
-                    {item.includedInPackage ? "" : (item.quantity * item.unitPrice).toLocaleString("en-PH", {
-                      style: "currency",
-                      currency: "PHP",
-                    })}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive shrink-0"
-                    onClick={() => removeLineItem(idx)}
-                  >
-                    <Trash2 className="h-4 w-4" />
+                </div>
+              </div>
+            </FormSection>
+
+            <FormSection title="Billing and items">
+              <InvoiceBillingFields invoiceKind={invoiceKind}
+                mode={billingMode} contractId={selectedContractId} customerId={serviceBranch?.companyId || selectedCustomer}
+                contracts={contracts} categories={createCategories} onCategoriesChange={setCreateCategories}
+                automatic={!!linkedSalesOrderId || !!drSalesOrders[linkedDrNumber]}
+                date={invoiceDate} pmsItem={lineItems[0]}
+                onAdvanceChange={(advance) => {
+                  const contract = contracts.find(c => c.id === selectedContractId);
+                  if (!contract) return;
+                  try { setLineItems([pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), advance)]); }
+                  catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                }}
+                onModeChange={(mode) => {
+                  try {
+                    const contract = contracts.find(c => c.id === selectedContractId && c.companyId === (serviceBranch?.companyId || selectedCustomer));
+                    const items = mode === "PMS_CONTRACT" && contract ? [pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [];
+                    setBillingMode(mode);
+                    setLineItems(items);
+                    setLinkedDrNumber(""); setLinkedSalesOrderId("");
+                    setReferenceMode("TR_NUMBER"); setPoNo(""); setTrNo("");
+                    setDiscountSettings(defaultDiscount());
+                  } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                }}
+                onContractChange={(id) => {
+                  if (!id) { setSelectedContractId(""); setLineItems([]); return; }
+                  const contract = contracts.find(c => c.id === id && c.companyId === (serviceBranch?.companyId || selectedCustomer));
+                  if (!contract) return;
+                  try {
+                    const item = pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract));
+                    setSelectedContractId(id);
+                    setLineItems([item]);
+                  } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                }}
+              />
+              <FieldError id="err-contract" message={createErrors.contract} />
+              <FieldError id="err-category" message={createErrors.category} />
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-base font-semibold">Items</Label>
+                  <Button size="sm" variant="outline" onClick={addLineItem} disabled={billingMode === "PMS_CONTRACT"}>
+                    <Plus className="mr-1 h-4 w-4" /> Add Item
                   </Button>
                 </div>
-              ))}
-              {lineItems.length > 0 && (
-                <InvoiceItemsTally
-                  invoiceKind={invoiceKind}
-                  orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId || undefined : undefined}
+                <InvoiceItemRows
                   items={lineItems}
-                  discountSettings={discountSettings}
+                  showPackage={!isSales}
+                  showErrors={!!showErrors}
+                  onUpdate={updateLineItem}
+                  onRemove={removeLineItem}
                 />
-              )}
-            </div>
+                <FieldError id="err-items" message={createErrors.items} />
+                {lineItems.length > 0 && (
+                  <InvoiceItemsTally
+                    invoiceKind={invoiceKind}
+                    orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId || undefined : undefined}
+                    items={lineItems}
+                    discountSettings={discountSettings}
+                  />
+                )}
+              </div>
+            </FormSection>
 
-            {!isSales && serviceBranch && <p className="text-sm">Service location: {serviceBranch.companyName}</p>}
-            {drLoading && <p role="status">Loading DR items...</p>}
-            {drLoadError && <p role="alert" className="text-destructive">{drLoadError}</p>}
-            {/* Prepared By and Date */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Prepared By</Label>
-                <Input
-                  value={preparedBy}
-                  readOnly
-                  className="bg-muted"
-                  placeholder="Auto-filled from your profile"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <InvoiceReferenceTypeSelector
-                  mode={referenceMode}
-                  disabled={!!linkedDrNumber || billingMode === "PMS_CONTRACT"}
-                  onChange={(mode) => {
-                    setReferenceMode(mode);
-                    setLinkedSalesOrderId("");
-                    setPoNo("");
-                    setTrNo("");
-                  }}
-                />
-              </div>
-              <div className="space-y-1.5 w-full">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>Linked DR (optional)</Label>
-                  {linkedDrNumber && (
+            <FormSection title="References and delivery">
+              {(() => {
+                const refExpanded = refDetailsOpen || referenceMode === "TR_NUMBER";
+                const refLocked = !!linkedDrNumber || referenceMode !== "TR_NUMBER";
+                return (
+                  <div className="space-y-3">
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-auto px-1 text-xs"
-                      onClick={() => setLinkedDrNumber("")}
+                      className="-ml-2"
+                      aria-expanded={refExpanded}
+                      aria-controls="create-reference-details"
+                      onClick={() => setRefDetailsOpen((open) => !open)}
                     >
-                      Remove DR
+                      <ChevronDown className={`mr-1 h-4 w-4 transition-transform ${refExpanded ? "" : "-rotate-90"}`} />
+                      Reference details: discount, PO and TR numbers
                     </Button>
-                  )}
+                    <div id="create-reference-details" hidden={!refExpanded} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5 md:col-span-2">
+                        <Label>Overall discount</Label>
+                        <InvoiceDiscountEditor invoiceKind={invoiceKind}
+                          orderId={referenceMode === "SALES_ORDER" ? linkedSalesOrderId : undefined}
+                          items={lineItems}
+                          value={discountSettings}
+                          onChange={setDiscountSettings}
+                          onSelectLine={(index, salesOrderItemId) =>
+                            setLineItems((rows) => rows.map((row, i) => (i === index ? { ...row, salesOrderItemId } : row)))
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="create-po-no">PO Number</Label>
+                        <Input
+                          id="create-po-no"
+                          value={poNo}
+                          onChange={(e) => setPoNo(e.target.value)}
+                          disabled={refLocked}
+                          className={refLocked ? "bg-muted" : undefined}
+                          placeholder={linkedDrNumber ? "Supplied by linked DR" : "Customer PO Number"}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="create-tr-no">SO / TR Number</Label>
+                        <Input
+                          id="create-tr-no"
+                          value={trNo}
+                          onChange={(e) => setTrNo(e.target.value)}
+                          disabled={refLocked}
+                          className={refLocked ? "bg-muted" : undefined}
+                          placeholder={linkedDrNumber ? "Supplied by linked DR" : "Sales Order or Legacy TR Number"}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="create-prepared-by">Prepared By</Label>
+                  <Input
+                    id="create-prepared-by"
+                    value={preparedBy}
+                    readOnly
+                    className="bg-muted"
+                    placeholder="Auto-filled from your profile"
+                  />
+                  <FieldError id="err-preparedBy" message={createErrors.preparedBy} />
                 </div>
-                <SearchableSelect
-                  value={linkedDrNumber}
-                  disabled={!referenceMode}
-                  onValueChange={(value) => {
-                    if (!isSales && value !== linkedDrNumber && lineItems.length && !window.confirm("Replace the current items with the selected DR items?")) return;
-                    setLinkedDrNumber(value);
-                    if (value) setLinkedSalesOrderId("");
-                  }}
-                  options={billingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (serviceBranch?.companyId || selectedCustomer) && !drSalesOrders[option.value]) : drOptions}
-                  placeholder="Select Delivery Receipt"
-                />
-              </div>
-              <div className="space-y-1.5 w-full">
-                <div className="flex items-center justify-between gap-2">
+                {isSales && (
+                  <div className="space-y-1.5">
+                    <Label>Assigned PIC <span className="text-destructive">*</span></Label>
+                    <SearchableSelect value={assignedPicUserId} onValueChange={setAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
+                    <p className="text-sm text-muted-foreground">Responsible for delivering this invoice to the client.</p>
+                    <FieldError id="err-pic" message={createErrors.pic} />
+                    {deliveryUsersError && <p role="alert" className="text-sm text-destructive">{deliveryUsersError}</p>}
+                  </div>
+                )}
+                <div hidden={isSales} className="w-full space-y-1.5">
                   <Label>
-                    Sales Order{" "}
-                    {referenceMode === "SALES_ORDER" && (
-                      <span className="text-destructive">*</span>
-                    )}
+                    Service Technician <span className="text-destructive">*</span>
                   </Label>
-                  {linkedSalesOrderId && !linkedDrNumber && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-auto px-1 text-xs"
-                      onClick={() => setLinkedSalesOrderId("")}
-                    >
-                      Remove Sales Order
-                    </Button>
+                  <SearchableSelect
+                    value={technicianId}
+                    onValueChange={(id) => {
+                      setTechnicianId(id);
+                      setTechnicianName(deliveryUsers.find((user) => user.value === id)?.label || "");
+                    }}
+                    options={deliveryUsers}
+                    disabled={deliveryUsersLoading || !!deliveryUsersError}
+                    placeholder={deliveryUsersLoading ? "Loading eligible users..." : "Select Service Technician"}
+                    emptyText="No eligible application users found."
+                  />
+                  {linkedDrNumber && (
+                    <p className="text-sm text-muted-foreground">
+                      Delivered by (DR #{linkedDrNumber}): {drDeliveredByName || "—"}
+                    </p>
                   )}
+                  <FieldError id="err-technician" message={createErrors.technician} />
+                  {deliveryUsersError && <p className="text-sm text-destructive">{deliveryUsersError}</p>}
                 </div>
-                <SearchableSelect
-                  value={linkedSalesOrderId}
-                  onValueChange={setLinkedSalesOrderId}
-                  options={salesOrderOptions}
-                  disabled={!!linkedDrNumber || referenceMode !== "SALES_ORDER" || billingMode === "PMS_CONTRACT"}
-                  placeholder={
-                    linkedDrNumber
-                      ? "Supplied by linked DR"
-                      : referenceMode === "SALES_ORDER"
-                        ? "Select Sales Order"
-                        : "Not needed for legacy SO / TR number"
-                  }
-                />
               </div>
-              <div className="space-y-2">
-                <Label>Overall discount</Label>
-                <InvoiceDiscountEditor invoiceKind={invoiceKind}
-                  orderId={
-                    referenceMode === "SALES_ORDER"
-                      ? linkedSalesOrderId
-                      : undefined
-                  }
-                  items={lineItems}
-                  value={discountSettings}
-                  onChange={setDiscountSettings}
-                  onSelectLine={(index, salesOrderItemId) =>
-                    setLineItems((rows) =>
-                      rows.map((row, i) =>
-                        i === index ? { ...row, salesOrderItemId } : row,
-                      ),
-                    )
-                  }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>PO Number</Label>
-                <Input
-                  value={poNo}
-                  onChange={(e) => setPoNo(e.target.value)}
-                  disabled={!!linkedDrNumber || referenceMode !== "TR_NUMBER"}
-                  className={
-                    linkedDrNumber || referenceMode !== "TR_NUMBER"
-                      ? "bg-muted"
-                      : undefined
-                  }
-                  placeholder="Customer PO Number"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>SO / TR Number</Label>
-                <Input
-                  value={trNo}
-                  onChange={(e) => setTrNo(e.target.value)}
-                  disabled={!!linkedDrNumber || referenceMode !== "TR_NUMBER"}
-                  className={
-                    linkedDrNumber || referenceMode !== "TR_NUMBER"
-                      ? "bg-muted"
-                      : undefined
-                  }
-                  placeholder="Sales Order or Legacy TR Number"
-                />
-              </div>
-              {isSales && <div className="space-y-1.5">
-                <Label>Assigned PIC *</Label>
-                <SearchableSelect value={assignedPicUserId} onValueChange={setAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
-                <p className="text-xs text-muted-foreground">Responsible for delivering this invoice to the client.</p>
-                {deliveryUsersError && <p role="alert" className="text-xs text-destructive">{deliveryUsersError}</p>}
-              </div>}
-              <div hidden={isSales} className="space-y-1.5 w-full">
-                <Label>
-                  Service Technician <span className="text-destructive">*</span>
-                </Label>
-                <SearchableSelect
-                  value={technicianId}
-                  onValueChange={(id) => {
-                    setTechnicianId(id);
-                    setTechnicianName(
-                      deliveryUsers.find((user) => user.value === id)
-                        ?.label || "",
-                    );
-                  }}
-                  options={deliveryUsers}
-                  disabled={deliveryUsersLoading || !!deliveryUsersError}
-                  placeholder={
-                    deliveryUsersLoading
-                      ? "Loading eligible users..."
-                      : "Select Service Technician"
-                  }
-                  emptyText="No eligible application users found."
-                />
-                {linkedDrNumber && (
-                  <p className="text-xs text-muted-foreground">
-                    Delivered by (DR #{linkedDrNumber}): {drDeliveredByName || "—"}
-                  </p>
-                )}
-                {deliveryUsersError && (
-                  <p className="text-xs text-destructive">
-                    {deliveryUsersError}
-                  </p>
-                )}
-              </div>
-            </div>
+            </FormSection>
           </div>
 
           <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 border-t bg-background px-6 py-4">
-            <Button
-              variant="outline"
-              onClick={() => setModalOpen(false)}
-              disabled={drafting || printing}
-            >
+            <Button variant="outline" onClick={requestCloseCreate} disabled={drafting || printing}>
               Cancel
             </Button>
-            <Button
-              variant="outline"
-              onClick={handleSaveDraft}
-              disabled={drafting || printing}
-            >
+            <Button variant="outline" onClick={handleSaveDraft} disabled={drafting || printing}>
               {drafting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save as Draft
             </Button>
-            <Button
-              onClick={handleSaveInvoice}
-              disabled={drafting || printing}
-            >
-              {printing ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Check className="mr-2 h-4 w-4" />
-              )}
-              Save Invoice
+            <Button onClick={handleSaveInvoice} disabled={drafting || printing}>
+              {printing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
+              Finalize Invoice
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this {invoiceLabel.toLowerCase()}?</AlertDialogTitle>
+            <AlertDialogDescription>What you entered will be lost. Use Save as Draft to keep it.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setDiscardOpen(false); setModalOpen(false); }}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={pendingCustomer !== null} onOpenChange={(open) => { if (!open) setPendingCustomer(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change customer and unlink DR #{linkedDrNumber}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The linked Delivery Receipt belongs to the current customer. Changing the customer removes the link. Items already on the invoice stay.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep customer</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (pendingCustomer) applyCustomer(pendingCustomer); setPendingCustomer(null); }}>Change and unlink</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={replaceConfirm !== null} onOpenChange={(open) => { if (!open) setReplaceConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace current items?</AlertDialogTitle>
+            <AlertDialogDescription>{replaceConfirm?.message}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep current items</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const run = replaceConfirm?.run; setReplaceConfirm(null); void run?.(); }}>Replace</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* Edit Invoice Dialog */}
       <Dialog
         open={!!editTarget}
@@ -2821,47 +2889,113 @@ export default function ServiceInvoicesClient({
             {editTarget?.replacementInvoiceNo && (
               <p>Replacement invoice #{editTarget.replacementInvoiceNo}</p>
             )}
-            <InvoiceBillingFields invoiceKind={invoiceKind}
-              mode={editBillingMode} contractId={editContractId} customerId={editServiceBranch?.companyId || editTarget?.customerId || ""}
-              contracts={contracts} categories={editManualCategories} onCategoriesChange={setEditManualCategories}
-              automatic={!!editSalesOrderId || !!drSalesOrders[editDrNumber]}
-              date={editDate} pmsItem={editLineItems[0]}
-              onAdvanceChange={(advance) => {
-                const contract = contracts.find(c => c.id === editContractId);
-                if (!contract) return;
-                try { setEditLineItems([pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), advance)]); }
-                catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-              }}
-              onModeChange={(mode) => {
-                try {
-                  const contract = contracts.find(c => c.id === editContractId && c.companyId === (editServiceBranch?.companyId || editTarget?.customerId));
-                  // Keep existing non-PMS charges when detaching an accidental contract link.
-                  const items = mode === "PMS_CONTRACT"
-                    ? (contract ? [pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [])
-                    : editLineItems.filter(item => !/^PMS FOR THE (MONTH|QUARTER)\b/i.test(item.description.trim()));
-                  setEditBillingMode(mode);
-                  setEditDrNumber(""); setEditSalesOrderId(""); setEditReferenceMode("TR_NUMBER");
-                  setEditLineItems(items);
-                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-              }}
-              onContractChange={(id) => {
-                if (!id) { setEditContractId(""); setEditLineItems([]); return; }
-                const contract = contracts.find(c => c.id === id && c.companyId === (editServiceBranch?.companyId || editTarget?.customerId));
-                if (!contract) return;
-                try {
-                  const item = pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract));
-                  setEditContractId(id);
-                  setEditLineItems([item]);
-                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-                setEditDiscountSettings(defaultDiscount());
-              }}
-            />
+            <FormSection title="Source document">
+              <div className="md:col-span-2">
+                <InvoiceReferenceTypeSelector
+                  mode={editReferenceMode}
+                  disabled={!!editDrNumber || editBillingMode === "PMS_CONTRACT"}
+                  onChange={(mode) => {
+                    setEditReferenceMode(mode);
+                    setEditSalesOrderId("");
+                    setEditPoNo("");
+                    setEditTrNo("");
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Linked DR (optional)</Label>
+                  {editDrNumber && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto px-1 text-xs"
+                      onClick={() => { setEditDrNumber(""); setEditServiceBranch(null); }}
+                    >
+                      Remove DR
+                    </Button>
+                  )}
+                </div>
+                <SearchableSelect
+                  value={editDrNumber}
+                  disabled={editDrLoading}
+                  onValueChange={(value) => {
+                    const select = async () => {
+                    if (value && value !== editDrNumber && !isSales && editTarget?.serviceContext) {
+                      setEditDrLoading(true);
+                      try {
+                        const dr = (await deliveryService.getAll()).find(row => row.drNumber === Number(value));
+                        if (!dr) throw new Error("Delivery Receipt not found.");
+                        const branch = companies.find(company => company.companyId === dr.companyId);
+                        const payerId = branch?.billingCompanyId || dr.companyId;
+                        if (!companies.some(c => c.companyId === payerId && c.status === "active" && c.companyType !== "Supplier")) throw new Error("The DR billing customer is unavailable.");
+                        const order = editBillingMode !== "PMS_CONTRACT" && dr.salesOrderId ? await salesOrderService.get(dr.salesOrderId) : undefined;
+                        if (editBillingMode !== "PMS_CONTRACT") setEditLineItems(invoiceItemsFromDelivery(dr.items, order?.items));
+                        setEditServiceBranch({ companyId: dr.companyId, companyName: dr.companyName });
+                        setEditBillingCustomer(payerId);
+                      } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to load DR."); return; }
+                      finally { setEditDrLoading(false); }
+                    }
+                    setEditDrNumber(value);
+                    if (value) setEditSalesOrderId("");
+                    };
+                    if (value && value !== editDrNumber && !isSales && editTarget?.serviceContext && editLineItems.length) {
+                      setReplaceConfirm({ message: "Replace the current items with the selected DR items?", run: select });
+                      return;
+                    }
+                    void select();
+                  }}
+                  options={editBillingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (editServiceBranch?.companyId || editTarget?.customerId) && !drSalesOrders[option.value]) : drOptions}
+                  placeholder="Select Delivery Receipt"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>
+                    Sales Order{" "}
+                    {editReferenceMode === "SALES_ORDER" && (
+                      <span className="text-destructive">*</span>
+                    )}
+                  </Label>
+                  {editSalesOrderId && !editDrNumber && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-auto px-1 text-xs"
+                      onClick={() => setEditSalesOrderId("")}
+                    >
+                      Remove Sales Order
+                    </Button>
+                  )}
+                </div>
+                <SearchableSelect
+                  value={editSalesOrderId}
+                  onValueChange={setEditSalesOrderId}
+                  options={salesOrderOptions}
+                  disabled={
+                    !!editDrNumber || editReferenceMode !== "SALES_ORDER"
+                  }
+                  placeholder={
+                    editDrNumber
+                      ? "Supplied by linked DR"
+                      : editReferenceMode === "SALES_ORDER"
+                        ? "Select Sales Order"
+                        : "Not needed for legacy SO / TR number"
+                  }
+                />
+              </div>
+              </div>
+            </FormSection>
+            <FormSection title="Customer and dates">
             {/* Row 1: Customer (read-only), Date, Status */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
               <div className="space-y-1.5">
                 <Label>Customer</Label>
                 {editTarget?.serviceContext ? <SearchableSelect value={editBillingCustomer} options={customerOptions} onValueChange={setEditBillingCustomer} /> : <Input value={editTarget?.companyName ?? ""} readOnly className="bg-muted" />}
-                {editServiceBranch && <p className="text-xs">Service location: {editServiceBranch.companyName}</p>}
+                {editServiceBranch && <p className="text-sm">Service location: {editServiceBranch.companyName}</p>}
               </div>
               <div className="space-y-2">
                 <Label>Date</Label>
@@ -2906,97 +3040,92 @@ export default function ServiceInvoicesClient({
                 />
               </div>
             )}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="md:col-span-2">
-                <InvoiceReferenceTypeSelector
-                  mode={editReferenceMode}
-                  disabled={!!editDrNumber || editBillingMode === "PMS_CONTRACT"}
-                  onChange={(mode) => {
-                    setEditReferenceMode(mode);
-                    setEditSalesOrderId("");
-                    setEditPoNo("");
-                    setEditTrNo("");
-                  }}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>Linked DR (optional)</Label>
-                  {editDrNumber && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-auto px-1 text-xs"
-                      onClick={() => { setEditDrNumber(""); setEditServiceBranch(null); }}
-                    >
-                      Remove DR
-                    </Button>
-                  )}
+            </FormSection>
+            <FormSection title="Billing and items">
+            <InvoiceBillingFields invoiceKind={invoiceKind}
+              mode={editBillingMode} contractId={editContractId} customerId={editServiceBranch?.companyId || editTarget?.customerId || ""}
+              contracts={contracts} categories={editManualCategories} onCategoriesChange={setEditManualCategories}
+              automatic={!!editSalesOrderId || !!drSalesOrders[editDrNumber]}
+              date={editDate} pmsItem={editLineItems[0]}
+              onAdvanceChange={(advance) => {
+                const contract = contracts.find(c => c.id === editContractId);
+                if (!contract) return;
+                try { setEditLineItems([pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), advance)]); }
+                catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+              }}
+              onModeChange={(mode) => {
+                try {
+                  const contract = contracts.find(c => c.id === editContractId && c.companyId === (editServiceBranch?.companyId || editTarget?.customerId));
+                  // Keep existing non-PMS charges when detaching an accidental contract link.
+                  const items = mode === "PMS_CONTRACT"
+                    ? (contract ? [pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [])
+                    : editLineItems.filter(item => !/^PMS FOR THE (MONTH|QUARTER)\b/i.test(item.description.trim()));
+                  setEditBillingMode(mode);
+                  setEditDrNumber(""); setEditSalesOrderId(""); setEditReferenceMode("TR_NUMBER");
+                  setEditLineItems(items);
+                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+              }}
+              onContractChange={(id) => {
+                if (!id) { setEditContractId(""); setEditLineItems([]); return; }
+                const contract = contracts.find(c => c.id === id && c.companyId === (editServiceBranch?.companyId || editTarget?.customerId));
+                if (!contract) return;
+                try {
+                  const item = pmsInvoiceItem(editDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract));
+                  setEditContractId(id);
+                  setEditLineItems([item]);
+                } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                setEditDiscountSettings(defaultDiscount());
+              }}
+            />
+            {/* Items Section */}
+            <div className="space-y-2">
+              {correctedCopySource && editStatus === "draft" && invoiceItemsDiffer(editLineItems, correctedCopySource.items) && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
+                  <p>
+                    {correctedCopySource.label} has changed since invoice #{editTarget?.replacesInvoiceNo} was issued. These items may be out of date.
+                    {" "}Current total: ₱{invoiceTotals({ items: correctedCopySource.items, invoiceKind }).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setReplaceConfirm({
+                        message: `Replace the current items with the items from ${correctedCopySource.label}?`,
+                        run: () => setEditLineItems(correctedCopySource.items.map(item => ({ ...item }))),
+                      });
+                    }}
+                  >
+                    Refresh items
+                  </Button>
                 </div>
-                <SearchableSelect
-                  value={editDrNumber}
-                  disabled={editDrLoading}
-                  onValueChange={async (value) => {
-                    if (value && value !== editDrNumber && !isSales && editTarget?.serviceContext) {
-                      if (editLineItems.length && !window.confirm("Replace the current items with the selected DR items?")) return;
-                      setEditDrLoading(true);
-                      try {
-                        const dr = (await deliveryService.getAll()).find(row => row.drNumber === Number(value));
-                        if (!dr) throw new Error("Delivery Receipt not found.");
-                        const branch = companies.find(company => company.companyId === dr.companyId);
-                        const payerId = branch?.billingCompanyId || dr.companyId;
-                        if (!companies.some(c => c.companyId === payerId && c.status === "active" && c.companyType !== "Supplier")) throw new Error("The DR billing customer is unavailable.");
-                        const order = editBillingMode !== "PMS_CONTRACT" && dr.salesOrderId ? await salesOrderService.get(dr.salesOrderId) : undefined;
-                        if (editBillingMode !== "PMS_CONTRACT") setEditLineItems(invoiceItemsFromDelivery(dr.items, order?.items));
-                        setEditServiceBranch({ companyId: dr.companyId, companyName: dr.companyName });
-                        setEditBillingCustomer(payerId);
-                      } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to load DR."); return; }
-                      finally { setEditDrLoading(false); }
-                    }
-                    setEditDrNumber(value);
-                    if (value) setEditSalesOrderId("");
-                  }}
-                  options={editBillingMode === "PMS_CONTRACT" ? drOptions.filter(option => drCustomers[option.value] === (editServiceBranch?.companyId || editTarget?.customerId) && !drSalesOrders[option.value]) : drOptions}
-                  placeholder="Select Delivery Receipt"
-                />
+              )}
+              <div className="flex justify-between items-center">
+                <Label className="text-base font-semibold">Items</Label>
+                <Button size="sm" variant="outline" onClick={addEditLineItem} disabled={editBillingMode === "PMS_CONTRACT"}>
+                  <Plus className="h-4 w-4 mr-1" /> Add Item
+                </Button>
               </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label>
-                    Sales Order{" "}
-                    {editReferenceMode === "SALES_ORDER" && (
-                      <span className="text-destructive">*</span>
-                    )}
-                  </Label>
-                  {editSalesOrderId && !editDrNumber && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-auto px-1 text-xs"
-                      onClick={() => setEditSalesOrderId("")}
-                    >
-                      Remove Sales Order
-                    </Button>
-                  )}
-                </div>
-                <SearchableSelect
-                  value={editSalesOrderId}
-                  onValueChange={setEditSalesOrderId}
-                  options={salesOrderOptions}
-                  disabled={
-                    !!editDrNumber || editReferenceMode !== "SALES_ORDER"
-                  }
-                  placeholder={
-                    editDrNumber
-                      ? "Supplied by linked DR"
-                      : editReferenceMode === "SALES_ORDER"
-                        ? "Select Sales Order"
-                        : "Not needed for legacy SO / TR number"
-                  }
+
+              <InvoiceItemRows
+                items={editLineItems}
+                showPackage={!isSales && !!editTarget?.serviceContext}
+                onUpdate={updateEditLineItem}
+                onRemove={removeEditLineItem}
+              />
+              {editLineItems.length > 0 && editTarget && (
+                <InvoiceItemsTally
+                  invoiceKind={invoiceKind}
+                  orderId={editReferenceMode === "SALES_ORDER" ? editSalesOrderId || undefined : undefined}
+                  items={editLineItems}
+                  discountSettings={editDiscountSettings}
+                  invoiceNo={editTarget.invoiceNo}
                 />
-              </div>
+              )}
+            </div>
+            </FormSection>
+            <FormSection title="References and delivery">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="space-y-2">
                 <Label>Overall discount</Label>
                 <InvoiceDiscountEditor invoiceKind={invoiceKind}
@@ -3049,8 +3178,8 @@ export default function ServiceInvoicesClient({
               {isSales && <div className="space-y-1.5">
                 <Label>Assigned PIC *</Label>
                 <SearchableSelect value={editAssignedPicUserId} onValueChange={setEditAssignedPicUserId} options={deliveryUsers} disabled={deliveryUsersLoading || !!deliveryUsersError} placeholder="Select invoice delivery PIC" />
-                <p className="text-xs text-muted-foreground">Responsible for delivering this invoice to the client.</p>
-                {deliveryUsersError && <p role="alert" className="text-xs text-destructive">{deliveryUsersError}</p>}
+                <p className="text-sm text-muted-foreground">Responsible for delivering this invoice to the client.</p>
+                {deliveryUsersError && <p role="alert" className="text-sm text-destructive">{deliveryUsersError}</p>}
               </div>}
               <div hidden={isSales} className="space-y-1.5">
                 <Label>
@@ -3075,139 +3204,28 @@ export default function ServiceInvoicesClient({
                   emptyText="No eligible application users found."
                 />
                 {editTechnicianId && editTechnicianName && !deliveryUsersLoading && !deliveryUsers.some((user) => user.value === editTechnicianId) && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     Currently: {editTechnicianName}
                   </p>
                 )}
                 {editDrNumber && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     Delivered by (DR #{editDrNumber}): {editDrDeliveredByName || "—"}
                   </p>
                 )}
                 {editTarget?.serviceReportId && editTechnicianId !== (editTarget.assignedTechnicianUserId || "") && (
-                  <p role="alert" className="text-xs text-amber-600 dark:text-amber-400">
+                  <p role="alert" className="text-sm text-amber-600 dark:text-amber-400">
                     Service Report {editTarget.serviceReportId} is linked. Its &ldquo;Attended by&rdquo; keeps the technician who filled it in.
                   </p>
                 )}
                 {deliveryUsersError && (
-                  <p className="text-xs text-destructive">
+                  <p className="text-sm text-destructive">
                     {deliveryUsersError}
                   </p>
                 )}
               </div>
             </div>
-
-            {/* Items Section */}
-            <div className="space-y-2">
-              {correctedCopySource && editStatus === "draft" && invoiceItemsDiffer(editLineItems, correctedCopySource.items) && (
-                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
-                  <p>
-                    {correctedCopySource.label} has changed since invoice #{editTarget?.replacesInvoiceNo} was issued. These items may be out of date.
-                    {" "}Current total: ₱{invoiceTotals({ items: correctedCopySource.items, invoiceKind }).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      if (!window.confirm(`Replace the current items with the items from ${correctedCopySource.label}?`)) return;
-                      setEditLineItems(correctedCopySource.items.map(item => ({ ...item })));
-                    }}
-                  >
-                    Refresh items
-                  </Button>
-                </div>
-              )}
-              <div className="flex justify-between items-center">
-                <Label className="text-base font-semibold">Items</Label>
-                <Button size="sm" variant="outline" onClick={addEditLineItem} disabled={editBillingMode === "PMS_CONTRACT"}>
-                  <Plus className="h-4 w-4 mr-1" /> Add Item
-                </Button>
-              </div>
-
-              {/* Header Labels */}
-              {editLineItems.length > 0 && (
-                <div className="flex gap-2 items-center text-xs font-semibold text-muted-foreground px-1">
-                  <div className="flex-1 min-w-[200px]">Item / Description</div>
-                  <div className="w-24 shrink-0">Qty</div>
-                  <div className="w-28 shrink-0">Unit Price</div>
-                  <div className="w-28 shrink-0 text-right">Amount</div>
-                  {/* Spacer for delete button alignment */}
-                  <div className="w-9 shrink-0" />
-                </div>
-              )}
-
-              {editLineItems.map((item, idx) => (
-                <div key={idx} className="flex gap-2 items-center">
-                  <div className="flex-1 min-w-[200px]">
-                  <Input
-                    className="flex-1 uppercase"
-                    value={item.description}
-                    placeholder="DESCRIPTION (in all caps)"
-                    onChange={(e) =>
-                      updateEditLineItem(
-                        idx,
-                        "description",
-                        e.target.value.toUpperCase(),
-                      )
-                    }
-                  />
-                    {!isSales && editTarget?.serviceContext && <label className="flex items-center gap-2 text-xs mt-1"><input type="checkbox" checked={!!item.includedInPackage} onChange={e => updateEditLineItem(idx, "includedInPackage", e.target.checked)} />Included in package</label>}
-                  </div>
-                  <Input
-                    className="w-24 shrink-0"
-                    type="number"
-                    min="1"
-                    value={item.quantity}
-                    onChange={(e) =>
-                      updateEditLineItem(
-                        idx,
-                        "quantity",
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
-                  />
-                  <Input
-                    className="w-28 shrink-0"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    disabled={item.includedInPackage}
-                    value={item.includedInPackage ? "" : item.unitPrice}
-                    onChange={(e) =>
-                      updateEditLineItem(
-                        idx,
-                        "unitPrice",
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
-                  />
-                  <div className="w-28 shrink-0 text-right tabular-nums text-sm text-muted-foreground">
-                    {item.includedInPackage ? "" : (item.quantity * item.unitPrice).toLocaleString("en-PH", {
-                      style: "currency",
-                      currency: "PHP",
-                    })}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive shrink-0"
-                    onClick={() => removeEditLineItem(idx)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
-              {editLineItems.length > 0 && editTarget && (
-                <InvoiceItemsTally
-                  invoiceKind={invoiceKind}
-                  orderId={editReferenceMode === "SALES_ORDER" ? editSalesOrderId || undefined : undefined}
-                  items={editLineItems}
-                  discountSettings={editDiscountSettings}
-                  invoiceNo={editTarget.invoiceNo}
-                />
-              )}
-            </div>
+            </FormSection>
           </div>
 
           <DialogFooter>
