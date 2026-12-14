@@ -250,6 +250,17 @@ function normalizeDescription(desc: string): string {
   return (desc || "").trim().toUpperCase();
 }
 
+/** Lines a description takes on the printed invoice, measured by the browser with the item column's own width and font. */
+export function printedLineCount(description: string): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = `position:absolute;visibility:hidden;width:${COL_DESC}px;font:700 ${FONT_SIZE}px/${ITEM_LINE_HEIGHT}px ${FONT_FAMILY}`;
+  probe.textContent = normalizeDescription(description);
+  document.body.appendChild(probe);
+  const lines = Math.max(1, Math.round(probe.getBoundingClientRect().height / ITEM_LINE_HEIGHT));
+  probe.remove();
+  return lines;
+}
+
 interface ServiceInvoicePrintDocumentProps {
   si: ServiceInvoiceResponse;
   id?: string;

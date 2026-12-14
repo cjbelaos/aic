@@ -3,7 +3,8 @@ import { DatePickerInput, MonthPickerInput } from "@/components/ui/date-picker";
 import { InvoiceDiscountEditor } from "@/components/invoice-discount-editor";
 import { InvoiceItemsTally } from "@/components/invoice-items-tally";
 import { defaultDiscount } from "@/lib/discounts";
-import { invoiceItemsDiffer, invoiceItemsFromDelivery, salesOrderInvoiceItems } from "@/lib/serviceInvoicePresentation";
+import { invoiceItemsDiffer, invoiceItemsFromDelivery, printOverflowMessage, salesOrderInvoiceItems } from "@/lib/serviceInvoicePresentation";
+import { printedLineCount } from "@/components/service-invoice-print-document";
 import { invoiceTotals } from "@/lib/serviceInvoiceDiscounts";
 import { SERVICE_INVOICE_PROFILE, type BatchInvoiceInfo } from "@/lib/scannedInvoiceBatch";
 
@@ -1533,6 +1534,11 @@ export default function ServiceInvoicesClient({
   }, [isSales, invoices]);
 
   /** Errors in form order. Drafts only need the fields that identify the invoice. */
+  // The server prints a "Service location" line on Service Invoices with a linked DR; it takes space too.
+  const printOverflow = (items: LineItem[], branch: { companyName: string } | null) =>
+    printOverflowMessage(items, !isSales && branch ? { version: 1, serviceCompanyName: branch.companyName } : undefined, printedLineCount);
+  const createOverflow = printOverflow(lineItems, serviceBranch);
+
   const validateCreate = (final: boolean) => {
     const e: Record<string, string> = {};
     if (!referenceMode) e.reference = "Choose Sales Order or Legacy SO / TR Number.";
@@ -1546,6 +1552,7 @@ export default function ServiceInvoicesClient({
     if (final && lineItems.length === 0) e.items = "Add at least one item.";
     else if (final && lineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
     else if (final && lineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
+    else if (final && createOverflow) e.items = createOverflow;
     if (final && !preparedBy.trim()) e.preparedBy = "Prepared by is required.";
     if (isSales && !assignedPicUserId) e.pic = "Choose who delivers this invoice.";
     if (final && !isSales && !technicianId) e.technician = "Select the service technician before finalizing.";
@@ -1810,6 +1817,7 @@ export default function ServiceInvoicesClient({
     if (editBaselineStage.current === 3 && editFormKey !== editBaseline.current) setEditDiscardOpen(true);
     else setEditTarget(null);
   };
+  const editOverflow = printOverflow(editLineItems.filter((item) => item.description.trim()), editServiceBranch);
   const validateEdit = () => {
     const e: Record<string, string> = {};
     if (editTarget?.status === "draft" && editTarget.invoiceNo.startsWith("DRAFT-") && editStatus === "created" && !editInvoiceNo.trim())
@@ -1822,6 +1830,7 @@ export default function ServiceInvoicesClient({
         if (editLineItems.length === 0) e.items = "Add at least one item.";
         else if (editLineItems.some((item) => !item.description.trim())) e.items = "Fill in or remove empty item rows.";
         else if (editLineItems.some((item) => !(Number(item.quantity) > 0))) e.items = "Every item needs a quantity above 0.";
+        else if (editOverflow) e.items = editOverflow;
       }
     }
     if (isSales && !editAssignedPicUserId) e.pic = "Choose who delivers this invoice.";
@@ -2750,7 +2759,7 @@ export default function ServiceInvoicesClient({
                   onUpdate={updateLineItem}
                   onRemove={removeLineItem}
                 />
-                <FieldError id="err-items" message={createErrors.items} />
+                <FieldError id="err-items" message={createErrors.items || createOverflow} />
                 {lineItems.length > 0 && (
                   <InvoiceItemsTally
                     invoiceKind={invoiceKind}
@@ -3048,7 +3057,7 @@ export default function ServiceInvoicesClient({
                         if (!companies.some(c => c.companyId === payerId && c.status === "active" && c.companyType !== "Supplier")) throw new Error("The DR billing customer is unavailable.");
                         const order = editBillingMode !== "PMS_CONTRACT" && dr.salesOrderId ? await salesOrderService.get(dr.salesOrderId) : undefined;
                         if (editBillingMode !== "PMS_CONTRACT") setEditLineItems(invoiceItemsFromDelivery(dr.items, order?.items));
-                        setEditServiceBranch({ companyId: dr.companyId, companyName: dr.companyName });
+                        setEditServiceBranch({ companyId: dr.companyId, companyName: (dr.forCompanyId && companies.find((c) => c.companyId === dr.forCompanyId)?.companyName) || dr.companyName });
                         setEditBillingCustomer(payerId);
                       } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to load DR."); return; }
                       finally { setEditDrLoading(false); }
@@ -3236,7 +3245,7 @@ export default function ServiceInvoicesClient({
                 onRemove={removeEditLineItem}
                 showErrors={editShowErrors}
               />
-              <FieldError id="err-edit-items" message={editErrors.items} />
+              <FieldError id="err-edit-items" message={editErrors.items || editOverflow} />
               {editLineItems.length > 0 && editTarget && (
                 <InvoiceItemsTally
                   invoiceKind={invoiceKind}

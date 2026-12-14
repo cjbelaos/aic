@@ -38,6 +38,7 @@
     "audit:proforma-migration": "node --env-file=.env.local scripts/migrate-proforma-invoices.cjs",
     "migrate:proforma-invoices": "node --env-file=.env.local scripts/migrate-proforma-invoices.cjs --apply",
     "test:sales-invoices": "node scripts/test-sales-invoices.cjs",
+    "test:invoice-print-lines": "node scripts/test-invoice-print-lines.cjs",
     "test:scanned-invoice-batch": "node scripts/test-scanned-invoice-batch.cjs",
     "test:scanned-copy-file-name": "node scripts/test-scanned-copy-file-name.cjs",
     "test:sheet-appends": "node scripts/test-sheet-append-guard.cjs && node scripts/test-document-handover-commit.cjs",

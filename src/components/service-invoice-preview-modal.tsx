@@ -14,7 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import ServiceInvoicePrintDocument from "@/components/service-invoice-print-document";
+import ServiceInvoicePrintDocument, { printedLineCount } from "@/components/service-invoice-print-document";
+import { printOverflowMessage } from "@/lib/serviceInvoicePresentation";
 import { PAYMENT_LABELS } from "@/lib/serviceInvoiceTracking";
 import { resolveUserSignatureUrls, signerNameKey } from "@/lib/userSignatures";
 import { cn } from "@/lib/utils";
@@ -97,6 +98,12 @@ export function ServiceInvoicePreviewModal({ si, open, onOpenChange }: Props) {
   const attachment = si.scannedFileLink || si.driveFileLink;
 
   const handlePrint = async () => {
+    const overflow = printOverflowMessage(si.items, si.serviceContext, printedLineCount);
+    if (overflow) {
+      toast.error(overflow);
+      return;
+    }
+
     const element = document.getElementById("si-html-content");
     if (!element) {
       toast.error("Invoice print preview is still loading. Please try again.");
