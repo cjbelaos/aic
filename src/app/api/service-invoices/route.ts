@@ -8,9 +8,7 @@ import {
 } from "@/lib/serviceInvoiceSheets";
 import { CreateServiceInvoicePayload } from "@/types/serviceInvoice";
 import { getUserById } from "@/lib/userSheets";
-import { readSalesOrderListSnapshot } from "@/lib/salesOrders/repository";
-import { deriveOrderCategory } from "@/lib/salesOrders/domain";
-import { getDeliverySalesOrderLinks } from "@/lib/deliverySheets";
+import { readInvoiceCategoryLookup } from "@/lib/invoiceCategoryLookup";
 import { categoryForInvoice } from "@/lib/serviceInvoiceFilters";
 
 export async function GET() {
@@ -20,17 +18,7 @@ export async function GET() {
   try {
     const invoices = await getServiceInvoices();
     if (!invoices.length) return NextResponse.json([], { status: 200 });
-    const [snapshot, deliveryLinks] = await Promise.all([
-      readSalesOrderListSnapshot(),
-      invoices.some((invoice) => invoice.drNumber != null) ? getDeliverySalesOrderLinks() : Promise.resolve(new Map<number, string>()),
-    ]);
-    const itemsByOrder = new Map<string, typeof snapshot.items>();
-    for (const item of snapshot.items) {
-      const group = itemsByOrder.get(item.salesOrderId) ?? [];
-      group.push(item);
-      itemsByOrder.set(item.salesOrderId, group);
-    }
-    const categories = new Map(snapshot.orders.map((order) => [order.salesOrderId, deriveOrderCategory(itemsByOrder.get(order.salesOrderId) ?? [])]));
+    const { categories, deliveryLinks } = await readInvoiceCategoryLookup(invoices.some((invoice) => invoice.drNumber != null));
     return NextResponse.json(invoices.map((invoice) => {
       const automatic = categoryForInvoice({ ...invoice, manualCategories: undefined }, categories, deliveryLinks);
       const category = categoryForInvoice(invoice, categories, deliveryLinks);

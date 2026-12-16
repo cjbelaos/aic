@@ -38,6 +38,11 @@ export function manualCategoryLabel(categories: readonly string[]): string {
   return [...new Set(categories)].sort((a, b) => a === "Parts" ? -1 : b === "Parts" ? 1 : a.localeCompare(b)).join(" / ") || "Uncategorized";
 }
 
+/** PMS as one of a category label's " / " parts, e.g. "Parts / PMS". */
+export function isPmsCategory(category: string): boolean {
+  return category.split(" / ").includes("PMS");
+}
+
 export function categoryForInvoice(invoice: { salesOrderId?: string; contractId?: string; drNumber?: number; manualCategories?: string[] }, categories: ReadonlyMap<string, string>, deliveryLinks: ReadonlyMap<number, string>): string {
   const orderId = invoice.drNumber != null ? deliveryLinks.get(invoice.drNumber) || invoice.salesOrderId : invoice.salesOrderId;
   const automatic = invoiceCategory(orderId, invoice.contractId, categories);
