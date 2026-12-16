@@ -5,27 +5,36 @@
  *   npm run scans:rename          dry run: writes a CSV to tmp/ and changes nothing
  *   npm run scans:rename:apply    performs the renames and moves
  *
+ * Add `-- --service-invoices` to either command to handle Service Invoice scans only.
+ *
  * Safe to re-run: files already named and filed correctly are left alone.
  * Older Service Invoice scans are recognised only by their `SI-SCANNED_` name, so on apply their
  * link is first recorded in column T metadata (as new uploads do) before they are renamed.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { google } from "googleapis";
+import { pmsLinesByInvoice } from "./lib/service-invoice-pms.mjs";
 
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 
+/** Loads an app TypeScript module and its relative imports; `STUBS` are imports nothing here calls. */
+const STUBS = ["./serviceInvoiceTracking", "./serviceInvoiceSummary"];
 function loadTs(file) {
   const loaded = { exports: {} };
   const output = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function("require", "module", "exports", output)(require, loaded, loaded.exports);
+  const load = (id) => STUBS.includes(id) ? {} : id.startsWith(".") ? loadTs(path.resolve(path.dirname(file), id.endsWith(".ts") ? id : `${id}.ts`)) : require(id);
+  new Function("require", "module", "exports", output)(load, loaded, loaded.exports);
   return loaded.exports;
 }
 
 const names = loadTs("src/lib/scannedCopyFileName.ts");
+const rules = { ...loadTs("src/lib/serviceInvoiceFilters.ts"), ...loadTs("src/lib/salesOrders/domain.ts") };
 
 const APPLY = process.argv.includes("--apply");
+const SERVICE_ONLY = process.argv.includes("--service-invoices");
 const SALES_INVOICE_SCAN_FOLDER_ID = "1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY";
 const LEGACY_PREFIX = "SI-SCANNED_";
 
@@ -83,7 +92,7 @@ async function mapLimit(items, limit, fn) {
 }
 
 // The Drive account must be able to file into the Sales Invoice folder before anything starts.
-try {
+if (!SERVICE_ONLY) try {
   const folder = await drive.files.get({ fileId: SALES_INVOICE_SCAN_FOLDER_ID, fields: "name,capabilities(canAddChildren)", supportsAllDrives: true });
   if (!folder.data.capabilities?.canAddChildren) throw new Error("no edit access");
   console.log(`Sales Invoice scan folder: ${folder.data.name}`);
@@ -103,15 +112,24 @@ const customerName = (companyId) => companyNames.get(companyId) || companyId;
 /** One record per document number (first row wins, as the app's lookups do). */
 const records = [];
 const seen = new Set();
-(await rows("DeliveryReceipts!A2:AB")).forEach((row) => {
+const deliveryRows = await rows("DeliveryReceipts!A2:AB");
+if (!SERVICE_ONLY) deliveryRows.forEach((row) => {
   const number = String(row[0] ?? "").trim();
   const link = String(row[27] ?? "").trim();
   if (!/^\d+$/.test(number) || Number(number) <= 0 || seen.has(`DR${number}`)) return;
   seen.add(`DR${number}`);
   if (link) records.push({ prefix: "DR", sheet: "DeliveryReceipts", number, date: String(row[1] ?? ""), companyId: String(row[2] ?? "").trim(), link, legacy: false });
 });
+const serviceInvoiceRows = await rows("ServiceInvoices!A2:T");
+const pmsLines = pmsLinesByInvoice({
+  invoiceRows: serviceInvoiceRows,
+  itemRows: await rows("ServiceInvoiceItems!A2:B"),
+  deliveryRows,
+  orderItemRows: await rows("SalesOrderItems!A2:Z"),
+}, rules);
 for (const [prefix, sheet] of [["SR", "ServiceInvoices"], ["SI", "SalesInvoices"]]) {
-  (await rows(`${sheet}!A2:T`)).forEach((row, index) => {
+  if (SERVICE_ONLY && prefix !== "SR") continue;
+  (prefix === "SR" ? serviceInvoiceRows : await rows(`${sheet}!A2:T`)).forEach((row, index) => {
     const number = String(row[0] ?? "").trim();
     if (!number || seen.has(`${prefix}${number}`)) return;
     seen.add(`${prefix}${number}`);
@@ -128,7 +146,8 @@ for (const [prefix, sheet] of [["SR", "ServiceInvoices"], ["SI", "SalesInvoices"
 console.log(`Checking ${records.length} scanned copies in Drive…`);
 
 const plans = await mapLimit(records, 8, async (record) => {
-  const plan = { type: record.prefix, number: record.number, link: record.link, fileId: "", currentName: "", newName: "", moveTo: "", backfillMetadata: record.legacy, action: "", reason: "" };
+  const pms = record.prefix === "SR" ? (pmsLines.has(record.number) ? "yes" : "no") : "";
+  const plan = { type: record.prefix, pms, periodSource: "", number: record.number, link: record.link, fileId: "", currentName: "", newName: "", moveTo: "", backfillMetadata: record.legacy, action: "", reason: "" };
   const fileId = names.driveFileIdFromLink(record.link);
   if (!fileId) return { ...plan, action: "skip", reason: "not-a-drive-link" };
   plan.fileId = fileId;
@@ -142,7 +161,7 @@ const plans = await mapLimit(records, 8, async (record) => {
   if (record.legacy && !plan.currentName.startsWith(LEGACY_PREFIX)) return null; // J is a generated PDF, not a scan
   if (file.trashed) return { ...plan, action: "skip", reason: "trashed" };
   if (!names.scanDateParts(record.date)) return { ...plan, action: "skip", reason: `no-date (${record.date || "blank"})` };
-  plan.newName = names.scannedCopyFileName({
+  const built = names.scannedCopyFileName({
     prefix: record.prefix,
     date: record.date,
     number: record.number,
@@ -150,7 +169,10 @@ const plans = await mapLimit(records, 8, async (record) => {
     extension: record.prefix === "SI" && file.mimeType === "application/pdf"
       ? ".pdf"
       : names.scanExtension(plan.currentName, file.mimeType ?? undefined),
-  }).name;
+    pmsLines: record.prefix === "SR" ? pmsLines.get(record.number) : undefined,
+  });
+  plan.newName = built.name;
+  plan.periodSource = built.periodSource ?? "";
   const parents = file.parents ?? [];
   const needsMove = record.prefix === "SI" && !(parents.length === 1 && parents[0] === SALES_INVOICE_SCAN_FOLDER_ID);
   if (needsMove) plan.moveTo = SALES_INVOICE_SCAN_FOLDER_ID;
@@ -191,8 +213,8 @@ if (APPLY) {
 }
 
 const csvCell = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-const header = ["type", "number", "action", "reason", "currentName", "newName", "moveTo", "fileId", "link", ...(APPLY ? ["result"] : [])];
-const csv = [header.join(","), ...planned.map((plan) => [plan.type, plan.number, plan.action, plan.reason, plan.currentName, plan.newName, plan.moveTo, plan.fileId, plan.link, ...(APPLY ? [plan.result ?? ""] : [])].map(csvCell).join(","))].join("\r\n");
+const header = ["type", "number", "pms", "periodSource", "action", "reason", "currentName", "newName", "moveTo", "fileId", "link", ...(APPLY ? ["result"] : [])];
+const csv = [header.join(","), ...planned.map((plan) => [plan.type, plan.number, plan.pms, plan.periodSource, plan.action, plan.reason, plan.currentName, plan.newName, plan.moveTo, plan.fileId, plan.link, ...(APPLY ? [plan.result ?? ""] : [])].map(csvCell).join(","))].join("\r\n");
 mkdirSync("tmp", { recursive: true });
 const out = `tmp/rename-scanned-copies-${APPLY ? "apply" : "dry-run"}-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
 writeFileSync(out, `﻿${csv}`, "utf8");

@@ -20,4 +20,17 @@ assert.equal(filters.isPmsCategory('Parts / PMS'), true);
 assert.equal(filters.isPmsCategory('PMS Supplies'), false);
 assert.equal(filters.isPmsCategory('Uncategorized'), false);
 
-console.log('service invoice PMS name tests passed');
+// The rename script picks the same invoices as the app, from raw sheet rows.
+(async () => {
+  const { pmsLinesByInvoice } = await import('./lib/service-invoice-pms.mjs');
+  const invoice = (number, cells = {}) => Object.assign(Array(21).fill(''), { 0: number }, cells);
+  const soItem = Object.assign(Array(26).fill(''), { 1: 'so1', 3: 'PMS' });
+  const result = pmsLinesByInvoice({
+    invoiceRows: [invoice('1', { 10: 'CON-1' }), invoice('2', { 11: '5' }), invoice('3', { 19: '{"manualCategories":["PMS"]}' }), invoice('4', { 19: 'COMPLETED' })],
+    itemRows: [['1', 'PMS FOR THE MONTH OF SEPTEMBER 2026'], ['4', 'PMS APR 2026']],
+    deliveryRows: [Object.assign(Array(19).fill(''), { 0: '5', 18: 'so1' })],
+    orderItemRows: [soItem],
+  }, { ...filters, ...domain });
+  assert.deepEqual([...result], [['1', ['PMS FOR THE MONTH OF SEPTEMBER 2026']], ['2', []], ['3', []]]);
+  console.log('service invoice PMS name tests passed');
+})().catch((error) => { console.error(error); process.exitCode = 1; });
