@@ -136,6 +136,7 @@ async function main() {
 
   const trackerRows = Array.from({ length: 17 }, () => []);
   trackerRows[0] = ["TR No.", "Date", "Invoice No.", "Customer Name", "TIN", "Address", "Description", "Total Amount"];
+  trackerRows[0][16] = "Remarks";
   trackerRows[15] = ["", "", "PFI-020", "", "", "", "", "", 123, "BALANCE", "PAYMENT", "DATE", "PAID", "CHECK", "2307", "CR", "", "AGING"];
   const writes = [];
   let customerAllowed = true, batchFailure = "";
@@ -144,7 +145,19 @@ async function main() {
   nativeCells[4] = { userEnteredValue: { formulaValue: '=XLOOKUP(D16,Directory!B:B,Directory!F:F)' } };
   nativeCells[5] = { userEnteredValue: { formulaValue: '=XLOOKUP(D16,Directory!B:B,Directory!G:G)' } };
   const trackerLoad = createLoader({ "@/lib/googleSheets": { getSheetsClient: async () => ({ spreadsheets: {
-    get: async args => args.ranges ? ({ data: { sheets: [{ data: [{ startRow: 15, rowData: [{ values: nativeCells.map((cell, column) => cell.userEnteredValue || trackerRows[15][column] == null ? structuredClone(cell) : { ...cell, userEnteredValue: typeof trackerRows[15][column] === "number" ? { numberValue: trackerRows[15][column] } : { stringValue: trackerRows[15][column] } }) }] }, { startRow: 14, rowData: [{ values: nativeCells }] }] }] } }) : ({ data: { sheets: [{ properties: { sheetId: 1156547389, title: "Order w/o Invoice", gridProperties: { rowCount: 1002 } } }] } }),
+    get: async args => {
+      if (!args.ranges) return { data: { sheets: [{ properties: { sheetId: 1156547389, title: "Order w/o Invoice", gridProperties: { rowCount: 1002, columnCount: 21 } } }] } };
+      const offset = args.ranges[0].includes("!B") ? 1 : 0;
+      const values = nativeCells.map((cell, column) => {
+        const value = trackerRows[15][column + offset];
+        if (cell.userEnteredValue || value == null) return structuredClone(cell);
+        return { ...cell, userEnteredValue: typeof value === "number" ? { numberValue: value } : { stringValue: value } };
+      });
+      return { data: { sheets: [{ data: [
+        { startRow: 15, rowData: [{ values }] },
+        { startRow: 14, rowData: [{ values: nativeCells }] },
+      ] }] } };
+    },
     batchUpdate: async value => {
       if (batchFailure === "before") throw new Error("Offline");
       writes.push(value);
@@ -154,7 +167,7 @@ async function main() {
       }
       if (batchFailure === "after") throw new Error("Response lost");
     },
-    values: { get: async args => ({ data: { values: args.range.includes("Client Directory") ? [[customerAllowed ? "Test Customer" : "OTHER CUSTOMER"]] : args.range.includes("A16:T16") ? [trackerRows[15]] : trackerRows } }) },
+    values: { get: async args => ({ data: { values: args.range.includes("Client Directory") ? [[customerAllowed ? "Test Customer" : "OTHER CUSTOMER"]] : args.range.includes("A16:T16") ? [trackerRows[15]] : args.range.includes("B16:U16") ? [trackerRows[15].slice(1)] : trackerRows } }) },
   } }) } });
   const tracker = trackerLoad("src/lib/proforma/tracker.ts");
   const mirrorTracker = async (invoice, previous) => (await tracker.prepareProformaTrackerWrite(invoice, previous)).apply();
@@ -189,6 +202,32 @@ async function main() {
   nativeCells[0] = {};
   trackerRows[16] = ["", "", "PFI-020"];
   await assert.rejects(mirrorTracker(issued), /duplicate/);
+
+  // The live tracker added Category before TR No. Keep it and payments intact.
+  trackerRows[16] = [];
+  trackerRows[0].unshift("Category");
+  trackerRows[15].unshift("Existing category");
+  const shifted = await tracker.prepareProformaTrackerWrite(modified, issued);
+  batchFailure = "after";
+  assert.equal(await shifted.apply(), 16);
+  batchFailure = "";
+  assert.equal(trackerRows[15][0], "Existing category");
+  assert.equal(trackerRows[15][3], "PFI-020");
+  assert.equal(trackerRows[15][8], 99);
+  assert.equal(trackerRows[15][9], 123);
+  assert.equal(trackerRows[15][17], "Changed");
+  assert.equal(writes.at(-1).requestBody.requests.find(r => r.repeatCell).repeatCell.range.startColumnIndex, 2);
+  await shifted.rollback();
+  assert.equal(trackerRows[15][8], issued.totalAmount);
+  assert.equal(trackerRows[15][9], 123);
+  assert.equal(trackerRows[15][0], "Existing category");
+  trackerRows[15] = ["Existing category", "", "", "PFI-020"];
+  assert.equal(await mirrorTracker(issued), 16);
+  trackerRows[0][17] = "Payment";
+  await assert.rejects(mirrorTracker(issued), /headers changed/);
+  trackerRows[0][17] = "Remarks";
+  trackerRows[0][0] = "Unknown";
+  await assert.rejects(mirrorTracker(issued), /headers changed/);
 
   const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
   const printLoad = createLoader({ "@/lib/userSignatures": { signerNameKey: name => name.toLowerCase() } });
