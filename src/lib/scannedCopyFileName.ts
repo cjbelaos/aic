@@ -41,9 +41,12 @@ export function manilaIsoDate(now: Date = new Date()): string {
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const MONTH = "\\b(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEP(?:T(?:EMBER)?)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\\b";
-const YEAR = "(?:\\s*,?\\s*\\b(20\\d{2})\\b)?";
-const RANGE = new RegExp(`${MONTH}${YEAR}\\s*(?:\\bTO\\b|-|–)\\s*${MONTH}${YEAR}`);
-const SINGLE = new RegExp(`${MONTH}${YEAR}`, "g");
+// After a month: an abbreviation's dot, a day or day range ("5", "1-31"), then the year.
+const DAY = "(?:\\s*\\b\\d{1,2}(?:ST|ND|RD|TH)?(?:\\s*[-–]\\s*\\d{1,2}(?:ST|ND|RD|TH)?)?\\b)?";
+const DATE = `${MONTH}\\.?${DAY}(?:\\s*,?\\s*\\b(20\\d{2})\\b)?`;
+const FIRST = new RegExp(DATE, "g");
+/** The next month of a range or list, read where the previous one ended. */
+const NEXT = new RegExp(`\\s*(,\\s*(?:\\bAND\\b|&)?|\\bTO\\b|\\bAND\\b|&|-|–|/)\\s*${DATE}`, "y");
 
 /** A month position is `year * 12 + month` (January = 0), so periods compare and wrap across years. */
 const monthOf = (token: string) => MONTHS.indexOf(token.slice(0, 3));
@@ -59,21 +62,40 @@ function closest(month: number, anchor: number): number {
     .reduce((best, next) => (Math.abs(next - anchor) < Math.abs(best - anchor) ? next : best));
 }
 
+type Named = { month: number; year?: string };
+
+/** The months named together from `first` on, e.g. "OCTOBER, NOVEMBER AND DECEMBER 2026". */
+function span(text: string, first: RegExpExecArray): Named[] {
+  const months: Named[] = [{ month: monthOf(first[1]), year: first[2] }];
+  NEXT.lastIndex = first.index + first[0].length;
+  for (let next = NEXT.exec(text); next; next = NEXT.exec(text)) {
+    const [, separator, token, year] = next;
+    const previous = months[months.length - 1];
+    // After a year, a bare comma only continues the list with the following month.
+    if (separator.trim() === "," && previous.year && monthOf(token) !== (previous.month + 1) % 12) break;
+    months.push({ month: monthOf(token), year });
+  }
+  return months;
+}
+
+/** First and last month a line bills. A range or list wins over a lone month earlier in the line. */
 function linePeriod(text: string, anchor: number): [number, number] | null {
-  const range = RANGE.exec(text);
-  if (range) {
-    const [, from, fromYear, to, toYear] = range;
-    const start = fromYear ? at(monthOf(from), fromYear) : toYear ? lastUntil(monthOf(from), at(monthOf(to), toYear)) : closest(monthOf(from), anchor);
-    return [start, toYear ? at(monthOf(to), toYear) : firstFrom(monthOf(to), start)];
-  }
-  for (const match of text.matchAll(SINGLE)) {
-    const [, token, year] = match;
+  let single: Named | undefined;
+  for (const match of text.matchAll(FIRST)) {
+    const months = span(text, match);
+    if (months.length > 1) {
+      const from = months[0];
+      const to = months[months.length - 1];
+      const start = from.year ? at(from.month, from.year) : to.year ? lastUntil(from.month, at(to.month, to.year)) : closest(from.month, anchor);
+      return [start, to.year ? at(to.month, to.year) : firstFrom(to.month, start)];
+    }
     // "may" is also an ordinary word ("parts may be replaced").
-    if (token === "MAY" && !year && !/\b(OF|FOR|PMS)\s+$/.test(text.slice(0, match.index))) continue;
-    const month = year ? at(monthOf(token), year) : closest(monthOf(token), anchor);
-    return [month, month];
+    if (match[1] === "MAY" && !match[2] && !/\b(OF|FOR|PMS)\s+$/.test(text.slice(0, match.index))) continue;
+    single ??= months[0];
   }
-  return null;
+  if (!single) return null;
+  const month = single.year ? at(single.month, single.year) : closest(single.month, anchor);
+  return [month, month];
 }
 
 /** The month or months a PMS invoice bills, from its first line naming one, else the invoice date's month. */

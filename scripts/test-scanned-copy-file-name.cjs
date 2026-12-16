@@ -79,6 +79,26 @@ assert.equal(period(['PMS FOR THE MONTH OF MAY'], { mm: '05', yyyy: '2026' }), '
 assert.deepEqual(n.pmsPeriod(['Parts may be replaced'], { mm: '10', yyyy: '2026' }), { label: 'OCT 2026', source: 'invoice-date' });
 assert.equal(period(['DECLOGGING OF MARKED LINES']), 'OCT 2026');
 
+// A typed year survives abbreviation dots and day numbers.
+const later = { mm: '07', yyyy: '2027' };
+assert.equal(period(['PMS FOR SEPT. 2026'], later), 'SEP 2026');
+assert.equal(period(['PMS DEC.2026'], later), 'DEC 2026');
+assert.equal(period(['PMS NOVEMBER 5, 2026'], later), 'NOV 2026');
+assert.equal(period(['PMS MAY 1-31, 2026'], later), 'MAY 2026');
+assert.equal(period(['PMS MARCH 15 - APRIL 14, 2026'], later), 'MAR-APR 2026');
+// Ranges and lists keep every month, first to last.
+assert.equal(period(['PMS NOV.-DEC. 2026']), 'NOV-DEC 2026');
+assert.equal(period(['PMS NOV. TO DEC. 2026']), 'NOV-DEC 2026');
+assert.equal(period(['PMS FOR AUGUST & SEPTEMBER 2026']), 'AUG-SEP 2026');
+assert.equal(period(['PMS FOR AUGUST AND SEPTEMBER 2026']), 'AUG-SEP 2026');
+assert.equal(period(['PMS AUG/SEP 2026']), 'AUG-SEP 2026');
+assert.equal(period(['PMS MAY & JUNE 2026']), 'MAY-JUN 2026');
+assert.equal(period(['PMS OCTOBER, NOVEMBER, DECEMBER 2026']), 'OCT-DEC 2026');
+assert.equal(period(['PMS OCTOBER, NOVEMBER, AND DECEMBER 2026']), 'OCT-DEC 2026');
+assert.equal(period(['PMS NOVEMBER 2026, DECEMBER 2026, JANUARY 2027']), 'NOV 2026-JAN 2027');
+// A comma before an unrelated month does not stretch the period.
+assert.equal(period(['PMS AUGUST 2026, MARCH FILTER INCLUDED']), 'AUG 2026');
+
 // Drive links.
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/file/d/abc_DEF-123/view'), 'abc_DEF-123');
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/open?id=xyz789'), 'xyz789');
