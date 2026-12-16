@@ -122,7 +122,10 @@ export interface ServiceInvoiceSummary extends InvoiceTrackingFields {
   status: string;
   driveFileLink?: string;
   createdBy?: string;
+  /** Full name of the `createdBy` user, resolved for the list. */
+  createdByName?: string;
   updatedBy?: string;
+  updatedByName?: string;
   updatedAt?: string;
   items: ServiceInvoiceItem[];
   contractId?: string;

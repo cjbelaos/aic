@@ -51,7 +51,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { EntityTable, ArrowUpDown } from "@/components/ui/entity-table";
+import { EntityTable } from "@/components/ui/entity-table";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DocumentRegisterHeader } from "@/components/document-register-header";
 import {
   Select,
@@ -315,6 +317,28 @@ function InvoiceBillingFields({ invoiceKind = "service", mode, contractId, custo
     </>}
     </div>
   </div>;
+}
+
+/** Each payment update is several Sheets requests against a shared per-minute quota. */
+const BULK_PAY_LIMIT = 20;
+
+/** A status badge whose explanation opens on click, tap or keyboard. */
+function ExplainedBadge({ label, variant = "outline", className, children }: {
+  label: string;
+  variant?: "outline" | "destructive";
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="inline-flex min-h-8 cursor-pointer items-center rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Badge variant={variant} className={className}>{label}</Badge>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 space-y-2 whitespace-normal text-sm">{children}</PopoverContent>
+    </Popover>
+  );
 }
 
 export default function ServiceInvoicesClient({
@@ -933,19 +957,33 @@ export default function ServiceInvoicesClient({
   }, [editSalesOrderId, editDrNumber, salesOrdersById, editReferenceMode]);
 
   /* Table columns */
+  const startTrackerSync = useRef<() => void>(null);
+  const [bulkPay, setBulkPay] = useState<{ invoiceNos: string[]; clear: () => void } | null>(null);
+  const [bulkPaying, setBulkPaying] = useState(false);
+  const canBulkPay = isAdmin && !viewOnly;
   const columns: ColumnDef<ServiceInvoiceSummary>[] = useMemo(
     () => [
+      ...(canBulkPay ? [{
+        id: "select",
+        header: ({ table }) => (
+          <Checkbox
+            aria-label="Select all unpaid invoices on this page"
+            disabled={!table.getRowModel().rows.some((row) => row.getCanSelect())}
+            checked={table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? "indeterminate" : false}
+            onCheckedChange={(checked) => table.toggleAllPageRowsSelected(checked === true)}
+          />
+        ),
+        cell: ({ row }) => row.getCanSelect() ? (
+          <Checkbox
+            aria-label={`Select #${row.original.invoiceNo}`}
+            checked={row.getIsSelected()}
+            onCheckedChange={(checked) => row.toggleSelected(checked === true)}
+          />
+        ) : null,
+      } satisfies ColumnDef<ServiceInvoiceSummary>] : []),
       {
         accessorKey: "invoiceNo",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Invoice No.
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        header: "Invoice No.",
         cell: ({ getValue }) => (
           <span className="font-semibold tabular-nums">
             {String(getValue())}
@@ -976,74 +1014,69 @@ export default function ServiceInvoicesClient({
       {
         accessorKey: "paymentStatus",
         header: "Payment and scan",
-        cell: ({ row }) => (
-          <div className="space-y-2">
-          <div className="space-y-1">
-            <Badge
-              variant={
-                row.original.paymentStatus === "full" ? "default" : "outline"
-              }
-            >
-              {PAYMENT_LABELS[row.original.paymentStatus ?? "unpaid"]}
-            </Badge>
-            {isAdmin && row.original.status === "created" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-9 px-2 text-sm"
-                onClick={() => {
-                  setPaymentTarget(row.original);
-                  setPaymentValue(row.original.paymentStatus ?? "unpaid");
-                }}
-              >
-                Update payment
-              </Button>
-            )}
-          </div>
-          <div>
-            {row.original.scannedStatus === "scanned" && row.original.scannedFileLink ? (
-              <Badge asChild variant="default">
-                <a
-                  href={row.original.scannedFileLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open scanned copy"
+        cell: ({ row }) => {
+          const invoice = row.original;
+          const payment = invoice.paymentStatus ?? "unpaid";
+          const paymentBadge = payment === "full" ? "default" : "outline";
+          return (
+            <div className="flex flex-wrap items-center gap-1 md:flex-nowrap">
+              {isAdmin && invoice.status === "created" ? (
+                <button
+                  type="button"
+                  className="inline-flex min-h-8 cursor-pointer items-center rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  title="Update payment"
+                  aria-label={`Update payment for #${invoice.invoiceNo}, currently ${PAYMENT_LABELS[payment]}`}
+                  onClick={() => {
+                    setPaymentTarget(invoice);
+                    setPaymentValue(payment);
+                  }}
                 >
-                  Scanned
-                  <ExternalLink className="ml-1 h-3 w-3" />
-                  <span className="sr-only">(opens in new tab)</span>
-                </a>
-              </Badge>
-            ) : (
-              <Badge
-                variant={
-                  row.original.scannedStatus === "scanned" ? "default" : "outline"
-                }
-              >
-                {row.original.scannedStatus === "scanned"
-                  ? "Scanned"
-                  : "Not scanned"}
-              </Badge>
-            )}
-            {row.original.trackerSyncStatus === "failed" && (
-              <Badge variant="destructive" className="ml-1" title={viewOnly ? "Could not copy to the accounting tracker." : "Could not copy to the accounting tracker. Use Sync to tracker."}>
-                Not on tracker
-              </Badge>
-            )}
-            {row.original.trackerSyncStatus === "needs_review" && (
-              <Badge variant="outline" className="ml-1 border-amber-500 text-amber-700 dark:text-amber-400" title={viewOnly ? "The tracker row was filled or edited by hand, so the app left it unchanged." : "The tracker row was filled or edited by hand, so the app left it unchanged. Check the row, then use Sync to tracker."}>
-                Tracker: needs review
-              </Badge>
-            )}
-            {row.original.scanVerificationPending && (
-              <p className="text-xs text-muted-foreground">
-                Existing attachment could not be verified; upload a scan to
-                confirm.
-              </p>
-            )}
-          </div>
-          </div>
-        ),
+                  <Badge variant={paymentBadge}>
+                    {PAYMENT_LABELS[payment]}
+                    <ChevronDown className="ml-1 h-3 w-3" />
+                  </Badge>
+                </button>
+              ) : (
+                <Badge variant={paymentBadge}>{PAYMENT_LABELS[payment]}</Badge>
+              )}
+              {invoice.scannedStatus === "scanned" && invoice.scannedFileLink ? (
+                <Badge asChild variant="default">
+                  <a href={invoice.scannedFileLink} target="_blank" rel="noopener noreferrer" title="Open scanned copy">
+                    Scanned
+                    <ExternalLink className="ml-1 h-3 w-3" />
+                    <span className="sr-only">(opens in new tab)</span>
+                  </a>
+                </Badge>
+              ) : invoice.scanVerificationPending ? (
+                <ExplainedBadge label="Scan unverified">
+                  <p>The existing attachment could not be verified. Upload a scan to confirm.</p>
+                </ExplainedBadge>
+              ) : (
+                <Badge variant={invoice.scannedStatus === "scanned" ? "default" : "outline"}>
+                  {invoice.scannedStatus === "scanned" ? "Scanned" : "Not scanned"}
+                </Badge>
+              )}
+              {(invoice.trackerSyncStatus === "failed" || invoice.trackerSyncStatus === "needs_review") && (
+                <ExplainedBadge
+                  label={invoice.trackerSyncStatus === "failed" ? "Not on tracker" : "Tracker: needs review"}
+                  variant={invoice.trackerSyncStatus === "failed" ? "destructive" : "outline"}
+                  className={invoice.trackerSyncStatus === "failed" ? undefined : "border-amber-500 text-amber-700 dark:text-amber-400"}
+                >
+                  <p>
+                    {invoice.trackerSyncStatus === "failed"
+                      ? "Could not copy to the accounting tracker."
+                      : "The tracker row was filled or edited by hand, so the app left it unchanged. Check the row first."}
+                  </p>
+                  {isAdmin && !viewOnly && !isSales && (
+                    <Button size="sm" variant="outline" onClick={() => startTrackerSync.current?.()}>
+                      Sync to tracker
+                    </Button>
+                  )}
+                </ExplainedBadge>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "category",
@@ -1083,6 +1116,8 @@ export default function ServiceInvoicesClient({
       },
       {
         id: "total",
+        accessorFn: (invoice) => invoiceTotals(invoice).grandTotal,
+        meta: { className: "text-right" },
         header: "Total",
         cell: ({ row }) => {
           const total = invoiceTotals(row.original).grandTotal;
@@ -1121,7 +1156,7 @@ export default function ServiceInvoicesClient({
             <div className="flex flex-col items-start gap-1">
               <Badge variant={cfg.variant}>{cfg.label}</Badge>
               {row.original.statusReason && (
-                <span className="text-xs text-muted-foreground">
+                <span className="block w-max max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
                   {row.original.statusReason}
                 </span>
               )}
@@ -1154,16 +1189,26 @@ export default function ServiceInvoicesClient({
         },
       },
       {
+        accessorKey: "createdByName",
+        header: "Created By",
+        cell: ({ row }) => {
+          const created = new Date(row.original.createdAt);
+          return (
+            <div className="flex flex-col text-xs">
+              <span className="text-foreground">{row.original.createdByName || "—"}</span>
+              {!Number.isNaN(created.getTime()) && (
+                <span className="text-muted-foreground">
+                  {created.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })}
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
         id: "lastUpdated",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Last Updated
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        accessorFn: (invoice) => invoice.updatedAt || invoice.createdAt,
+        header: "Last Updated",
         cell: ({ row }) => {
           const updatedAt = row.original.updatedAt;
           const createdAt = row.original.createdAt;
@@ -1191,6 +1236,9 @@ export default function ServiceInvoicesClient({
                 <span className="text-xs text-muted-foreground">
                   {timeStr}
                 </span>
+                {row.original.updatedByName && (
+                  <span className="text-muted-foreground">by {row.original.updatedByName}</span>
+                )}
               </div>
             );
           } catch {
@@ -1366,7 +1414,7 @@ export default function ServiceInvoicesClient({
         },
       },
     ],
-    [invoiceLabel, isSales, serviceInvoiceService,
+    [invoiceLabel, isSales, serviceInvoiceService, canBulkPay,
       previewing,
       uploading,
       uploadTarget,
@@ -1392,6 +1440,7 @@ export default function ServiceInvoicesClient({
   const [filterScanned, setFilterScanned] = useState<string[]>([]);
   const [filterTechnicians, setFilterTechnicians] = useState<string[]>([]);
   const [filterStatuses, setFilterStatuses] = useState<string[]>([]);
+  const [filterCreators, setFilterCreators] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const invalidRange = !!(
     (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) ||
@@ -1417,6 +1466,13 @@ export default function ServiceInvoicesClient({
     }
     return "";
   })();
+  const creatorFilterOptions = useMemo(
+    () =>
+      [...new Map(invoices.flatMap((invoice) => invoice.createdBy
+        ? [[invoice.createdBy, { value: invoice.createdBy, label: invoice.createdByName || invoice.createdBy }] as const]
+        : [])).values()].sort((a, b) => a.label.localeCompare(b.label)),
+    [invoices],
+  );
   const technicianFilterOptions = useMemo(() => {
     const names = new Map<string, string>();
     let hasUnassigned = false;
@@ -1448,6 +1504,7 @@ export default function ServiceInvoicesClient({
           paymentStatuses: filterPayments,
           scannedStatuses: filterScanned,
           technicians: filterTechnicians,
+          creators: filterCreators,
           dateFrom: filterDateFrom,
           dateTo: filterDateTo,
           month: filterMonth,
@@ -1470,6 +1527,7 @@ export default function ServiceInvoicesClient({
       filterPayments,
       filterScanned,
       filterTechnicians,
+      filterCreators,
     ],
   );
   const displayInvoices = useMemo(
@@ -1501,6 +1559,7 @@ export default function ServiceInvoicesClient({
     `Payment statuses: ${filterPayments.map((value) => PAYMENT_LABELS[value as keyof typeof PAYMENT_LABELS]).join(", ") || "All"}`,
     `Scanned copies: ${filterScanned.join(", ") || "All"}`,
     `Technicians: ${filterTechnicians.map((value) => technicianFilterOptions.find((option) => option.value === value)?.label || value).join(", ") || "All"}`,
+    ...(filterCreators.length ? [`Created by: ${filterCreators.map((value) => creatorFilterOptions.find((option) => option.value === value)?.label || value).join(", ")}`] : []),
     `Search: ${search || "None"}`,
     `Delivery receipt: ${viewDrRaw || "All"}`,
   ];
@@ -2001,6 +2060,7 @@ export default function ServiceInvoicesClient({
     setFilterPayments([]);
     setFilterScanned([]);
     setFilterTechnicians([]);
+    setFilterCreators([]);
     setFilterDateFrom("");
     setFilterDateTo("");
     setFilterMonth("");
@@ -2034,6 +2094,12 @@ export default function ServiceInvoicesClient({
       label: `Payment: ${PAYMENT_LABELS[value as keyof typeof PAYMENT_LABELS]}`,
       remove: () =>
         setFilterPayments((values) => values.filter((item) => item !== value)),
+    })),
+    ...filterCreators.map((value) => ({
+      key: `creator-${value}`,
+      label: `Created by: ${creatorFilterOptions.find((option) => option.value === value)?.label || value}`,
+      remove: () =>
+        setFilterCreators((values) => values.filter((item) => item !== value)),
     })),
     ...filterTechnicians.map((value) => ({
       key: `technician-${value}`,
@@ -2098,7 +2164,7 @@ export default function ServiceInvoicesClient({
           showSummary={false}
         />
       )}
-      {isAdmin && invoiceKind === "service" && <ServiceInvoiceTrackerSync onDone={fetchList} />}
+      {isAdmin && invoiceKind === "service" && <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />}
       <Button
         type="button"
         variant="outline"
@@ -2134,6 +2200,15 @@ export default function ServiceInvoicesClient({
               values={filterCustomers}
               options={customerFilterOptions}
               onChange={setFilterCustomers}
+            />
+          </div>
+          <div>
+            <Label>Created by</Label>
+            <FilterMultiSelect
+              label="Created by"
+              values={filterCreators}
+              options={creatorFilterOptions}
+              onChange={setFilterCreators}
             />
           </div>
           {!isSales && (
@@ -2421,6 +2496,19 @@ export default function ServiceInvoicesClient({
               columns={columns}
               data={displayInvoices}
               hideHeader
+              sortableHeaders
+              getRowId={(invoice) => invoice.invoiceNo}
+              enableRowSelection={(invoice) => invoice.status === "created" && invoice.paymentStatus !== "full"}
+              selectionActions={(rows, clear) => (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span>{rows.length} selected</span>
+                  {rows.length > BULK_PAY_LIMIT && <span className="text-destructive">Select {BULK_PAY_LIMIT} or fewer to mark paid.</span>}
+                  <Button size="sm" disabled={rows.length > BULK_PAY_LIMIT} onClick={() => setBulkPay({ invoiceNos: rows.map((row) => row.invoiceNo), clear })}>
+                    Mark fully paid
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={clear}>Clear selection</Button>
+                </div>
+              )}
               searchValue={search}
               onSearchChange={setSearch}
               toolbarFilters={toolbarActions}
@@ -2431,12 +2519,13 @@ export default function ServiceInvoicesClient({
               mobileLayout={{
                 primary: ["invoiceNo", "companyName", "status"],
                 labels: {
+                  select: "Select",
                   paymentStatus: "Payment and scan",
                   category: "Category",
                   invoiceNo: "Invoice",
                   date: "Date",
                   companyName: "Customer",
-                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Service Technician", preparedBy: "Prepared by",
+                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Service Technician", preparedBy: "Prepared by", createdByName: "Created by",
                   total: "Total",
                   status: "Status",
                   lastUpdated: "Updated",
@@ -3447,6 +3536,44 @@ export default function ServiceInvoicesClient({
               }}
             >
               Save payment status
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!bulkPay} onOpenChange={(open) => !open && !bulkPaying && setBulkPay(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Mark {bulkPay?.invoiceNos.length} invoices fully paid?</DialogTitle>
+            <DialogDescription className="max-h-40 overflow-y-auto">
+              {bulkPay?.invoiceNos.map((no) => `#${no}`).join(", ")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" disabled={bulkPaying} onClick={() => setBulkPay(null)}>Cancel</Button>
+            <Button
+              disabled={bulkPaying}
+              onClick={async () => {
+                if (!bulkPay || !canBulkPay) return;
+                setBulkPaying(true);
+                // One at a time: parallel writes would exhaust the Sheets quota.
+                let saved = 0;
+                try {
+                  for (const no of bulkPay.invoiceNos) {
+                    await serviceInvoiceService.updatePayment(no, "full");
+                    saved++;
+                  }
+                  toast.success("Payment status updated.");
+                } catch {
+                  toast.error(`Stopped. Not updated: ${bulkPay.invoiceNos.slice(saved).map((no) => `#${no}`).join(", ")}`);
+                } finally {
+                  await fetchList();
+                  bulkPay.clear();
+                  setBulkPay(null);
+                  setBulkPaying(false);
+                }
+              }}
+            >
+              {bulkPaying ? "Saving…" : "Mark fully paid"}
             </Button>
           </DialogFooter>
         </DialogContent>

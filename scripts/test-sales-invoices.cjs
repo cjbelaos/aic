@@ -82,7 +82,7 @@ async function main() {
     } },
     "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "in-memory" },
     "@/lib/companySheets": { getCustomers: async () => [{ companyId: "C1", companyName: "Fixture Customer" }], getCompanies: async () => [{ companyId: "C1", companyName: "Fixture Customer" }] },
-    "@/lib/userSheets": { getUserById: async id => id === "invalid" ? undefined : { userId: id, fullName: `User ${id}` } },
+    "@/lib/userSheets": { getUsers: async () => [], getUserById: async id => id === "invalid" ? undefined : { userId: id, fullName: `User ${id}` } },
     "@/lib/serviceInvoiceBilling": billing, "@/lib/serviceInvoiceFilters": filters,
     "@/lib/documentHandoverSheets": { ensureAutomaticDocumentHandover: async entry => { handovers.push(entry); return { outcome: "created" }; } },
     "@/lib/deliverySheets": { resolveDeliveryReceiptReferences: async () => ({ salesOrderId: "SO-1", poNo: "PO1", trNo: "SO-001" }), resolveDeliveryReceiptDeliveredBy: async () => ({ deliveredById: "technician", deliveredByName: "Technician" }) },

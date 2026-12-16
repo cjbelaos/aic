@@ -408,11 +408,12 @@ test('syncServiceInvoiceToTracker ignores drafts and out-of-scope numbers', asyn
 test('getServiceInvoices exposes trackerSyncStatus from metadata', async () => {
   const tracking = load('src/lib/serviceInvoiceTracking.ts');
   const filters = load('src/lib/serviceInvoiceFilters.ts', { './serviceInvoiceTracking': tracking, './serviceInvoiceSummary': load('src/lib/serviceInvoiceSummary.ts', { './serviceInvoiceTracking': tracking }) });
-  const row = Array(21).fill(''); row[0] = '1801'; row[1] = '2026-11-22'; row[2] = 'C1'; row[8] = 'created';
+  const row = Array(21).fill(''); row[0] = '1801'; row[1] = '2026-11-22'; row[2] = 'C1'; row[3] = 'Later Editor'; row[4] = 'U1'; row[8] = 'created';
   row[19] = JSON.stringify({ trackerSync: { status: 'failed', syncedAt: 'x', error: 'boom' } });
   const sheets = { spreadsheets: { values: { get: async ({ range }) => ({ data: { values: /Items/.test(range) ? [] : [Array(21).fill('h'), row] } }) } } };
   const storage = load('src/lib/serviceInvoiceSheets.ts', {
     './serviceInvoiceTracking': tracking,
+    '@/lib/userSheets': { getUsers: async () => [{ userId: 'U1', fullName: 'Ana Cruz' }] },
     '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'fixture' },
     '@/lib/serviceInvoiceFilters': filters,
     '@/lib/companySheets': { getCompanies: async () => [] },
@@ -420,6 +421,7 @@ test('getServiceInvoices exposes trackerSyncStatus from metadata', async () => {
   });
   const [invoice] = await storage.getServiceInvoices();
   assert.equal(invoice.trackerSyncStatus, 'failed');
+  assert.equal((await storage.getServiceInvoices())[0].createdByName, 'Ana Cruz');
 });
 
 // ---------- Task 4: routes ----------
@@ -439,7 +441,7 @@ function routeWorld({ admin = true, syncRejects = false, batchRejects = false } 
     deleteServiceInvoice: async () => {},
     cancelAndCreateCorrectedServiceInvoice: async () => '1850',
   };
-  const mocks = { 'next/server': nextServer, '@/lib/auth/session': auth, '@/lib/serviceInvoiceSheets': repo, '@/lib/serviceInvoiceTracker/sync': sync, '@/lib/userSheets': { getUserById: async () => null }, '@/lib/serviceInvoiceBilling': { InvoiceBillingError: class extends Error {} } };
+  const mocks = { 'next/server': nextServer, '@/lib/auth/session': auth, '@/lib/serviceInvoiceSheets': repo, '@/lib/serviceInvoiceTracker/sync': sync, '@/lib/userSheets': { getUsers: async () => [], getUserById: async () => null }, '@/lib/serviceInvoiceBilling': { InvoiceBillingError: class extends Error {} } };
   const runScheduled = async () => { for (const fn of scheduled.splice(0)) await Promise.resolve(fn()).catch(() => {}); };
   return { scheduled, synced, runScheduled, mocks };
 }
@@ -529,7 +531,7 @@ test('I1b getServiceInvoices exposes needs_review status', async () => {
   const row = Array(21).fill(''); row[0] = '1809'; row[1] = '2026-11-07'; row[2] = 'C1'; row[8] = 'created';
   row[19] = JSON.stringify({ trackerSync: { status: 'needs_review', syncedAt: 'x', error: 'by hand' } });
   const sheets = { spreadsheets: { values: { get: async ({ range }) => ({ data: { values: /Items/.test(range) ? [] : [Array(21).fill('h'), row] } }) } } };
-  const storage = load('src/lib/serviceInvoiceSheets.ts', { './serviceInvoiceTracking': tracking, '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'fixture' }, '@/lib/serviceInvoiceFilters': filters, '@/lib/companySheets': { getCompanies: async () => [] }, '@/lib/salesOrders/repository': { readSalesOrderListSnapshot: async () => ({ orders: [], items: [] }), readSalesOrderById: async () => null } });
+  const storage = load('src/lib/serviceInvoiceSheets.ts', { './serviceInvoiceTracking': tracking, '@/lib/userSheets': { getUsers: async () => [] }, '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'fixture' }, '@/lib/serviceInvoiceFilters': filters, '@/lib/companySheets': { getCompanies: async () => [] }, '@/lib/salesOrders/repository': { readSalesOrderListSnapshot: async () => ({ orders: [], items: [] }), readSalesOrderById: async () => null } });
   assert.equal((await storage.getServiceInvoices())[0].trackerSyncStatus, 'needs_review');
 });
 

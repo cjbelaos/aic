@@ -79,6 +79,10 @@ interface EntityTableProps<TData> {
   onRowClick?: (row: TData) => void;
   getRowClassName?: (row: TData) => string;
   getRowId?: (row: TData) => string;
+  /** Which rows a "select" column may check. Selection is keyed by getRowId. */
+  enableRowSelection?: (row: TData) => boolean;
+  /** Controls shown above the table while rows are selected. */
+  selectionActions?: (rows: TData[], clear: () => void) => React.ReactNode;
   mobileLayout?: {
     primary: string[];
     labels: Record<string, string>;
@@ -116,6 +120,8 @@ export function EntityTable<TData>({
   onRowClick,
   getRowClassName,
   getRowId,
+  enableRowSelection,
+  selectionActions,
   mobileLayout,
 }: EntityTableProps<TData>) {
   const [requestedSorting, setSorting] = React.useState<SortingState>([]);
@@ -196,6 +202,7 @@ export function EntityTable<TData>({
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getRowId,
+    enableRowSelection: enableRowSelection ? (row) => enableRowSelection(row.original) : true,
     manualPagination: false,
     manualFiltering: onSearchChange !== undefined,
     autoResetPageIndex: true,
@@ -380,6 +387,11 @@ export function EntityTable<TData>({
         </div>
 
         {belowToolbar}
+
+        {selectionActions && table.getSelectedRowModel().rows.length > 0 && selectionActions(
+          table.getSelectedRowModel().rows.map((row) => row.original),
+          () => table.resetRowSelection(),
+        )}
 
         {mobileLayout && <div className="space-y-3 md:hidden">
           <label className="flex flex-wrap items-center gap-2 text-sm">Sort by

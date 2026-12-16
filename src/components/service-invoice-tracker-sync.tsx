@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { TrackerSyncReport } from "@/lib/serviceInvoiceTracker/sync";
 
 /** Admin button: copies Service Invoices 1801+ to the accounting tracker and shows what changed. */
-export default function ServiceInvoiceTrackerSync({ onDone }: { onDone: () => void }) {
+export default function ServiceInvoiceTrackerSync({ onDone, startRef }: { onDone: () => void; startRef?: Ref<() => void> }) {
   const [syncing, setSyncing] = useState(false);
   const [report, setReport] = useState<TrackerSyncReport | null>(null);
   const [error, setError] = useState("");
@@ -26,6 +26,8 @@ export default function ServiceInvoiceTrackerSync({ onDone }: { onDone: () => vo
       onDone();
     }
   }
+
+  useImperativeHandle(startRef, () => () => { if (!syncing) void sync(); });
 
   const count = (outcome: string) => report?.results.filter(result => result.outcome === outcome) ?? [];
   const counts = (["added", "updated", "unchanged"] as const).map(outcome => [outcome, count(outcome).length] as const).filter(([, n]) => n > 0);

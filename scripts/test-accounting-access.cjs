@@ -95,7 +95,8 @@ function assertSiblingRoutesBlocked() {
   }
 }
 
-// Tooltips of the tracker badges in the invoice register's "Scanned copy" column.
+// Tracker badge explanations in the register's "Payment and scan" column. The
+// stubs render popover content inline, so its buttons are visible here.
 function trackerHints(viewOnly) {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
@@ -107,19 +108,21 @@ function trackerHints(viewOnly) {
   const mocks = { "next/navigation": { useRouter: () => ({}), useSearchParams: () => new URLSearchParams() } };
   for (const [, id] of fs.readFileSync(file, "utf8").matchAll(/from "((?:@\/|\.)[^"]+)"/g)) mocks[id] = stubs;
   mocks["@/lib/serviceInvoiceFilters"] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key.endsWith("_CATEGORIES") ? [] : Stub) });
+  const presentation = "@/lib/serviceInvoiceDiscounts";
+  if (mocks[presentation]) mocks[presentation] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key === "invoiceTotals" ? () => ({ grandTotal: 0 }) : Stub) });
   const Client = load(file, mocks, { jsx: ts.JsxEmit.ReactJSX }).default;
   renderToStaticMarkup(React.createElement(Client, { isAdmin: !viewOnly, viewOnly }));
-  const cell = columns.find((column) => column.accessorKey === "scannedStatus").cell;
+  const cell = columns.find((column) => column.accessorKey === "paymentStatus").cell;
   return ["failed", "needs_review"].map((trackerSyncStatus) => renderToStaticMarkup(cell({ row: { original: { trackerSyncStatus } } })));
 }
 
 async function main() {
   assertSiblingRoutesBlocked();
   for (const hint of trackerHints(true)) {
-    assert.match(hint, /title="[^"]*tracker/);
+    assert.match(hint, /tracker/i);
     assert.doesNotMatch(hint, /Sync to tracker/, "view-only users have no Sync to tracker button");
   }
-  for (const hint of trackerHints(false)) assert.match(hint, /use Sync to tracker/i);
+  for (const hint of trackerHints(false)) assert.match(hint, /Sync to tracker/, "admins can sync from the badge");
   assert.equal(await resolveReferences(undefined), 1, "staff still sync the Delivery Receipt");
   assert.equal(await resolveReferences({ persist: false }), 0, "persist: false must not write");
   for (const file of ["src/app/api/service-invoices/[invoiceNo]/route.ts", "src/app/api/sales-invoices/[invoiceNo]/route.ts"]) {

@@ -19,7 +19,7 @@ import {
   ServiceInvoiceItem,
 } from "@/types/serviceInvoice";
 import { replaceChildRowsInPlace } from "@/lib/sheetChildRows";
-import { getUserById } from "@/lib/userSheets";
+import { getUserById, getUsers } from "@/lib/userSheets";
 import { getDeliveryReceipts, resolveDeliveryReceiptDeliveredBy, resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { ensureAutomaticDocumentHandover } from "@/lib/documentHandoverSheets";
 import { getOrderDetail, postFulfillments, type Actor } from "@/lib/salesOrders/service";
@@ -489,6 +489,7 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
     }
 
     const companies = await getCompanies().catch(() => []);
+    const userNames = new Map((await getUsers().catch(() => [])).map((user) => [user.userId, user.fullName?.trim()]));
 
     const summaries = invRows
       .map((row) => {
@@ -554,6 +555,8 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
         return {
           ...data,
           companyName: company?.companyName || data.customerId,
+          createdByName: userNames.get(data.createdBy ?? "") || data.preparedBy || data.createdBy,
+          updatedByName: userNames.get(data.updatedBy ?? "") || data.updatedBy,
         } as ServiceInvoiceSummary;
       })
       .sort((a, b) => {
