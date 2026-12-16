@@ -6,6 +6,8 @@ import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
+import { categoryForInvoice, isPmsCategory } from "@/lib/serviceInvoiceFilters";
+import { readInvoiceCategoryLookup } from "@/lib/invoiceCategoryLookup";
 import {
   getDriveUploadClient,
   getDatabaseSpreadsheetId,
@@ -85,16 +87,46 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // The file is named from the invoice: B = Date, C = customer, J = legacy link, T = metadata.
+    // The file is named from the invoice: B = Date, C = customer, J = legacy link, K = contract,
+    // L = DR, S = Sales Order, T = metadata.
     const rowNumber = siRowIdx + 2;
     const rowResponse = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${SERVICE_INVOICES_SHEET}!A${rowNumber}:T${rowNumber}` });
     const invoiceRow = rowResponse.data.values?.[0] ?? [];
     const customerName = await scanCustomerName(String(invoiceRow[2] ?? "").trim());
-    let previousScan: string | undefined;
+    let metadata: { scannedFileLink?: unknown; manualCategories?: string[] } = {};
     try {
-      previousScan = String(JSON.parse(String(invoiceRow[19] || "{}")).scannedFileLink || "") || undefined;
+      metadata = JSON.parse(String(invoiceRow[19] || "{}")) ?? {};
     } catch {
-      previousScan = undefined;
+      // Legacy plain-text status in T.
+    }
+    const previousScan = String(metadata.scannedFileLink || "") || undefined;
+
+    // A PMS invoice's name carries the billed period, read from its lines. Decided as the
+    // register does; if that fails the scan is still saved, without the tag.
+    let pmsLines: string[] | undefined;
+    let pmsCheckFailed = false;
+    try {
+      const drNumber = parseInt(String(invoiceRow[11] ?? ""), 10) || undefined;
+      const salesOrderId = String(invoiceRow[18] ?? "").trim() || undefined;
+      // Only a DR or Sales Order link needs the Sales Order tabs (Sheets read quota).
+      const { categories, deliveryLinks } = drNumber || salesOrderId
+        ? await readInvoiceCategoryLookup(drNumber != null)
+        : { categories: new Map<string, string>(), deliveryLinks: new Map<number, string>() };
+      const category = categoryForInvoice({
+        contractId: String(invoiceRow[10] ?? "").trim() || undefined,
+        drNumber,
+        salesOrderId,
+        manualCategories: Array.isArray(metadata.manualCategories) ? metadata.manualCategories : undefined,
+      }, categories, deliveryLinks);
+      if (isPmsCategory(category)) {
+        const items = await sheets.spreadsheets.values.get({ spreadsheetId, range: "ServiceInvoiceItems!A2:B" });
+        pmsLines = (items.data.values ?? [])
+          .filter((row) => String(row[0] ?? "").trim() === invoiceNo)
+          .map((row) => String(row[1] ?? ""));
+      }
+    } catch (pmsError) {
+      pmsCheckFailed = true;
+      console.warn("Could not check the invoice for PMS:", pmsError);
     }
     const legacyLink = String(invoiceRow[9] ?? "").trim() || undefined;
     const { name: fileName, usedToday } = scannedCopyFileName({
@@ -103,6 +135,7 @@ export async function POST(req: NextRequest) {
       number: invoiceNo,
       customer: customerName,
       extension: scanExtension(file.name, file.type),
+      pmsLines,
     });
 
     // 2. Upload the scanned file to Drive.
@@ -143,6 +176,7 @@ export async function POST(req: NextRequest) {
     // Follow-up steps never undo the saved scan; they come back as warnings.
     const warnings: string[] = [];
     if (usedToday) warnings.push(noDateWarning("Service Invoice"));
+    if (pmsCheckFailed) warnings.push("Could not check whether this is a PMS invoice, so the file name has no PMS tag.");
     // Older scans are known only by the SI-SCANNED_ name on the J link; J may also be a generated PDF.
     const replaceWarning = previousScan
       ? await trashReplacedScan(drive, previousScan)
