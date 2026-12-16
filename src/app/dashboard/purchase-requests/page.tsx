@@ -134,7 +134,7 @@ export default function PurchaseRequestsPage() {
         />
         <EntityTable
           title="Purchase Requests"
-          hideMobileTitle
+          hideHeader
           columns={columns}
           data={filtered}
           loading={loading}

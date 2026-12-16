@@ -972,7 +972,7 @@ export default function QuotationsPage() {
   return (
     <>
       <div className="p-3 sm:p-6 space-y-6 min-w-0">
-      <DocumentRegisterHeader title="Quotations" loading={loading} actions={<Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
+      <DocumentRegisterHeader title="Quotations" loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={loading} onClick={() => { setLoading(true); void loadQuotations().finally(() => setLoading(false)); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button></div>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
       {printableModal}
       {historyModal}
       <EntityTable
@@ -982,7 +982,7 @@ export default function QuotationsPage() {
         searchValue={search}
         onSearchChange={setSearch}
         loading={loading}
-        headerActions={<Button variant="outline" disabled={loading} onClick={() => { setLoading(true); void loadQuotations().finally(() => setLoading(false)); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>}
+        hideHeader
         toolbarFilters={<>
           <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="h-8 w-full sm:w-[160px]" aria-label="Filter quotations by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="DRAFT">Draft</SelectItem><SelectItem value="SAVED">Saved</SelectItem><SelectItem value="SENT">Sent</SelectItem></SelectContent></Select>
           <Select value={preparedByFilter} onValueChange={setPreparedByFilter}><SelectTrigger className="h-8 w-full sm:w-[200px]" aria-label="Filter quotations by preparer"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All preparers</SelectItem>{Array.from(new Set(data.map(q => q.preparedBy).filter(Boolean))).sort().map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select>

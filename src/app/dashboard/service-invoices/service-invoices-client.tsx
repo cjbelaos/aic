@@ -1,5 +1,5 @@
 "use client";
-import { DatePickerInput, MonthPickerInput } from "@/components/ui/date-picker";
+import { DatePickerInput, parseDateValue, MonthPickerInput } from "@/components/ui/date-picker";
 import { InvoiceDiscountEditor } from "@/components/invoice-discount-editor";
 import { InvoiceItemsTally } from "@/components/invoice-items-tally";
 import { defaultDiscount } from "@/lib/discounts";
@@ -51,6 +51,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { ScanStatus } from "@/components/scan-status";
+import { manilaToday } from "@/lib/contractStatus";
 import { EntityTable } from "@/components/ui/entity-table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -956,6 +958,10 @@ export default function ServiceInvoicesClient({
     setEditTrNo(order.salesOrderNo || "");
   }, [editSalesOrderId, editDrNumber, salesOrdersById, editReferenceMode]);
 
+  // One year ahead allows advance billing and still catches a mistyped year.
+  const today = manilaToday();
+  const maxInvoiceDate = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`.replace(/-02-29$/, "-02-28");
+
   /* Table columns */
   const startTrackerSync = useRef<() => void>(null);
   const [bulkPay, setBulkPay] = useState<{ invoiceNos: string[]; clear: () => void } | null>(null);
@@ -965,6 +971,7 @@ export default function ServiceInvoicesClient({
     () => [
       ...(canBulkPay ? [{
         id: "select",
+        meta: { className: "w-[3%]" },
         header: ({ table }) => (
           <Checkbox
             aria-label="Select all unpaid invoices on this page"
@@ -984,6 +991,7 @@ export default function ServiceInvoicesClient({
       {
         accessorKey: "invoiceNo",
         header: "Invoice No.",
+        meta: { className: "w-[8%]" },
         cell: ({ getValue }) => (
           <span className="font-semibold tabular-nums">
             {String(getValue())}
@@ -993,33 +1001,66 @@ export default function ServiceInvoicesClient({
       {
         accessorKey: "date",
         header: "Date",
-        cell: ({ getValue, row }) => {
-          const raw = String(getValue() ?? "");
-          try {
-            const d = new Date(raw + (raw.length === 10 ? "T00:00:00" : ""));
-            return d.toLocaleDateString("en-PH", {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-            });
-          } catch {
-            return raw;
-          }
+        meta: { className: "w-[11%]" },
+        cell: ({ row }) => {
+          const raw = String(row.original.date ?? "");
+          const d = new Date(raw + (raw.length === 10 ? "T00:00:00" : ""));
+          const assigned = isSales ? row.original.assignedPicName : row.original.assignedTechnicianName;
+          return (
+            <div className="flex flex-col">
+              <span>{Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })}</span>
+              <span className="text-xs text-muted-foreground">{assigned ? `${isSales ? "PIC" : "Tech"}: ${assigned}` : "Unassigned"}</span>
+            </div>
+          );
         },
       },
       {
         accessorKey: "companyName",
         header: "Customer",
+        meta: { className: "w-[22%]" },
+        cell: ({ row }) => {
+          const invoice = row.original;
+          const label = String(invoice.category || "Uncategorized");
+          const editable =
+            !viewOnly &&
+            (isSales || invoice.categorySource !== "automatic") &&
+            (label === "Uncategorized" ||
+              invoice.categorySource === "manual") &&
+            !["cancelled", "void", "deleted"].includes(invoice.status);
+          return (
+            <div className="flex flex-col items-start">
+              <span className="line-clamp-2" title={invoice.companyName}>{invoice.companyName}</span>
+              {editable ? (
+                <button
+                  type="button"
+                  className="max-w-full truncate rounded-sm text-xs text-muted-foreground underline decoration-dotted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  title="Update invoice category"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setManualCategories(invoice.manualCategories ?? []);
+                    setCategoryTarget(invoice);
+                  }}
+                >
+                  {label}
+                </button>
+              ) : (
+                <span className="text-xs text-muted-foreground">{label}</span>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "paymentStatus",
-        header: "Payment and scan",
+        header: "Payment",
+        meta: { className: "w-[12%]" },
+        enableSorting: false,
         cell: ({ row }) => {
           const invoice = row.original;
           const payment = invoice.paymentStatus ?? "unpaid";
           const paymentBadge = payment === "full" ? "default" : "outline";
           return (
-            <div className="flex flex-wrap items-center gap-1 md:flex-nowrap">
+            <div className="flex flex-wrap items-center gap-1">
               {isAdmin && invoice.status === "created" ? (
                 <button
                   type="button"
@@ -1038,23 +1079,6 @@ export default function ServiceInvoicesClient({
                 </button>
               ) : (
                 <Badge variant={paymentBadge}>{PAYMENT_LABELS[payment]}</Badge>
-              )}
-              {invoice.scannedStatus === "scanned" && invoice.scannedFileLink ? (
-                <Badge asChild variant="default">
-                  <a href={invoice.scannedFileLink} target="_blank" rel="noopener noreferrer" title="Open scanned copy">
-                    Scanned
-                    <ExternalLink className="ml-1 h-3 w-3" />
-                    <span className="sr-only">(opens in new tab)</span>
-                  </a>
-                </Badge>
-              ) : invoice.scanVerificationPending ? (
-                <ExplainedBadge label="Scan unverified">
-                  <p>The existing attachment could not be verified. Upload a scan to confirm.</p>
-                </ExplainedBadge>
-              ) : (
-                <Badge variant={invoice.scannedStatus === "scanned" ? "default" : "outline"}>
-                  {invoice.scannedStatus === "scanned" ? "Scanned" : "Not scanned"}
-                </Badge>
               )}
               {(invoice.trackerSyncStatus === "failed" || invoice.trackerSyncStatus === "needs_review") && (
                 <ExplainedBadge
@@ -1079,45 +1103,9 @@ export default function ServiceInvoicesClient({
         },
       },
       {
-        accessorKey: "category",
-        header: "Category",
-        cell: ({ getValue, row }) => {
-          const invoice = row.original;
-          const label = String(getValue() || "Uncategorized");
-          const editable =
-            !viewOnly &&
-            (isSales || invoice.categorySource !== "automatic") &&
-            (label === "Uncategorized" ||
-              invoice.categorySource === "manual") &&
-            !["cancelled", "void", "deleted"].includes(invoice.status);
-          return editable ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-auto whitespace-normal px-1 text-left underline decoration-dotted"
-              title="Update invoice category"
-              onClick={(event) => {
-                event.stopPropagation();
-                setManualCategories(invoice.manualCategories ?? []);
-                setCategoryTarget(invoice);
-              }}
-            >
-              {label}
-            </Button>
-          ) : (
-            label
-          );
-        },
-      },
-      {
-        accessorKey: isSales ? "assignedPicName" : "assignedTechnicianName",
-        header: isSales ? "Assigned PIC" : "Service Technician",
-        cell: ({ getValue }) => String(getValue() || "Unassigned"),
-      },
-      {
         id: "total",
         accessorFn: (invoice) => invoiceTotals(invoice).grandTotal,
-        meta: { className: "text-right" },
+        meta: { className: "w-[11%] text-right" },
         header: "Total",
         cell: ({ row }) => {
           const total = invoiceTotals(row.original).grandTotal;
@@ -1133,7 +1121,8 @@ export default function ServiceInvoicesClient({
       },
       {
         accessorKey: "status",
-        header: "Invoice status",
+        header: "Status",
+        meta: { className: "w-[12%]" },
         cell: ({ getValue, row }) => {
           const s = String(getValue() ?? "created");
           const map: Record<
@@ -1143,7 +1132,7 @@ export default function ServiceInvoicesClient({
               variant: "default" | "secondary" | "outline" | "destructive";
             }
           > = {
-            created: { label: "Created", variant: "default" },
+            created: { label: "Created", variant: "secondary" },
             draft: { label: "Draft", variant: "secondary" },
             void: { label: "Void", variant: "outline" },
             deleted: { label: "Deleted", variant: "destructive" },
@@ -1155,8 +1144,19 @@ export default function ServiceInvoicesClient({
           return (
             <div className="flex flex-col items-start gap-1">
               <Badge variant={cfg.variant}>{cfg.label}</Badge>
+              {row.original.scanVerificationPending && !(row.original.scannedStatus === "scanned" && row.original.scannedFileLink) ? (
+                <ExplainedBadge label="Scan unverified">
+                  <p>The existing attachment could not be verified. Upload a scan to confirm.</p>
+                </ExplainedBadge>
+              ) : (
+                <ScanStatus
+                  link={row.original.scannedStatus === "scanned" ? row.original.scannedFileLink : undefined}
+                  scanned={row.original.scannedStatus === "scanned"}
+                  label={`Open scanned copy of #${row.original.invoiceNo} (opens in new tab)`}
+                />
+              )}
               {row.original.statusReason && (
-                <span className="block w-max max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
+                <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
                   {row.original.statusReason}
                 </span>
               )}
@@ -1189,78 +1189,46 @@ export default function ServiceInvoicesClient({
         },
       },
       {
-        accessorKey: "createdByName",
-        header: "Created By",
+        id: "lastUpdated",
+        accessorFn: (invoice) => invoice.updatedAt || invoice.createdAt,
+        header: "Created / updated",
+        meta: { className: "w-[13%]" },
         cell: ({ row }) => {
-          const created = new Date(row.original.createdAt);
+          const { createdAt, createdByName, updatedAt, updatedByName } = row.original;
+          const day = (value?: string) => {
+            const date = new Date(value ?? "");
+            return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" });
+          };
+          const stamp = new Date(updatedAt || createdAt || "");
           return (
-            <div className="flex flex-col text-xs">
-              <span className="text-foreground">{row.original.createdByName || "—"}</span>
-              {!Number.isNaN(created.getTime()) && (
-                <span className="text-muted-foreground">
-                  {created.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })}
-                </span>
-              )}
+            <div className="flex flex-col text-xs" title={Number.isNaN(stamp.getTime()) ? undefined : `Last updated ${stamp.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}${updatedByName ? ` by ${updatedByName}` : ""}`}>
+              <span className="text-foreground">{[createdByName || "—", day(createdAt)].filter(Boolean).join(" · ")}</span>
+              {updatedAt && <span className="text-muted-foreground">{["Updated", day(updatedAt), updatedByName && `by ${updatedByName}`].filter(Boolean).join(" ")}</span>}
             </div>
           );
         },
       },
       {
-        id: "lastUpdated",
-        accessorFn: (invoice) => invoice.updatedAt || invoice.createdAt,
-        header: "Last Updated",
-        cell: ({ row }) => {
-          const updatedAt = row.original.updatedAt;
-          const createdAt = row.original.createdAt;
-          const timestamp = updatedAt || createdAt;
-
-          if (!timestamp) {
-            return <span className="text-muted-foreground italic">—</span>;
-          }
-
-          try {
-            const date = new Date(timestamp);
-            const dateStr = date.toLocaleDateString("en-PH", {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-            });
-            const timeStr = date.toLocaleTimeString("en-PH", {
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: true,
-            });
-            return (
-              <div className="flex flex-col text-xs">
-                <span className="text-foreground">{dateStr}</span>
-                <span className="text-xs text-muted-foreground">
-                  {timeStr}
-                </span>
-                {row.original.updatedByName && (
-                  <span className="text-muted-foreground">by {row.original.updatedByName}</span>
-                )}
-              </div>
-            );
-          } catch {
-            return <span className="text-muted-foreground italic">—</span>;
-          }
-        },
-      },
-      {
         id: "actions",
         header: "Actions",
+        meta: { className: "w-[9%]" },
         cell: ({ row }) => {
+          const draft = row.original.status === "draft";
           const locked =
             row.original.status === "deleted" ||
             row.original.status === "void" ||
             row.original.status === "cancelled";
           return (
             <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-10 w-10 text-muted-foreground hover:text-foreground"
-                onClick={async () => {
+              {draft && !viewOnly ? (
+                <Button variant="outline" size="sm" aria-label={`Resume draft ${invoiceLabel} ${row.original.invoiceNo}`} onClick={() => setEditTarget(row.original)}>Resume</Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={previewing !== null}
+                  aria-label={`Open ${invoiceLabel} ${row.original.invoiceNo}`}
+                  onClick={async () => {
                   setPreviewing(row.original.invoiceNo);
                   try {
                     const preview = await serviceInvoiceService.getPreview(
@@ -1273,51 +1241,18 @@ export default function ServiceInvoicesClient({
                     setPreviewing(null);
                   }
                 }}
-                disabled={previewing !== null}
-                title="View invoice details"
-                aria-label={`View ${invoiceLabel} ${row.original.invoiceNo}`}
-              >
-                {previewing === row.original.invoiceNo ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </Button>
-              {viewOnly && row.original.driveFileLink && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-10 w-10 text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                  onClick={() =>
-                    window.open(row.original.driveFileLink, "_blank")
-                  }
-                  title="View stored attachment"
-                  aria-label="View stored attachment (opens in new tab)"
                 >
-                  <ExternalLink className="h-4 w-4" />
+                  {previewing === row.original.invoiceNo && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Open
                 </Button>
               )}
-              {!viewOnly && (
-                <>
-                  {!locked && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-10 w-10 text-muted-foreground hover:text-foreground"
-                      onClick={() => setEditTarget(row.original)}
-                      title="Edit"
-                      aria-label={`Edit ${invoiceLabel} ${row.original.invoiceNo}`}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {(canUploadScans || !isSales || !locked || !!row.original.driveFileLink) && (
+              {(row.original.driveFileLink || (!viewOnly && (!locked || canUploadScans || !isSales))) && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-10 w-10 text-muted-foreground hover:text-foreground"
+                          className="h-10 w-10 text-muted-foreground hover:text-foreground md:h-8 md:w-8"
                           title="More actions"
                           aria-label={`More actions for ${invoiceLabel} ${row.original.invoiceNo}`}
                         >
@@ -1325,12 +1260,28 @@ export default function ServiceInvoicesClient({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        {!viewOnly && !locked && !draft && (
+                          <DropdownMenuItem onClick={() => setEditTarget(row.original)}>
+                            <Pencil className="mr-2 h-4 w-4" />
+                            Edit {invoiceLabel}
+                          </DropdownMenuItem>
+                        )}
+                        {draft && !viewOnly && (
+                          <DropdownMenuItem
+                            disabled={previewing !== null}
+                            onClick={() => void serviceInvoiceService.getPreview(row.original.invoiceNo).then(setViewSi).catch(() => toast.error("Failed to load invoice details."))}
+                          >
+                            <Eye className="mr-2 h-4 w-4" />
+                            Preview draft
+                          </DropdownMenuItem>
+                        )}
                         {row.original.driveFileLink && (
                           <DropdownMenuItem onClick={() => window.open(row.original.driveFileLink, "_blank")}>
                             <ExternalLink className="mr-2 h-4 w-4" />
                             View stored attachment (opens in new tab)
                           </DropdownMenuItem>
                         )}
+                        {!viewOnly && (<>
                         {canUploadScans && (
                           <DropdownMenuItem
                             disabled={uploading}
@@ -1404,10 +1355,9 @@ export default function ServiceInvoicesClient({
                           </DropdownMenuItem>
                           </>
                         )}
+                        </>)}
                       </DropdownMenuContent>
                     </DropdownMenu>
-                  )}
-                </>
               )}
             </div>
           );
@@ -2103,7 +2053,7 @@ export default function ServiceInvoicesClient({
     })),
     ...filterTechnicians.map((value) => ({
       key: `technician-${value}`,
-      label: `Technician: ${technicianFilterOptions.find((option) => option.value === value)?.label || value}`,
+      label: `Service technician: ${technicianFilterOptions.find((option) => option.value === value)?.label || value}`,
       remove: () =>
         setFilterTechnicians((values) =>
           values.filter((item) => item !== value),
@@ -2154,17 +2104,23 @@ export default function ServiceInvoicesClient({
         remove: item.reset,
       })),
   ];
+  const hasFilters = filterChips.length > 0 || !!search;
+  // Inline filters show their own value, so only the hidden ones get a chip and a count.
+  const panelChips = filterChips.filter((chip) => !/^(payment|scan|category)-/.test(chip.key) && !(activeTab === "invoices" && chip.key.startsWith("status-")));
   const toolbarActions = (
     <>
-      {canReport && (
-        <ServiceInvoiceReporting invoiceKind={invoiceKind}
-          report={report}
-          filters={appliedFilters}
-          loading={loading || invalidRange}
-          showSummary={false}
-        />
-      )}
-      {isAdmin && invoiceKind === "service" && <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />}
+      {([
+        ["Payment", "All payments", "Payment status", filterPayments, setFilterPayments, Object.entries(PAYMENT_LABELS).map(([value, label]) => ({ value, label }))],
+        ["Scan", "Any scan", "Scanned copy", filterScanned, setFilterScanned, [{ value: "scanned", label: "Scanned" }, { value: "not_scanned", label: "Not scanned" }]],
+        ["Category", "All categories", "Invoice category", filterCategories, setFilterCategories, [...categoryChoices, "Uncategorized"].map((value) => ({ value, label: value }))],
+      ] satisfies [string, string, string, string[], (values: string[]) => void, { value: string; label: string }[]][]).map(([short, emptyLabel, label, values, onChange, options]) => (
+        <div key={label} className="flex w-full items-center gap-2 sm:w-auto">
+          <span className="whitespace-nowrap text-sm text-muted-foreground">{short}</span>
+          <div className="min-w-0 flex-1 sm:w-[130px] sm:flex-none">
+            <FilterMultiSelect label={label} emptyLabel={emptyLabel} className="h-8" values={values} options={options} onChange={onChange} />
+          </div>
+        </div>
+      ))}
       <Button
         type="button"
         variant="outline"
@@ -2175,11 +2131,20 @@ export default function ServiceInvoicesClient({
         onClick={() => setFiltersOpen((open) => !open)}
       >
         <SlidersHorizontal className="h-3.5 w-3.5" />
-        Filters{filterChips.length > 0 ? ` (${filterChips.length})` : ""}
+        More filters{panelChips.length > 0 ? ` (${panelChips.length})` : ""}
         <ChevronDown
           className={`h-3.5 w-3.5 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
         />
       </Button>
+      {canReport && (
+        <ServiceInvoiceReporting invoiceKind={invoiceKind}
+          report={report}
+          filters={appliedFilters}
+          loading={loading || invalidRange}
+          showSummary={false}
+        />
+      )}
+      {isAdmin && invoiceKind === "service" && <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />}
     </>
   );
   const filterPanel = (
@@ -2189,14 +2154,12 @@ export default function ServiceInvoicesClient({
         hidden={!filtersOpen}
         className="rounded-md border bg-muted/20 p-4"
       >
-        <div className="space-y-5">
-        <div role="group" aria-label="Who" className="space-y-3">
-          <h3 className="text-sm font-medium">Who</h3>
+        <div className="space-y-3">
           <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
           <div>
             <Label>Customer</Label>
             <FilterMultiSelect
-              label="Customer"
+              label="Customer" emptyLabel="All customers"
               values={filterCustomers}
               options={customerFilterOptions}
               onChange={setFilterCustomers}
@@ -2205,7 +2168,7 @@ export default function ServiceInvoicesClient({
           <div>
             <Label>Created by</Label>
             <FilterMultiSelect
-              label="Created by"
+              label="Created by" emptyLabel="Anyone"
               values={filterCreators}
               options={creatorFilterOptions}
               onChange={setFilterCreators}
@@ -2213,36 +2176,20 @@ export default function ServiceInvoicesClient({
           </div>
           {!isSales && (
             <div>
-                <Label>Assigned technician</Label>
+                <Label>Service technician</Label>
                 <FilterMultiSelect
-                  label="Assigned technician"
+                  label="Service technician" emptyLabel="All technicians"
                   values={filterTechnicians}
                   options={technicianFilterOptions}
                   onChange={setFilterTechnicians}
                 />
               </div>
           )}
-          </div>
-        </div>
-        <div role="group" aria-label="What" className="space-y-3">
-          <h3 className="text-sm font-medium">What</h3>
-          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
-          <div>
-            <Label>Invoice category</Label>
-            <FilterMultiSelect
-              label="Invoice category"
-              values={filterCategories}
-              options={[...categoryChoices, "Uncategorized"].map(
-                (value) => ({ value, label: value }),
-              )}
-              onChange={setFilterCategories}
-            />
-          </div>
           {/* On the Invoices tab the status cards above the list are the status filter. */}
           {activeTab !== "invoices" && <div>
             <Label>Invoice status</Label>
             <FilterMultiSelect
-              label="Invoice status"
+              label="Invoice status" emptyLabel="All statuses"
               values={filterStatuses}
               options={["created", "draft", "cancelled", "void"].map(
                 (value) => ({
@@ -2253,36 +2200,6 @@ export default function ServiceInvoicesClient({
               onChange={setFilterStatuses}
             />
           </div>}
-          <div>
-            <Label>Payment status</Label>
-            <FilterMultiSelect
-              label="Payment status"
-              values={filterPayments}
-              options={Object.entries(PAYMENT_LABELS).map(([value, label]) => ({
-                value,
-                label,
-              }))}
-              onChange={setFilterPayments}
-            />
-          </div>
-          </div>
-        </div>
-        <details role="group" aria-label="More filters" open={!!(createdFrom || createdTo || filterDateFrom || filterDateTo || filterMonth || filterScanned.length)} className="space-y-3">
-          <summary className="cursor-pointer text-sm font-medium">More filters: scanned copy and dates</summary>
-          <div className="grid w-full grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:gap-2">
-          <div>
-            <Label>Scanned copy</Label>
-            <FilterMultiSelect
-              label="Scanned copy"
-              values={filterScanned}
-              options={[
-                { value: "scanned", label: "Scanned" },
-                { value: "not_scanned", label: "Not scanned" },
-              ]}
-              onChange={setFilterScanned}
-            />
-          </div>
-
           <div>
             <Label htmlFor="invoice-filter-from">Invoice date from</Label>
             <DatePickerInput
@@ -2367,15 +2284,14 @@ export default function ServiceInvoicesClient({
           </div>
           </div>
           <p className="text-sm text-muted-foreground">Choosing an invoice month replaces the invoice date range, and the other way around.</p>
-        </details>
         </div>
       </div>
-      {(filterChips.length > 0 || search) && (
+      {(panelChips.length > 0 || (activeTab !== "invoices" && hasFilters)) && (
         <div
           className="flex flex-wrap items-center gap-2"
           aria-label="Applied filters"
         >
-          {filterChips.map((chip) => (
+          {panelChips.map((chip) => (
             <Button
               key={chip.key}
               type="button"
@@ -2389,27 +2305,11 @@ export default function ServiceInvoicesClient({
               <X className="h-3 w-3 shrink-0" />
             </Button>
           ))}
-          {search && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-auto max-w-full gap-1 py-1 text-xs"
-              aria-label="Clear search"
-              onClick={() => setSearch("")}
-            >
-              <span className="truncate">Search: {search}</span>
-              <X className="h-3 w-3 shrink-0" />
+          {activeTab !== "invoices" && hasFilters && (
+            <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
             </Button>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={clearFilters}
-          >
-            Clear all
-          </Button>
         </div>
       )}
       {invalidRange && (
@@ -2497,6 +2397,8 @@ export default function ServiceInvoicesClient({
               data={displayInvoices}
               hideHeader
               sortableHeaders
+              compact
+              onClearFilters={hasFilters ? clearFilters : undefined}
               getRowId={(invoice) => invoice.invoiceNo}
               enableRowSelection={(invoice) => invoice.status === "created" && invoice.paymentStatus !== "full"}
               selectionActions={(rows, clear) => (
@@ -2520,15 +2422,13 @@ export default function ServiceInvoicesClient({
                 primary: ["invoiceNo", "companyName", "status"],
                 labels: {
                   select: "Select",
-                  paymentStatus: "Payment and scan",
-                  category: "Category",
+                  paymentStatus: "Payment",
                   invoiceNo: "Invoice",
                   date: "Date",
                   companyName: "Customer",
-                  assignedPicName: "Assigned PIC", assignedTechnicianName: "Service Technician", preparedBy: "Prepared by", createdByName: "Created by",
                   total: "Total",
                   status: "Status",
-                  lastUpdated: "Updated",
+                  lastUpdated: "Created / updated",
                   actions: "Actions",
                 },
               }}
@@ -2761,6 +2661,8 @@ export default function ServiceInvoicesClient({
                   </Label>
                   <DatePickerInput
                     id="create-date"
+                    max={maxInvoiceDate}
+                    endMonth={parseDateValue(maxInvoiceDate)}
                     value={invoiceDate}
                     onChange={(selectedDate) => {
                       const contract = contracts.find(c => c.id === selectedContractId);
@@ -3219,6 +3121,8 @@ export default function ServiceInvoicesClient({
                 <Label htmlFor="edit-date">Date <span className="text-destructive">*</span></Label>
                 <DatePickerInput
                   id="edit-date"
+                  max={maxInvoiceDate}
+                  endMonth={parseDateValue(maxInvoiceDate)}
                   value={editDate}
                   onChange={(selectedDate) => {
                     const contract = contracts.find(c => c.id === editContractId);

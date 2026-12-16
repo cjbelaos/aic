@@ -56,8 +56,12 @@ interface EntityTableProps<TData> {
   /** Controlled search is filtered by the parent so reports share the same rows. */
   searchValue?: string;
   onSearchChange?: (value: string) => void;
-  searchPlaceholder?: string;
-  searchFirst?: boolean;
+  /** Names what search covers; the placeholder stays short so every search box matches. */
+  searchHint?: string;
+  /** Pass only while a filter or search is active. */
+  onClearFilters?: () => void;
+  /** Fixed column widths and tight desktop rows; give each column a width in meta.className. */
+  compact?: boolean;
   sortableHeaders?: boolean;
   belowToolbar?: React.ReactNode;
   hideTransferButtons?: boolean;
@@ -99,8 +103,9 @@ export function EntityTable<TData>({
   hideHeader = false,
   searchValue,
   onSearchChange,
-  searchPlaceholder,
-  searchFirst = false,
+  searchHint,
+  onClearFilters,
+  compact = false,
   sortableHeaders = false,
   belowToolbar,
   hideTransferButtons = false,
@@ -140,7 +145,7 @@ export function EntityTable<TData>({
 
   const actionColumn: ColumnDef<TData> = {
     id: "actions",
-    header: "Action",
+    header: "Actions",
     cell: ({ row }) => (
       <div className="flex items-center gap-1">
         {onView && (
@@ -281,8 +286,9 @@ export function EntityTable<TData>({
   };
 
   const searchInput = !hideSearch && <Input
-    aria-label={searchPlaceholder ?? `Search ${title}`}
-    placeholder={searchPlaceholder ?? "Search..."}
+    aria-label={searchHint ?? `Search ${title}`}
+    title={searchHint}
+    placeholder="Search..."
     value={searchValue ?? globalFilter}
     onChange={(e) => {
       if (onSearchChange) onSearchChange(e.target.value);
@@ -291,11 +297,11 @@ export function EntityTable<TData>({
         setPagination((p) => ({ ...p, pageIndex: 0 }));
       }
     }}
-    className={cn("h-8 w-full", searchPlaceholder ? "sm:w-[270px]" : "sm:w-[220px]")}
+    className="h-8 w-full sm:w-[220px]"
   />;
 
   return (
-    <div className="space-y-4 min-w-0" data-mobile-list={!!mobileLayout}>
+    <div className={cn("space-y-4 min-w-0", compact && "compact-register")} data-mobile-list={!!mobileLayout}>
       {/* Header row */}
       {!hideHeader && <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h1 className={hideMobileTitle ? "sr-only" : "text-lg font-semibold"}>{title}</h1>
@@ -315,8 +321,7 @@ export function EntityTable<TData>({
       {/* Card */}
       <div className="rounded-md border bg-card p-4 space-y-4 overflow-hidden flex flex-col">
         {/* Toolbar */}
-        <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", searchFirst && "sm:flex-wrap")}>
-          {searchFirst && searchInput}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">
               Show
@@ -346,22 +351,14 @@ export function EntityTable<TData>({
 
             {toolbarFilters}
 
-            {!hideTransferButtons && <>
-            {/* Export */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={handleExport}
-              disabled={!onExport}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
+            {!hideTransferButtons && onExport && (
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleExport}>
+                <Download className="h-3.5 w-3.5" />
+                Export
+              </Button>
+            )}
 
-            {/* Import */}
-            {!hideImportButton && <>
+            {!hideTransferButtons && !hideImportButton && onImport && <>
               <input
                 ref={importRef}
                 type="file"
@@ -369,21 +366,16 @@ export function EntityTable<TData>({
                 className="hidden"
                 onChange={handleFileChange}
               />
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={handleImportClick}
-                disabled={!onImport}
-              >
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleImportClick}>
                 <Upload className="h-3.5 w-3.5" />
                 Import
               </Button>
             </>}
-            </>}
+
+            {onClearFilters && <Button type="button" variant="ghost" size="sm" onClick={onClearFilters}>Clear filters</Button>}
           </div>
 
-          {!searchFirst && searchInput}
+          {searchInput}
         </div>
 
         {belowToolbar}

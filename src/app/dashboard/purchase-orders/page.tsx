@@ -1121,6 +1121,7 @@ export default function PurchaseOrderPage() {
         <EntityTable
           mobileLayout={{ primary: ["poNumber", "supplierName", "status", "date", "itemCount", "totalAmount"], labels: { poNumber: "PO number", supplierName: "Supplier", status: "Status", date: "Order date", itemCount: "Items", totalAmount: "Total amount", preparedBy: "Prepared by", lastUpdated: "Last updated", actions: "Actions" } }}
           title="Purchase Orders"
+          hideHeader
           columns={columns}
           data={filteredOrders}
           toolbarFilters={<Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={loading || exporting || !filteredOrders.length} title="Export all matching purchase orders and their line items"><Download className="mr-2 h-4 w-4" />{exporting ? "Exporting..." : "Export Excel"}</Button>}

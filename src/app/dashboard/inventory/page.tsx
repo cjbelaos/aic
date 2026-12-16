@@ -391,7 +391,7 @@ export default function InventoryPage() {
           loading={loading}
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search by name or product code"
+          searchHint="Search by name or product code"
           sortableHeaders
           emptyState={(
             <div className="space-y-2 px-2 py-3">

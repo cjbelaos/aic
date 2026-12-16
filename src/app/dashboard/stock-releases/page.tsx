@@ -150,7 +150,7 @@ export default function StockReleasesPage() {
               <input type="checkbox" checked={filters.showCancelled} onChange={(e) => set({ showCancelled: e.target.checked })} />
               Show cancelled
             </label>
-            <Button variant="ghost" size="sm" onClick={() => setFilters(NO_FILTERS)}>Clear</Button>
+            <Button variant="ghost" size="sm" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
           </div>
         </div>
 

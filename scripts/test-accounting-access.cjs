@@ -97,7 +97,7 @@ function assertSiblingRoutesBlocked() {
 
 // Tracker badge explanations in the register's "Payment and scan" column. The
 // stubs render popover content inline, so its buttons are visible here.
-function trackerHints(viewOnly) {
+function invoiceColumns(viewOnly) {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
   let columns;
@@ -112,12 +112,27 @@ function trackerHints(viewOnly) {
   if (mocks[presentation]) mocks[presentation] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key === "invoiceTotals" ? () => ({ grandTotal: 0 }) : Stub) });
   const Client = load(file, mocks, { jsx: ts.JsxEmit.ReactJSX }).default;
   renderToStaticMarkup(React.createElement(Client, { isAdmin: !viewOnly, viewOnly }));
-  const cell = columns.find((column) => column.accessorKey === "paymentStatus").cell;
+  return columns;
+}
+
+// Every row action that changes data, for an open invoice with a Sales Order.
+function rowActions(viewOnly) {
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const cell = invoiceColumns(viewOnly).find((column) => column.id === "actions").cell;
+  return renderToStaticMarkup(cell({ row: { original: { invoiceNo: "1801", status: "created", salesOrderId: "SO", driveFileLink: "x" } } }));
+}
+
+function trackerHints(viewOnly) {
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const cell = invoiceColumns(viewOnly).find((column) => column.accessorKey === "paymentStatus").cell;
   return ["failed", "needs_review"].map((trackerSyncStatus) => renderToStaticMarkup(cell({ row: { original: { trackerSyncStatus } } })));
 }
 
 async function main() {
   assertSiblingRoutesBlocked();
+  const changes = /Upload scanned|Service Report|service complet|End invoice|Edit /;
+  assert.doesNotMatch(rowActions(true), changes, "view-only users get no row action that changes data");
+  assert.match(rowActions(false), changes);
   for (const hint of trackerHints(true)) {
     assert.match(hint, /tracker/i);
     assert.doesNotMatch(hint, /Sync to tracker/, "view-only users have no Sync to tracker button");

@@ -20,7 +20,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { EntityTable, ArrowUpDown } from "@/components/ui/entity-table";
+import { ScanStatus } from "@/components/scan-status";
+import { EntityTable } from "@/components/ui/entity-table";
 import { DocumentRegisterHeader } from "@/components/document-register-header";
 import {
   Plus,
@@ -28,7 +29,6 @@ import {
   MoreHorizontal,
   Loader2,
   Pencil,
-  ExternalLink,
   Search,
   FileStack,
 } from "lucide-react";
@@ -801,14 +801,14 @@ export default function DeliveryReleasePage() {
     }
     const linked = siLookup.get(receipt.drNumber) ?? [];
     const active = linked.filter(invoice => invoice.status !== "cancelled" && invoice.status !== "deleted");
-    const inactive = linked.filter(invoice => !active.includes(invoice));
     const linkedHref = `/dashboard/service-invoices?viewDR=${receipt.drNumber}`;
     const linkedLabel = inline ? `${linked.length} linked` : "View linked invoices";
     return (
       <div className={`flex flex-wrap items-center ${inline ? "gap-1" : "gap-2"}`}>
-        {inline && active.map(invoice => <Badge key={invoice.invoiceNo} variant="secondary">{invoice.invoiceNo}</Badge>)}
-        {inline && inactive.map(invoice => <Badge key={invoice.invoiceNo} variant="outline">{invoice.invoiceNo} — {invoice.status}</Badge>)}
-        {linked.length > 0 && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
+        {inline && active[0] && (linked.length === 1
+          ? <Badge asChild variant="secondary"><a href={linkedHref} aria-label={`View linked invoice ${active[0].invoiceNo}`}>{active[0].invoiceNo}</a></Badge>
+          : <Badge variant="secondary">{active[0].invoiceNo}</Badge>)}
+        {linked.length > 0 && !(inline && linked.length === 1 && active.length === 1) && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
         {(!inline || active.length === 0) && canCreateInvoice(receipt) && (
           <Button variant="outline" size="sm" aria-label={inline ? `Create Service Invoice for DR ${receipt.drNumber}` : undefined} title={inline ? "Create Service Invoice" : undefined} onClick={() => {
             sessionStorage.setItem("siPrefill", JSON.stringify({ drNumber: receipt.drNumber, companyName: receipt.companyName }));
@@ -825,16 +825,7 @@ export default function DeliveryReleasePage() {
       {
         accessorKey: "drNumber",
         meta: { className: "w-[7%]" },
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            DR No.
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        header: "DR No.",
         cell: ({ getValue }) => {
           const val = Number(getValue());
           if (val <= 0)
@@ -873,6 +864,7 @@ export default function DeliveryReleasePage() {
         id: "reference",
         accessorFn: (row) => deliveryReferenceDisplay(row),
         header: "Reference and invoices",
+        enableSorting: false,
         meta: { className: "w-[17%]" },
         cell: ({ row }) => {
           const reference = deliveryReferenceDisplay(row.original);
@@ -884,7 +876,7 @@ export default function DeliveryReleasePage() {
                   <span className="text-xs text-muted-foreground">{deliveryReferenceKindLabel(row.original)}</span>
                 </div>
               ) : (
-                <span className="text-muted-foreground italic">Unlinked</span>
+                <span className="text-muted-foreground italic">{siLookup?.get(row.original.drNumber)?.length ? "No SO/TR" : "Unlinked"}</span>
               )}
               {invoiceAction(row.original, true)}
             </div>
@@ -917,16 +909,7 @@ export default function DeliveryReleasePage() {
           return (
             <div className="flex flex-col items-start gap-0.5">
               <Badge variant={config?.variant ?? "outline"}>{config?.label ?? status}</Badge>
-              {row.original.scannedFileLink ? (
-                <Badge asChild variant="secondary">
-                  <a href={row.original.scannedFileLink} target="_blank" rel="noopener noreferrer" aria-label={`Open signed scan for DR ${row.original.drNumber}`}>
-                    Scanned
-                    <ExternalLink className="ml-1 h-3 w-3" />
-                  </a>
-                </Badge>
-              ) : (
-                <span className="text-xs text-muted-foreground">Not scanned</span>
-              )}
+              <ScanStatus link={row.original.scannedFileLink} label={`Open signed scan for DR ${row.original.drNumber}`} />
             </div>
           );
         },
@@ -936,15 +919,7 @@ export default function DeliveryReleasePage() {
         accessorFn: getReceiptActivityTime,
         // Desktop shows this as a hover detail on Date; phones keep the field.
         meta: { className: "hidden" },
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Last Updated
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        header: "Last Updated",
         cell: ({ row }) => {
           const updatedAt = row.original.updatedAt;
           const createdAt = row.original.createdAt;
@@ -1026,7 +1001,7 @@ export default function DeliveryReleasePage() {
         },
       },
     ],
-    [previewingDr, invoiceAction, lineRequiresSerial, productNameByCode, scanUploading, canUploadScans, openEdit, openPreview],
+    [previewingDr, invoiceAction, siLookup, lineRequiresSerial, productNameByCode, scanUploading, canUploadScans, openEdit, openPreview],
   );
 
   const openCreateModal = useCallback(() => {
@@ -1671,8 +1646,15 @@ export default function DeliveryReleasePage() {
           title="Delivery receipts"
           hideHeader
           hideTransferButtons
-          searchFirst
-          searchPlaceholder="Search DR no., reference, product, or serial"
+          compact
+          sortableHeaders
+          searchHint="Search DR no., reference, product, or serial"
+          onClearFilters={hasFilters ? () => {
+            setRegisterStatus("all");
+            setAssignedToFilter("all");
+            setLinkedDocumentFilter("all");
+            setRegisterSearch("");
+          } : undefined}
           columns={columns}
           data={filteredReceipts.filter(receipt => registerStatus === "all" || (receipt.status || "created") === registerStatus)}
           searchValue={registerSearch}
@@ -1726,12 +1708,6 @@ export default function DeliveryReleasePage() {
                   </SelectContent>
                 </Select>
               </div>
-              {hasFilters && <Button variant="ghost" size="sm" onClick={() => {
-                setRegisterStatus("all");
-                setAssignedToFilter("all");
-                setLinkedDocumentFilter("all");
-                setRegisterSearch("");
-              }}>Clear filters</Button>}
             </>
           }
         />

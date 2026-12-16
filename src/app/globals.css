@@ -326,16 +326,18 @@
   }
 }
 
-/* Delivery Receipts register: fixed column widths and two compact lines per row. */
+/* Document registers: fixed column widths and two compact lines per row. */
 @media screen and (min-width: 768px) {
   .dr-register { margin-block: -8px; }
-  .dr-register td button[data-size], .dr-register td button[aria-haspopup="menu"] { height: 18px; }
-  .dr-register td button[aria-haspopup="menu"] { width: 18px; }
-  .dr-register td .serial-tags { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-  .dr-register td .serial-tags > * { flex-shrink: 0; }
-  .dr-register td .serial-tags > :first-child { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .dr-register table { table-layout: fixed; }
-  .dr-register th { white-space: normal; }
-  .dr-register :is(th, td) { padding: 3px 6px; }
-  .dr-register td { white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+  .compact-register td button[data-size], .compact-register td button[aria-haspopup="menu"] { height: 18px; }
+  .compact-register td button[aria-haspopup="menu"] { width: 18px; position: relative; }
+  /* 24px hit area without taller rows. */
+  .compact-register td button[aria-haspopup="menu"]::after { content: ""; position: absolute; inset: -3px; }
+  .compact-register td .serial-tags { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .compact-register td .serial-tags > * { flex-shrink: 0; }
+  .compact-register td .serial-tags > :first-child { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .compact-register table { table-layout: fixed; }
+  .compact-register th { white-space: normal; }
+  .compact-register :is(th, td) { padding: 3px 6px; }
+  .compact-register td { white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
 }

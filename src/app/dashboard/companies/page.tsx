@@ -662,7 +662,7 @@ function CompaniesPageInner() {
 
       <EntityTable
         title="Companies"
-        hideMobileTitle
+        hideHeader
         columns={columns}
         data={filteredData}
         loading={loading}
