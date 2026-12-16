@@ -1,7 +1,7 @@
 import { recordServiceInvoiceScan } from "@/lib/serviceInvoiceSheets";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
-import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, trashLeftoverScans, SERVICE_INVOICE_SCAN_KEY, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
@@ -147,12 +147,13 @@ export async function POST(req: NextRequest) {
         name: fileName,
         parents: [SERVICE_INVOICE_DRIVE_FOLDER_ID],
         mimeType: file.type || "application/octet-stream",
+        appProperties: { [SERVICE_INVOICE_SCAN_KEY]: invoiceNo },
       },
       media: {
         mimeType: file.type || "application/octet-stream",
         body: Readable.from(buffer),
       },
-      fields: "id, webViewLink",
+      fields: "id, webViewLink, createdTime",
     });
 
     const fileId = uploadedFile.data.id || "";
@@ -182,6 +183,9 @@ export async function POST(req: NextRequest) {
       ? await trashReplacedScan(drive, previousScan)
       : await trashReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
+    // An upload that stored its file but failed to save it left no link to replace.
+    const leftoverWarning = await trashLeftoverScans(drive, SERVICE_INVOICE_SCAN_KEY, invoiceNo, { id: fileId, createdTime: uploadedFile.data.createdTime ?? "" });
+    if (leftoverWarning) warnings.push(leftoverWarning);
 
     // The signed copy is back: receive and verify it in the Document Tracker.
     const trackerWarning = await trackerWarningAfterScan({
