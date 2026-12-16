@@ -5,7 +5,7 @@
 // ride on the same DR without a Sales Order line (they never count as fulfilment).
 
 import assert from "node:assert/strict";
-import { linkOrderProductLines, postedDeliveryLines, postedLineEditError, salesOrderDeliveryLineError, withoutOwnFulfillment, type DeliveryLineForOrder, type FulfillmentForDelivery, type OrderLineForDelivery } from "../../src/lib/deliverySalesOrderLines.ts";
+import { deliveryPrefillNotes, isDeliverableProductLine, linkOrderProductLines, remainingQty, postedDeliveryLines, postedLineEditError, salesOrderDeliveryLineError, withoutOwnFulfillment, type DeliveryLineForOrder, type FulfillmentForDelivery, type OrderLineForDelivery } from "../../src/lib/deliverySalesOrderLines.ts";
 
 const product = (id: string, over: Partial<OrderLineForDelivery> = {}): OrderLineForDelivery => ({
   salesOrderItemId: id, lineType: "PRODUCT", lineStatus: "ACTIVE", productId: `P-${id}`,
@@ -95,6 +95,30 @@ assert.match(salesOrderDeliveryLineError([part, { salesOrderItemId: "a", product
   assert.match(postedLineEditError([], stored, posted, "SO-1") ?? "", /Line 1: DIALYZER COUPLING \(removed; 2 already delivered\)/);
   // Lines with nothing posted can be edited freely.
   assert.equal(postedLineEditError([], [{ deliveryReceiptItemId: "dr-line-2", quantity: 1 }], posted, "SO-1"), null);
+}
+
+// ── Notes shown when a Sales Order fills a DR ──
+assert.equal(remainingQty(product("a", { quantity: 0.3, fulfilledQty: 0.1, cancelledQty: 0.2 })), 0);
+assert.equal(isDeliverableProductLine(product("a")), true);
+assert.equal(isDeliverableProductLine(product("a", { fulfilledQty: 5, cancelledQty: 0 })), false);
+assert.equal(isDeliverableProductLine(service("s")), false);
+{
+  const line = (id: string, over: Partial<OrderLineForDelivery> = {}) => ({ ...product(id, over), description: `ITEM ${id}\nsecond row`, unitSnapshot: "SK" });
+  const svc = { ...service("s"), description: "INSTALLATION", unitSnapshot: "ST" };
+  const done = line("a", { fulfilledQty: 5, cancelledQty: 0 });
+  const dr = (drNumber: number, status: string, salesOrderId = "SO-1") => ({ drNumber, status, salesOrderId, date: "2026-12-14", preparedBy: "Ana", items: [{ salesOrderItemId: "b", quantity: 4 }] });
+
+  const empty = deliveryPrefillNotes("SO-1", [done, svc], []);
+  assert.equal(empty.emptyReason, "Nothing to add: all products on this order are delivered.");
+  assert.deepEqual(empty.skippedServices, ["INSTALLATION, 1 ST"]);
+  assert.equal(deliveryPrefillNotes("SO-1", [svc], []).emptyReason, "Nothing to add: this order has no products.");
+
+  const held = deliveryPrefillNotes("SO-1", [line("b")], [dr(1234, "draft"), dr(-2, "pending_approval"), dr(5, "created"), dr(6, "rejected"), dr(7, "draft", "SO-2")]);
+  assert.equal(held.emptyReason, "");
+  assert.deepEqual(held.heldWarnings, ["DR 1234 (draft) already has 4 SK of ITEM b.", "The unnumbered DR dated 2026-12-14 by Ana (waiting for approval) already has 4 SK of ITEM b."]);
+  // The DR being edited never warns about itself; delivered lines never warn.
+  assert.deepEqual(deliveryPrefillNotes("SO-1", [line("b")], [dr(1234, "draft")], 1234).heldWarnings, []);
+  assert.deepEqual(deliveryPrefillNotes("SO-1", [done], [{ drNumber: 1, status: "draft", salesOrderId: "SO-1", items: [{ salesOrderItemId: "a", quantity: 1 }] }]).heldWarnings, []);
 }
 
 console.log("sales-order-lines tests passed.");

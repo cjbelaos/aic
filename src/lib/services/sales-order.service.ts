@@ -36,6 +36,8 @@ export interface OrderRowView {
   activeLines: number;
   category: string;
   fulfillmentPercent: number;
+  /** A product line still has quantity a Delivery Receipt can take. */
+  hasDeliverable: boolean;
   overdue: boolean;
   ageDays: number;
 }

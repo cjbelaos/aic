@@ -104,6 +104,57 @@ export function postedLineEditError(
     : null;
 }
 
+/** Quantity of an order line still to be delivered. */
+export function remainingQty(line: Pick<OrderLineForDelivery, "quantity" | "fulfilledQty" | "cancelledQty">): number {
+  return Math.max(0, Number(((line.quantity ?? 0) - line.fulfilledQty - line.cancelledQty).toFixed(2)));
+}
+
+/** A line a DR can be filled with: an active product with something left. */
+export function isDeliverableProductLine(line: Pick<OrderLineForDelivery, "lineType" | "lineStatus" | "quantity" | "fulfilledQty" | "cancelledQty">): boolean {
+  return line.lineType === "PRODUCT" && line.lineStatus === "ACTIVE" && remainingQty(line) > 0;
+}
+
+/** DR statuses that have not counted toward the order yet. */
+const UNFINISHED_DR_LABELS: Record<string, string> = { draft: "draft", pending_approval: "waiting for approval" };
+
+/**
+ * What to tell the user when a Sales Order fills a DR: why nothing was filled,
+ * which services were left out, and which unfinished DRs already hold a
+ * filled-in line. Advisory only.
+ */
+export function deliveryPrefillNotes(
+  salesOrderId: string,
+  orderLines: (OrderLineForDelivery & { description?: string; unitSnapshot?: string })[],
+  receipts: { drNumber: number; status: string; date?: string; preparedBy?: string; salesOrderId?: string; items: { salesOrderItemId?: string; quantity: number }[] }[],
+  currentDrNumber?: number,
+): { emptyReason: string; skippedServices: string[]; heldWarnings: string[] } {
+  const name = (line: { description?: string }) => String(line.description ?? "").split("\n")[0].trim() || "Unnamed item";
+  const deliverable = orderLines.filter(isDeliverableProductLine);
+  const emptyReason = deliverable.length
+    ? ""
+    : orderLines.some((line) => line.lineType === "PRODUCT" && line.lineStatus === "ACTIVE")
+      ? "Nothing to add: all products on this order are delivered."
+      : "Nothing to add: this order has no products.";
+  const skippedServices = orderLines
+    .filter((line) => line.lineType === "SERVICE" && line.lineStatus === "ACTIVE" && remainingQty(line) > 0)
+    .map((line) => `${name(line)}, ${remainingQty(line)} ${line.unitSnapshot ?? ""}`.trim());
+  const heldWarnings = receipts
+    .filter((dr) => dr.salesOrderId === salesOrderId && dr.drNumber !== currentDrNumber && UNFINISHED_DR_LABELS[dr.status])
+    .flatMap((dr) => deliverable.flatMap((line) => {
+      const quantity = dr.items
+        .filter((item) => item.salesOrderItemId === line.salesOrderItemId)
+        .reduce((sum, item) => sum + item.quantity, 0);
+      // Unnumbered drafts are found by date and preparer.
+      const label = dr.drNumber > 0
+        ? `DR ${dr.drNumber} (${UNFINISHED_DR_LABELS[dr.status]})`
+        : `The unnumbered DR dated ${dr.date} by ${dr.preparedBy} (${UNFINISHED_DR_LABELS[dr.status]})`;
+      return quantity > 0
+        ? [`${label} already has ${quantity} ${line.unitSnapshot ?? ""} of ${name(line)}.`]
+        : [];
+    }));
+  return { emptyReason, skippedServices, heldWarnings };
+}
+
 function lineLabel(item: DeliveryLineForOrder, n: number): string {
   const name = String(item.description ?? "").split("\n")[0].trim() || item.productCode || "Unnamed item";
   return `Line ${n}: ${name}`;

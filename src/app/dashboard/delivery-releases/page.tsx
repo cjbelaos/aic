@@ -42,6 +42,7 @@ import contractService from "@/lib/services/contract.service";
 import deliveryService from "@/lib/services/delivery.service";
 import serviceInvoiceService from "@/lib/services/service-invoice.service";
 import salesOrderService, { type SalesOrderDetail } from "@/lib/services/sales-order.service";
+import { deliveryPrefillNotes, isDeliverableProductLine, remainingQty } from "@/lib/deliverySalesOrderLines";
 import contractItemService from "@/lib/services/contract-item.service";
 import { DeliveryReceiptPreviewModal } from "@/components/delivery-receipt-preview-modal";
 import { DeliveryReleaseReferenceField } from "@/components/delivery-release-reference-field";
@@ -219,6 +220,8 @@ export default function DeliveryReleasePage() {
   const editChanged = useRef(false);
   const orderRequest = useRef(0);
   const [orderLoading, setOrderLoading] = useState(false);
+  /* The Sales Order that last filled a form, for the notes under the picker. */
+  const [filledOrder, setFilledOrder] = useState<SalesOrderDetail | null>(null);
   const [orderReplacement, setOrderReplacement] = useState<{ number: string; apply: () => void } | null>(null);
 
   /* Manual-entry toggle: Set<row index> for rows in free-text mode */
@@ -410,7 +413,7 @@ export default function DeliveryReleasePage() {
     });
 
     salesOrderService
-      .list({ status: "CONFIRMED", pageSize: 100 })
+      .list({ status: "CONFIRMED", pageSize: 1000 })
       .then((result) => {
         const rows = Array.isArray(result.rows) ? result.rows : [];
         const ids = new Set(rows.map(row => row.order.salesOrderId));
@@ -602,13 +605,22 @@ export default function DeliveryReleasePage() {
     [drivers],
   );
 
+  // Finished orders stay selectable (extra items can still be added), at the bottom.
   const salesOrderOptions = useMemo(
-    () => salesOrders.map((row) => ({
-      value: row.order.salesOrderId,
-      label: `${row.order.salesOrderNo} — ${row.order.customerNameSnapshot || row.order.customerId}`,
-    })),
+    () => [...salesOrders]
+      .sort((a, b) => Number(b.hasDeliverable) - Number(a.hasDeliverable))
+      .map((row) => ({
+        value: row.order.salesOrderId,
+        label: `${row.order.salesOrderNo} — ${row.order.customerNameSnapshot || row.order.customerId}${row.hasDeliverable ? "" : " (nothing left to deliver)"}`,
+      })),
     [salesOrders],
   );
+
+  /** Notes for the order that filled the open form; none once another order or reference is chosen. */
+  const prefillNotesFor = (orderId: string, currentDrNumber?: number) =>
+    filledOrder && filledOrder.order.salesOrderId === orderId
+      ? deliveryPrefillNotes(orderId, filledOrder.items, receipts, currentDrNumber)
+      : null;
 
   const salesOrderNumberById = useMemo(
     () => new Map(salesOrders.map((row) => [row.order.salesOrderId, row.order.salesOrderNo])),
@@ -666,6 +678,7 @@ export default function DeliveryReleasePage() {
 
   const applySalesOrder = useCallback((detail: SalesOrderDetail, items: LineItem[], editing: boolean) => {
     const order = detail.order;
+    setFilledOrder(detail);
     if (editing) {
       editChanged.current = true;
       setEditSalesOrderId(order.salesOrderId);
@@ -699,7 +712,7 @@ export default function DeliveryReleasePage() {
     try {
       const detail = preloaded ?? await salesOrderService.get(id);
       if (request !== orderRequest.current) return;
-      const availableProducts = detail.items.filter((item) => item.lineType === "PRODUCT" && item.lineStatus === "ACTIVE" && item.quantity !== null && item.quantity > item.fulfilledQty + item.cancelledQty);
+      const availableProducts = detail.items.filter((item) => isDeliverableProductLine(item));
       const availableIds = new Set(availableProducts.map(item => item.salesOrderItemId));
       const removesLine = existingLines.some(line =>
         (line.productCode || line.description.trim()) && !availableIds.has(line.salesOrderItemId ?? ""),
@@ -712,7 +725,7 @@ export default function DeliveryReleasePage() {
           productCode: item.productCodeSnapshot,
           unit: item.unitSnapshot || "PC",
           description: item.description,
-          quantity: Math.max(0, (item.quantity ?? 0) - item.fulfilledQty - item.cancelledQty),
+          quantity: remainingQty(item),
         };
       });
       if (removesLine) {
@@ -1006,6 +1019,7 @@ export default function DeliveryReleasePage() {
 
   const openCreateModal = useCallback(() => {
     createChanged.current = false;
+    setFilledOrder(null);
     setFormError("");
     setInvalidField(null);
     setContractReleaseCompanyId("");
@@ -1077,7 +1091,7 @@ export default function DeliveryReleasePage() {
         // The dropdown lists a limited page of confirmed orders; make sure this one is selectable.
         setSalesOrders((rows) => rows.some((row) => row.order.salesOrderId === detail.order.salesOrderId)
           ? rows
-          : [...rows, { order: detail.order, itemsCount: detail.items.length, activeLines: detail.items.filter((item) => item.lineStatus === "ACTIVE").length, category: detail.category, fulfillmentPercent: 0, overdue: false, ageDays: 0 }]);
+          : [...rows, { order: detail.order, itemsCount: detail.items.length, activeLines: detail.items.filter((item) => item.lineStatus === "ACTIVE").length, category: detail.category, hasDeliverable: detail.items.some(isDeliverableProductLine), fulfillmentPercent: 0, overdue: false, ageDays: 0 }]);
         openCreateModal();
         void selectSalesOrder(detail.order.salesOrderId, false, detail);
       })
@@ -1404,6 +1418,7 @@ export default function DeliveryReleasePage() {
 
   useEffect(() => {
     if (editTarget) {
+      setFilledOrder(null);
       setEditDate(editTarget.date);
       setEditPoNo(editTarget.poNo);
       setEditReferenceMode(referenceModeForRecord(editTarget));
@@ -1785,6 +1800,7 @@ export default function DeliveryReleasePage() {
                 trNo={trNo}
                 onTrNoChange={setTrNo}
                 selectedSalesOrderNo={salesOrderNumberById.get(salesOrderId)}
+                salesOrderNotes={prefillNotesFor(salesOrderId)}
                 noChargeReason={noChargeReason}
                 onNoChargeReasonChange={(reason) => { createChanged.current = true; setNoChargeReason(reason); }}
                 noChargeNote={noChargeNote}
@@ -2129,6 +2145,7 @@ export default function DeliveryReleasePage() {
                 trNo={editTrNo}
                 onTrNoChange={setEditTrNo}
                 selectedSalesOrderNo={salesOrderNumberById.get(editSalesOrderId)}
+                salesOrderNotes={prefillNotesFor(editSalesOrderId, editTarget?.drNumber)}
                 noChargeReason={editNoChargeReason}
                 onNoChargeReasonChange={(reason) => { editChanged.current = true; setEditNoChargeReason(reason); }}
                 noChargeNote={editNoChargeNote}

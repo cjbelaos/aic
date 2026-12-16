@@ -37,6 +37,7 @@ import { normalizeQuotationPricingMode, singleTotalPriceFromRecord } from "../qu
 import { getQuotationByRefNo } from "@/lib/quotationSheets";
 import { getProductCategories, getProductUnits } from "@/lib/productReferenceSheets";
 import { bindNewCatalogLines } from "./catalogBinding.ts";
+import { isDeliverableProductLine } from "../deliverySalesOrderLines.ts";
 
 export interface Actor {
   userId: string;
@@ -75,6 +76,8 @@ export interface OrderRowView {
   activeLines: number;
   category: string;
   fulfillmentPercent: number;
+  /** A product line still has quantity a Delivery Receipt can take. */
+  hasDeliverable: boolean;
   overdue: boolean;
   ageDays: number;
 }
@@ -135,6 +138,7 @@ export async function listOrders(query: ListQuery): Promise<{ rows: OrderRowView
       itemsCount: items.length,
       activeLines: active.length,
       category,
+      hasDeliverable: items.some(isDeliverableProductLine),
       fulfillmentPercent: demand === 0 ? (active.length === 0 ? 100 : 0) : Math.min(100, Math.round((fulfilled / demand) * 100)),
       overdue,
       ageDays: order.receivedDate ? daysBetween(order.receivedDate, today) : 0,
