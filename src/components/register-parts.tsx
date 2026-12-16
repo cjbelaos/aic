@@ -39,7 +39,7 @@ export function ExplainedBadge({ label, variant = "outline", className, children
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className="inline-flex min-h-8 cursor-pointer items-center rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <button type="button" className="inline-flex min-h-8 md:min-h-6 cursor-pointer items-center rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Badge variant={variant} className={className}>{label}</Badge>
         </button>
       </PopoverTrigger>

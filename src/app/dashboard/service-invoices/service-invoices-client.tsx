@@ -1099,7 +1099,7 @@ export default function ServiceInvoicesClient({
           const linkedNo =
             row.original.replacementInvoiceNo || row.original.replacesInvoiceNo;
           return (
-            <div className="flex flex-col items-start gap-1">
+            <div className="flex flex-col items-start gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-1.5">
               <Badge variant={cfg.variant}>{cfg.label}</Badge>
               {row.original.scanVerificationPending && !(row.original.scannedStatus === "scanned" && row.original.scannedFileLink) ? (
                 <ExplainedBadge label="Scan unverified">
@@ -1113,7 +1113,7 @@ export default function ServiceInvoicesClient({
                 />
               )}
               {row.original.statusReason && (
-                <span className="block max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
+                <span className="block w-full max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
                   {row.original.statusReason}
                 </span>
               )}
@@ -2352,6 +2352,7 @@ export default function ServiceInvoicesClient({
               title={`${invoiceLabel}s`}
               columns={columns}
               data={displayInvoices}
+              emptyState={listFailed ? <></> : undefined}
               hideHeader
               sortableHeaders
               compact

@@ -13,6 +13,6 @@ export async function PATCH(request: Request, context: Context) {
   if (session instanceof Response) return session;
   try {
     const body = await request.json();
-    return NextResponse.json(await changeProforma((await context.params).id, body.action, body.expectedVersion, session, body.notes, isAdminUser(session)));
+    return NextResponse.json(await changeProforma((await context.params).id, body.action, body.expectedVersion, session, body.notes, isAdminUser(session), body.salesOrderId));
   } catch (error) { return proformaError(error); }
 }

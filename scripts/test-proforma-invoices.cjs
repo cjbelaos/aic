@@ -134,6 +134,31 @@ async function main() {
   assert.deepEqual(options.companies, [{ id: "COMP-2", name: "Legacy Co" }]);
   assert.equal((await service.proformaOptions(undefined, false)).companies, undefined);
 
+  // Resolving an imported "needs review" record: admin-only, never becomes a legacy TR.
+  const flagged = { ...structuredClone(legacyIssued), id: "review-0000001", invoiceNo: "AIC-PFI-000-006", salesOrderId: "", customerId: "C1", companyName: "Test Customer", trNo: "923", totalAmount: 100, version: 1, importIssue: "REVIEW: Sales Order reference could not be matched uniquely." };
+  documents.push(structuredClone(flagged), { ...structuredClone(flagged), id: "review-0000002", totalAmount: 100 });
+  const review = (id, version, admin, orderId) => service.changeProforma(id, "review", version, actor, undefined, admin, orderId);
+  await assert.rejects(review(flagged.id, 1, false), /Only admins/);
+  await assert.rejects(review(flagged.id, 1, true, "NOPE"), /active Sales Order/);
+  await assert.rejects(review(flagged.id, 1, true, "SO1"), /exceed/);
+  const syncBefore = syncCalls;
+  const checked = await review(flagged.id, 1, true);
+  assert.ok(!checked.importIssue.includes("REVIEW")); assert.match(checked.importIssue, /^Checked by Test Preparer .*could not be matched/);
+  assert.equal(domain.isLegacyProforma(checked), false); assert.equal(checked.version, 2); assert.equal(syncCalls, syncBefore);
+  await assert.rejects(review(flagged.id, 2, true), /does not need review/);
+  documents.find(item => item.id === "review-0000002").totalAmount = 0.01;
+  order.grandTotal = 100000;
+  const linked = await review("review-0000002", 1, true, "SO1");
+  assert.equal(linked.salesOrderId, "SO1"); assert.equal(linked.salesOrderNo, order.salesOrderNo); assert.equal(linked.trNo, "923"); assert.equal(linked.companyName, "Test Customer");
+  documents.push({ ...structuredClone(flagged), id: "review-0000003", customerId: "COMP-2" });
+  await assert.rejects(review("review-0000003", 1, true, "SO1"), /different customer/);
+  // With no TR, the tracker first column takes the SO number, so this link is mirrored.
+  documents.push({ ...structuredClone(flagged), id: "review-0000004", trNo: "" });
+  const syncBeforeNoTr = syncCalls;
+  await review("review-0000004", 1, true, "SO1");
+  assert.equal(syncCalls, syncBeforeNoTr + 1); assert.equal(mirrored.salesOrderNo, order.salesOrderNo);
+  order.grandTotal = 201.6;
+
   // Numbers typed straight into the source tracker are never reused.
   trackerHighest = 31;
   const afterManual = await service.saveProforma({ ...legacyInput, id: "legacy-0000003", issue: true }, actor, true);

@@ -27,7 +27,7 @@ import { ProformaInvoicePrintDocument } from "@/components/proforma-invoice-prin
 import { InvoiceReferenceTypeSelector } from "@/components/delivery-release-reference-field";
 import { resolveUserSignatureUrls, type UserSignatureUrls } from "@/lib/userSignatures";
 import type { InvoiceReferenceMode } from "@/lib/deliveryReference";
-import { isLegacyProforma, priceProformaItems } from "@/lib/proforma/domain";
+import { isLegacyProforma, priceProformaItems, sequenceOf } from "@/lib/proforma/domain";
 import type { ProformaInput, ProformaInvoice, ProformaStatus } from "@/types/proformaInvoice";
 import type { SalesOrder, SalesOrderItem } from "@/types/salesOrder";
 
@@ -52,6 +52,9 @@ const STATUS: Record<ProformaStatus, { label: string; variant: "secondary" | "ou
   ISSUED: { label: "Issued", variant: "secondary" },
   CANCELLED: { label: "Cancelled", variant: "destructive" },
 };
+/** Drafts first, then the highest number. */
+const sortNumber = (invoice: ProformaInvoice) => sequenceOf(invoice.invoiceNo) || Number.MAX_SAFE_INTEGER;
+const NEWEST_FIRST = [{ id: "invoiceNo", desc: true }];
 const needsReview = (invoice: ProformaInvoice) => invoice.importIssue.includes("REVIEW");
 const canEdit = (invoice: ProformaInvoice, isAdmin: boolean) => isLegacyProforma(invoice)
   ? isAdmin && invoice.status !== "CANCELLED"
@@ -258,20 +261,20 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
   }
 
   const columns = useMemo<ColumnDef<ProformaInvoice>[]>(() => [
-    { accessorKey: "invoiceNo", header: "Proforma No.", meta: { className: "w-[12%]" }, cell: ({ row }) => <span className="font-semibold tabular-nums">{row.original.invoiceNo || "Draft"}</span> },
-    { accessorKey: "date", header: "Date", meta: { className: "w-[9%]" }, cell: ({ row }) => day(row.original.date) },
-    { accessorKey: "companyName", header: "Customer", meta: { className: "w-[20%]" }, cell: ({ row }) => <span className="line-clamp-2" title={row.original.companyName}>{row.original.companyName}</span> },
+    { accessorKey: "invoiceNo", sortingFn: (a, b) => sortNumber(a.original) - sortNumber(b.original), header: "Proforma No.", meta: { className: "w-[12%]" }, cell: ({ row }) => <span className="font-semibold tabular-nums">{row.original.invoiceNo || "Draft"}</span> },
+    { accessorKey: "date", header: "Date", meta: { className: "w-[8%]" }, cell: ({ row }) => day(row.original.date) },
+    { accessorKey: "companyName", header: "Customer", meta: { className: "w-[17%]" }, cell: ({ row }) => <span className="line-clamp-2" title={row.original.companyName}>{row.original.companyName}</span> },
     { accessorKey: "salesOrderNo", header: "Sales Order / TR", meta: { className: "w-[11%]" }, cell: ({ row }) => <div className="flex flex-col">{row.original.salesOrderId ? <Link className="text-primary underline" href={`/dashboard/sales-orders/${row.original.salesOrderId}`}>{row.original.salesOrderNo}</Link> : <span>{isLegacyProforma(row.original) ? "Legacy TR" : "No Sales Order"}</span>}<span className="text-xs text-muted-foreground">{row.original.trNo ? `TR ${row.original.trNo}` : "No TR"}</span></div> },
     { accessorKey: "totalAmount", header: "Total", meta: { className: "w-[11%] text-right" }, cell: ({ row }) => <span className="tabular-nums">{money(row.original.totalAmount)}</span> },
-    { accessorKey: "status", header: "Status", meta: { className: "w-[10%]" }, cell: ({ row }) => {
+    { accessorKey: "status", header: "Status", meta: { className: "w-[12%]" }, cell: ({ row }) => {
       const invoice = row.original;
-      return <div className="flex flex-col items-start gap-1">
+      return <div className="flex flex-col items-start gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-1.5">
         <Badge variant={STATUS[invoice.status].variant}>{STATUS[invoice.status].label}</Badge>
         {invoice.status === "ISSUED" && <ScanStatus link={invoice.scanLink || undefined} label={`Open scanned copy of ${invoice.invoiceNo} (opens in new tab)`} />}
-        {needsReview(invoice) && <ExplainedBadge label="Needs review" className="border-amber-500 text-amber-700 dark:text-amber-400"><p>Imported from the old tracker: {invoice.importIssue}</p></ExplainedBadge>}
+        {needsReview(invoice) && <ExplainedBadge label="Needs review" className="border-amber-500 text-amber-700 dark:text-amber-400"><p>Imported from the old tracker: {invoice.importIssue}</p>{isAdmin && <Button size="sm" variant="outline" onClick={() => setPreview(invoice)}>Resolve</Button>}</ExplainedBadge>}
       </div>;
     } },
-    { accessorKey: "notes", header: "Notes", meta: { className: "w-[7%]" }, cell: ({ row }) => <span className="line-clamp-2" title={row.original.notes}>{row.original.notes}</span> },
+    { accessorKey: "notes", header: "Notes", meta: { className: "w-[9%]" }, cell: ({ row }) => <span className="line-clamp-2" title={row.original.notes}>{row.original.notes}</span> },
     { id: "lastUpdated", accessorFn: invoice => invoice.updatedAt || invoice.createdAt, header: "Created / updated", meta: { className: "w-[12%]" }, cell: ({ row }) => {
       const { createdAt, createdByName, updatedAt, updatedByName } = row.original;
       const stamp = new Date(updatedAt || createdAt || "");
@@ -377,6 +380,8 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
       columns={columns}
       data={visible}
       loading={loading}
+      emptyState={loadFailed ? <></> : undefined}
+      initialSorting={NEWEST_FIRST}
       hideHeader
       sortableHeaders
       compact
@@ -553,7 +558,10 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
             <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
               {[["Invoice date", day(preview.date)], ["Sales Order", preview.salesOrderNo], ["SO / TR number", preview.trNo], ["PO number", preview.poNo], ["DR number", preview.drNo], ["Prepared by", preview.preparedBy]].map(([label, value]) => <div key={label} className="space-y-0.5"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words text-sm font-medium">{value || <span className="text-muted-foreground">None</span>}</dd></div>)}
             </dl>
-            {needsReview(preview) && <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">Imported record needs review: {preview.importIssue}</p>}
+            {needsReview(preview) && <div className="space-y-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+              <p>Imported record needs review: {preview.importIssue}</p>
+              {isAdmin && <ProformaReviewResolver key={`${preview.id}-${preview.version}`} invoice={preview} onSaved={value => { setPreview(value); void load(); }} />}
+            </div>}
             <section aria-label="Invoice items" className="space-y-2">
               <h3 className="text-sm font-semibold">Items</h3>
               <div className="overflow-x-auto rounded-lg border">
@@ -605,6 +613,30 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  </div>;
+}
+
+function ProformaReviewResolver({ invoice, onSaved }: { invoice: ProformaInvoice; onSaved: (invoice: ProformaInvoice) => void }) {
+  const [orders, setOrders] = useState<OrderOption[]>([]);
+  const [orderId, setOrderId] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (invoice.salesOrderId) return;
+    void request<{ orders: OrderOption[] }>("/options").then(value => setOrders(value.orders.filter(order => order.customer.trim().toLowerCase() === invoice.companyName.trim().toLowerCase()))).catch(error => toast.error(errorText(error)));
+  }, [invoice]);
+  async function resolve() {
+    setSaving(true);
+    try {
+      onSaved(await request<ProformaInvoice>(`/${invoice.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "review", expectedVersion: invoice.version, salesOrderId: orderId || undefined }) }));
+      toast.success(orderId ? "Sales Order linked." : "Marked as reviewed.");
+    } catch (error) { toast.error(errorText(error)); } finally { setSaving(false); }
+  }
+  return <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+    {!invoice.salesOrderId && (orders.length
+      ? <div className="min-w-0 flex-1 space-y-1.5"><Label id="resolve-proforma-order">Sales Order (optional)</Label>
+          <SearchableSelect value={orderId} onValueChange={setOrderId} options={orders.map(order => ({ value: order.id, label: `${order.number} · TR ${order.trNo || "—"} · ${money(order.total)}` }))} triggerProps={{ "aria-labelledby": "resolve-proforma-order" }} placeholder="No Sales Order" searchPlaceholder="Search Sales Order" /></div>
+      : <p className="flex-1 text-muted-foreground">No Sales Order found for this customer.</p>)}
+    <Button variant="outline" className="bg-background" disabled={saving} onClick={() => void resolve()}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{orderId ? "Link Sales Order" : "Mark reviewed"}</Button>
   </div>;
 }
 

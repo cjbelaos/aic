@@ -73,6 +73,16 @@ async function nextSequence(all: ProformaInvoice[]): Promise<number> {
   catch (error) { throw new ProformaError(`Not saved. The source tracker could not be read: ${error instanceof Error ? error.message : "Connection failed"}. Please save again.`, 502); }
   return Math.max(19, tracked, ...all.map(other => sequenceOf(other.invoiceNo))) + 1;
 }
+/** Attach an imported record to its Sales Order. Its own customer, TR and amounts stay as imported. */
+async function linkImportedOrder(invoice: ProformaInvoice, salesOrderId: string, all: ProformaInvoice[]) {
+  if (invoice.salesOrderId) throw new ProformaError("This proforma already has a Sales Order.");
+  const order = await readSalesOrderById(salesOrderId);
+  if (!order || ["DRAFT", "CANCELLED"].includes(order.orderStatus)) throw new ProformaError("Select an active Sales Order.");
+  const sameCustomer = invoice.customerId ? order.customerId === invoice.customerId : order.customerNameSnapshot.trim().toLowerCase() === invoice.companyName.trim().toLowerCase();
+  if (!sameCustomer) throw new ProformaError(`Sales Order ${order.salesOrderNo} belongs to a different customer.`);
+  if (invoice.status === "ISSUED") assertWithinOrderTotal(order, { ...invoice, salesOrderId }, all);
+  invoice.salesOrderId = order.salesOrderId; invoice.salesOrderNo = order.salesOrderNo;
+}
 function assertVersion(invoice: ProformaInvoice, expected: number) {
   if (invoice.version !== expected) throw new ProformaError("This proforma changed. Reload it before saving.", 409);
 }
@@ -144,7 +154,7 @@ export async function renameProformaItems(edit: { proformaId: string; lines: { s
     return applied;
   });
 }
-export async function changeProforma(id: string, action: string, expectedVersion: number, actor: SessionUser, notes?: unknown, isAdmin = false): Promise<ProformaInvoice> {
+export async function changeProforma(id: string, action: string, expectedVersion: number, actor: SessionUser, notes?: unknown, isAdmin = false, salesOrderId?: unknown): Promise<ProformaInvoice> {
   return withProformaLock(async () => {
     const all = await readProformas();
     const invoice = all.find(invoice => invoice.id === id);
@@ -155,6 +165,18 @@ export async function changeProforma(id: string, action: string, expectedVersion
     assertVersion(invoice, expectedVersion);
     const legacy = isLegacyProforma(invoice);
     if (legacy && !isAdmin) throw new ProformaError(ADMIN_ONLY, 403);
+    if (action === "review") {
+      if (!isAdmin) throw new ProformaError("Only admins can resolve an imported record.", 403);
+      if (!invoice.importIssue.includes("REVIEW")) throw new ProformaError("This proforma does not need review.");
+      if (salesOrderId) await linkImportedOrder(invoice, String(salesOrderId), all);
+      // Stays non-empty on purpose: an empty note would reclassify this record as a legacy TR.
+      invoice.importIssue = `Checked by ${actor.fullName} on ${new Date().toISOString().slice(0, 10)}. Original note: ${invoice.importIssue.replace(/REVIEW:\s*/g, "")}`;
+      invoice.version++; invoice.updatedAt = new Date().toISOString(); invoice.updatedBy = actor.userId;
+      // The tracker's first column shows the SO number only when there is no TR, so mirror that one case.
+      if (salesOrderId && !invoice.trNo) return saveMirrored(invoice, previous);
+      await writeProforma(invoice);
+      return invoice;
+    }
     if (action === "notes") {
       if (typeof notes !== "string" || notes.length > 5000) throw new ProformaError("Notes must be text under 5,000 characters.");
       invoice.notes = notes.trim(); invoice.version++; invoice.updatedAt = new Date().toISOString(); invoice.updatedBy = actor.userId;

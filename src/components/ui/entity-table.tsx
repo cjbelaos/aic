@@ -63,6 +63,8 @@ interface EntityTableProps<TData> {
   /** Fixed column widths and tight desktop rows; give each column a width in meta.className. */
   compact?: boolean;
   sortableHeaders?: boolean;
+  /** Order shown before the user picks a column. */
+  initialSorting?: SortingState;
   belowToolbar?: React.ReactNode;
   hideTransferButtons?: boolean;
   hideImportButton?: boolean;
@@ -107,6 +109,7 @@ export function EntityTable<TData>({
   onClearFilters,
   compact = false,
   sortableHeaders = false,
+  initialSorting = [],
   belowToolbar,
   hideTransferButtons = false,
   hideImportButton = false,
@@ -129,7 +132,7 @@ export function EntityTable<TData>({
   selectionActions,
   mobileLayout,
 }: EntityTableProps<TData>) {
-  const [requestedSorting, setSorting] = React.useState<SortingState>([]);
+  const [requestedSorting, setSorting] = React.useState<SortingState>(initialSorting);
   const sorting = React.useMemo(() => sortableHeaders
     ? requestedSorting.filter(({ id }) => columns.some((column) =>
       (column.id ?? ("accessorKey" in column ? column.accessorKey : undefined)) === id,
