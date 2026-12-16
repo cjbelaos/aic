@@ -35,7 +35,7 @@ async function main() {
     { id: "comp_2", companyId: "COMP-2", companyName: "Legacy Co", tin: "T2", address: "A2", status: "active" },
     { id: "comp_3", companyId: "COMP-3", companyName: "Old Co", tin: "T3", address: "A3", status: "inactive" },
   ];
-  let documents = [], locked = false, failTracker = false, syncCalls = 0, failStorage = "", mirrored = null, rollbacks = 0;
+  let documents = [], locked = false, failTracker = false, syncCalls = 0, failStorage = "", mirrored = null, rollbacks = 0, trackerHighest = 0;
   const storage = {
     readProformas: async () => structuredClone(documents),
     writeProforma: async invoice => { if (failStorage === "before") throw new Error("App unavailable"); const i = documents.findIndex(item => item.id === invoice.id); if (i < 0) documents.push(structuredClone(invoice)); else documents[i] = structuredClone(invoice); if (failStorage === "after") throw new Error("Response lost"); },
@@ -50,7 +50,7 @@ async function main() {
   const mod = { exports: {} };
   new Function("require", "module", "exports", ts.transpileModule(serviceText, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(id => {
     if (id === "./repository") return storage;
-    if (id === "./tracker") return { prepareProformaTrackerWrite: async (invoice, previous) => ({ apply: async () => { syncCalls++; if (failTracker) throw new Error("Offline"); mirrored = structuredClone(invoice); return 16; }, rollback: async () => { rollbacks++; mirrored = structuredClone(previous); } }) };
+    if (id === "./tracker") return { highestTrackerSequence: async () => { if (trackerHighest < 0) throw new Error("Tracker unreadable"); return trackerHighest; }, prepareProformaTrackerWrite: async (invoice, previous) => ({ apply: async () => { syncCalls++; if (failTracker) throw new Error("Offline"); mirrored = structuredClone(invoice); return 16; }, rollback: async () => { rollbacks++; mirrored = structuredClone(previous); } }) };
     if (id === "./domain") return domain;
     if (id === "@/lib/salesOrders/repository") return { readSalesOrderById: async id => id === "SO1" ? order : null, readSalesOrderItems: async () => [line], readSalesOrders: async () => [order] };
     if (id === "@/lib/companySheets") return { getCompanies: async () => companies };
@@ -133,6 +133,17 @@ async function main() {
   const options = await service.proformaOptions(undefined, true);
   assert.deepEqual(options.companies, [{ id: "COMP-2", name: "Legacy Co" }]);
   assert.equal((await service.proformaOptions(undefined, false)).companies, undefined);
+
+  // Numbers typed straight into the source tracker are never reused.
+  trackerHighest = 31;
+  const afterManual = await service.saveProforma({ ...legacyInput, id: "legacy-0000003", issue: true }, actor, true);
+  assert.equal(afterManual.invoiceNo, "AIC-PFI-000-032"); assert.equal(afterManual.sourceInvoiceNo, "PFI-032");
+  trackerHighest = 40;
+  const manualDraft = await service.saveProforma({ ...legacyInput, id: "legacy-0000004" }, actor, true);
+  assert.equal((await service.changeProforma(manualDraft.id, "issue", manualDraft.version, actor, undefined, true)).invoiceNo, "AIC-PFI-000-041");
+  trackerHighest = -1;
+  await assert.rejects(service.saveProforma({ ...legacyInput, id: "legacy-0000005", issue: true }, actor, true), /Not saved.*Tracker unreadable/);
+  assert.equal(documents.some(item => item.id === "legacy-0000005"), false);
 
   const trackerRows = Array.from({ length: 17 }, () => []);
   trackerRows[0] = ["TR No.", "Date", "Invoice No.", "Customer Name", "TIN", "Address", "Description", "Total Amount"];
@@ -223,6 +234,11 @@ async function main() {
   assert.equal(trackerRows[15][0], "Existing category");
   trackerRows[15] = ["Existing category", "", "", "PFI-020"];
   assert.equal(await mirrorTracker(issued), 16);
+  // A row holding only its number (or only the tracker's Category) is a free slot.
+  trackerRows[17] = ["", "", "", "PFI-031", "Typed by hand"];
+  trackerRows[18] = ["Parts", "", "", "PFI-099"];
+  assert.equal(await tracker.highestTrackerSequence(), 31);
+  trackerRows.length = 17;
   trackerRows[0][17] = "Payment";
   await assert.rejects(mirrorTracker(issued), /headers changed/);
   trackerRows[0][17] = "Remarks";

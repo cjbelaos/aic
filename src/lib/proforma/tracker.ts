@@ -19,6 +19,13 @@ export async function readProformaSource() {
   if (rows[0]?.[16] !== "Remarks" || expected.some((name, i) => rows[0]?.[i] !== name)) throw new Error("Proforma tracker headers changed; saving stopped to protect its data.");
   return { sheets, spreadsheetId, title, rows, offset, sheetId: sheet.properties.sheetId! };
 }
+/** A row holding only its PFI number is a free placeholder. */
+const isClaimed = (row: unknown[]) => row.some((value, i) => i !== 2 && value !== "" && value != null);
+/** Highest PFI sequence already in use on the tracker, including rows typed there by hand. */
+export async function highestTrackerSequence(): Promise<number> {
+  const { rows } = await readProformaSource();
+  return rows.reduce((highest, row) => isClaimed(row) ? Math.max(highest, Number(/^PFI-(\d+)$/.exec(String(row[2]))?.[1] ?? 0)) : highest, 0);
+}
 /** Update an existing PFI placeholder first. Payment/collection cells are never written. */
 export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, previous?: ProformaInvoice) {
   if (!invoice.invoiceNo || !invoice.sourceInvoiceNo || invoice.importIssue.includes("LEGACY")) return { apply: async () => invoice.sourceRow, rollback: async () => {} };
@@ -29,7 +36,7 @@ export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, prev
   const dateSerial = Math.round((Date.parse(`${invoice.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
   if (!Number.isFinite(dateSerial)) throw new Error("The proforma date is invalid.");
   const values = [invoice.trNo || invoice.salesOrderNo, dateSerial, invoice.sourceInvoiceNo, invoice.companyName, "", "", invoice.items.map(item => item.productName).join("\n"), invoice.totalAmount];
-  if (target && target.row.some((value, i) => i !== 2 && value !== "" && value != null)) {
+  if (target && isClaimed(target.row)) {
     // Retry only a row already claimed by this durable app record, or an exact projection.
     const sameProjection = [0, 1, 2, 3, 6, 7].every(index => String(target.row[index] ?? "") === String(values[index]));
     const priorDate = previous ? Math.round((Date.parse(`${previous.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000) : 0;

@@ -7,7 +7,7 @@ import type { SessionUser } from "@/types/user";
 import { assertWithinOrderTotal, defaultProformaItems, isLegacyProforma, priceProformaItems, ProformaError, proformaNumber, sequenceOf, sourceNumber } from "./domain";
 import { applyProformaLineRenames } from "@/lib/productRename/classify";
 import { readProformas, withProformaLock, writeProforma } from "./repository";
-import { prepareProformaTrackerWrite } from "./tracker";
+import { highestTrackerSequence, prepareProformaTrackerWrite } from "./tracker";
 
 export async function getProforma(id: string): Promise<ProformaInvoice> {
   const invoice = (await readProformas()).find(invoice => invoice.id === id);
@@ -66,6 +66,13 @@ async function saveMirrored(invoice: ProformaInvoice, previous?: ProformaInvoice
   }
   return invoice;
 }
+/** Next number after the highest one used in the app or typed into the source tracker. */
+async function nextSequence(all: ProformaInvoice[]): Promise<number> {
+  let tracked: number;
+  try { tracked = await highestTrackerSequence(); }
+  catch (error) { throw new ProformaError(`Not saved. The source tracker could not be read: ${error instanceof Error ? error.message : "Connection failed"}. Please save again.`, 502); }
+  return Math.max(19, tracked, ...all.map(other => sequenceOf(other.invoiceNo))) + 1;
+}
 function assertVersion(invoice: ProformaInvoice, expected: number) {
   if (invoice.version !== expected) throw new ProformaError("This proforma changed. Reload it before saving.", 409);
 }
@@ -107,7 +114,7 @@ export async function saveProforma(raw: ProformaInput, actor: SessionUser, isAdm
       if (invoice.totalAmount <= 0) throw new ProformaError("The total must be greater than zero before saving an issued proforma.");
       if (order) assertWithinOrderTotal(order, invoice, all);
       if (!invoice.invoiceNo) {
-        const sequence = Math.max(19, ...all.map(other => sequenceOf(other.invoiceNo))) + 1;
+        const sequence = await nextSequence(all);
         invoice.invoiceNo = proformaNumber(sequence); invoice.sourceInvoiceNo = sourceNumber(sequence);
       }
       return saveMirrored(invoice, existing);
@@ -172,7 +179,7 @@ export async function changeProforma(id: string, action: string, expectedVersion
       }
       invoice.totalAmount = roundCurrency(invoice.items.reduce((sum, item) => sum + item.amount, 0));
       if (invoice.totalAmount <= 0) throw new ProformaError("The total must be greater than zero before issuing.");
-      const sequence = Math.max(19, ...all.map(other => sequenceOf(other.invoiceNo))) + 1;
+      const sequence = await nextSequence(all);
       invoice.invoiceNo = proformaNumber(sequence); invoice.sourceInvoiceNo = sourceNumber(sequence); invoice.status = "ISSUED";
     } else if (action === "cancel") {
       if (invoice.status !== "ISSUED") throw new ProformaError("Only issued proformas can be cancelled.");
