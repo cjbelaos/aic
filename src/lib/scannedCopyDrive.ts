@@ -34,6 +34,9 @@ export async function trashReplacedScan(
 
 /** Drive `appProperties` key naming the record a scan was uploaded for. */
 export const SERVICE_INVOICE_SCAN_KEY = "serviceInvoiceScan";
+// Sales and Service Invoices number independently, so each kind has its own key.
+export const SALES_INVOICE_SCAN_KEY = "salesInvoiceScan";
+export const DELIVERY_RECEIPT_SCAN_KEY = "deliveryReceiptScan";
 
 /**
  * Trashes earlier uploads for the same record that are still in Drive, such as one that

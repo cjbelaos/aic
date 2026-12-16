@@ -139,14 +139,16 @@ async function main() {
     const actor = { userId: "admin", fullName: "Admin User" };
     const auth = { requireAuthenticatedSession: async () => actor, isAdminUser: () => true };
     const uploads = [];
+    const trashed = [];
     const google = {
       getSheetsClient: async () => sheets,
       getDatabaseSpreadsheetId: async () => "in-memory",
       getDriveUploadClient: async () => ({
         files: { create: async ({ requestBody }) => {
           uploads.push(requestBody);
-          return { data: { id: "sales-scan" } };
-        } },
+          return { data: { id: "sales-scan", createdTime: "2026-12-14T02:00:00.000Z" } };
+        }, list: async () => ({ data: { files: [{ id: "orphan", createdTime: "2026-12-14T01:00:00.000Z" }] } }),
+        update: async ({ fileId }) => { trashed.push(fileId); return { data: {} }; } },
         permissions: { create: async () => {} },
       }),
     };
@@ -162,7 +164,7 @@ async function main() {
       "@/lib/scanUploadAccess": load("src/lib/scanUploadAccess.ts", { "@/lib/auth/session": auth }),
       "@/lib/salesInvoiceSheets": sales,
       "@/lib/documentHandoverSheets": tracker,
-      "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
+      "@/lib/scannedCopyDrive": { ...load("src/lib/scannedCopyDrive.ts", { "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts") }), scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
       "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts"),
     });
     const form = new FormData();
@@ -178,7 +180,9 @@ async function main() {
       name: scan.fileName,
       parents: ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"],
       mimeType: "application/pdf",
+      appProperties: { salesInvoiceScan: "1001" },
     }]);
+    assert.deepEqual(trashed, ["orphan"], "An earlier upload that was never saved is trashed");
     assert.equal(JSON.parse(db.SalesInvoices[1][19]).scannedFileLink, scan.fileLink);
     assert.equal(db.DocumentHandover[1][9], "handed_over", "Same-number Service Invoice is unaffected");
     assert.equal(db.DocumentHandover[2][9], "returned", "Sales Invoice scan returns its tracker entry");

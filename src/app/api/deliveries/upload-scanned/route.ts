@@ -3,7 +3,7 @@ import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
 import { getDriveUploadClient, findOrCreateDriveFolder } from "@/lib/googleSheets";
-import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, trashLeftoverScans, DELIVERY_RECEIPT_SCAN_KEY, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import {
@@ -81,9 +81,9 @@ export async function POST(req: NextRequest) {
       extension: scanExtension(file.name, file.type),
     });
     const uploaded = await drive.files.create({
-      requestBody: { name: fileName, parents: [yearFolderId], mimeType: file.type },
+      requestBody: { name: fileName, parents: [yearFolderId], mimeType: file.type, appProperties: { [DELIVERY_RECEIPT_SCAN_KEY]: String(drNumber) } },
       media: { mimeType: file.type, body: Readable.from(Buffer.from(await file.arrayBuffer())) },
-      fields: "id",
+      fields: "id, createdTime",
       supportsAllDrives: true,
     });
     const fileId = uploaded.data.id || "";
@@ -103,6 +103,9 @@ export async function POST(req: NextRequest) {
     if (usedToday) warnings.push(noDateWarning("DR"));
     const replaceWarning = await trashReplacedScan(drive, receipt.scannedFileLink);
     if (replaceWarning) warnings.push(replaceWarning);
+    // An upload that stored its file but failed to save it left no link to replace.
+    const leftoverWarning = await trashLeftoverScans(drive, DELIVERY_RECEIPT_SCAN_KEY, String(drNumber), { id: fileId, createdTime: uploaded.data.createdTime ?? "" });
+    if (leftoverWarning) warnings.push(leftoverWarning);
     try {
       await completeDeliveryReceiptFromScan(drNumber, receipt.rowNumber, receipt.status, session.userId);
     } catch (error) {

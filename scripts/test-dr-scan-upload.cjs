@@ -15,7 +15,7 @@ const session = { userId: 'chris', fullName: 'Chris John Belaos' };
 const names = load('src/lib/scannedCopyFileName.ts');
 const companies = { getCompanies: async () => [{ companyId: 'C1', companyName: 'Honorable Dungca' }] };
 
-function route(receipt, calls, { completeFails = false, columnsFail = false, allowed = true, oldScanName = 'DR-SCANNED_4030_1_scan.pdf', renameFails = false } = {}) {
+function route(receipt, calls, { completeFails = false, columnsFail = false, allowed = true, oldScanName = 'DR-SCANNED_4030_1_scan.pdf', renameFails = false, leftovers = [] } = {}) {
   return load('src/app/api/deliveries/upload-scanned/route.ts', {
     '@/lib/scannedCopyFileName': names,
     '@/lib/scannedCopyDrive': load('src/lib/scannedCopyDrive.ts', { '@/lib/companySheets': companies, '@/lib/scannedCopyFileName': names }),
@@ -24,9 +24,10 @@ function route(receipt, calls, { completeFails = false, columnsFail = false, all
     '@/lib/googleSheets': {
       getDriveUploadClient: async () => ({
         files: {
-          create: async (req) => { calls.uploadParents = req.requestBody.parents; calls.uploadName = req.requestBody.name; return { data: { id: 'scan1' } }; },
+          create: async (req) => { calls.uploadParents = req.requestBody.parents; calls.uploadName = req.requestBody.name; calls.tags = req.requestBody.appProperties; return { data: { id: 'scan1', createdTime: '2026-12-14T02:00:00.000Z' } }; },
+          list: async ({ q }) => { calls.query = q; return { data: { files: leftovers } }; },
           get: async ({ fileId }) => { calls.oldScanRead = fileId; return { data: { name: oldScanName, trashed: false } }; },
-          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.trashed = { fileId, trashed: requestBody.trashed }; },
+          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.trashed = { fileId, trashed: requestBody.trashed }; (calls.trashedIds ??= []).push(fileId); },
         },
         permissions: { create: async () => {} },
       }),
@@ -95,6 +96,14 @@ async function main() {
   const replaced = await (await route({ ...receipt, scannedFileLink: oldScanLink }, replacing).POST(request('4030', oldScanLink))).json();
   assert.equal(replaced.success, true);
   assert.deepEqual(replacing.trashed, { fileId: 'old1', trashed: true });
+
+  // An earlier upload that never got saved on the DR is trashed too; a newer one is left.
+  const retried = {};
+  const leftovers = [{ id: 'orphan', createdTime: '2026-12-14T01:00:00.000Z' }, { id: 'scan1', createdTime: '2026-12-14T02:00:00.000Z' }, { id: 'concurrent', createdTime: '2026-12-14T03:00:00.000Z' }];
+  assert.equal((await route(receipt, retried, { leftovers }).POST(request('4030', ''))).status, 200);
+  assert.deepEqual(retried.tags, { deliveryReceiptScan: '4030' });
+  assert.match(retried.query, /key='deliveryReceiptScan' and value='4030'/);
+  assert.deepEqual(retried.trashedIds, ['orphan']);
 
   // A scan added since review must not be replaced by a stale confirmation.
   const stale = {};
