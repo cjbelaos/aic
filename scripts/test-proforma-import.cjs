@@ -1,0 +1,21 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+const assert = require("node:assert/strict");
+const { planImport } = require("./proforma-runtime.cjs").createLoader()("src/lib/proforma/import");
+const order = { salesOrderId: "a", salesOrderNo: "AIC-SO-2026-1234", customerNameSnapshot: "ABC", grandTotal: 200, orderStatus: "CONFIRMED" };
+const line = { salesOrderId: "a", salesOrderItemId: "l", quantity: 2, cancelledQty: 0, unitPrice: 100, discountAmount: 0, lineStatus: "ACTIVE", productNameSnapshot: "Test", quotationLineReference: "" };
+const row = [1234, 46000, "PFI-032", "ABC", "", "", "50% DP", 100];
+const plan = (rows, existing = []) => planImport([[], ...rows], existing, [order], [line]);
+const [invoice] = plan([row]).ready;
+assert.equal(invoice.items[0].unitPrice, 50);
+assert.equal(invoice.items[0].quantity, 2);
+assert.equal(plan([[], row], [invoice]).ready.length, 0);
+assert.equal(plan([row, row]).ready.length, 0);
+assert.equal(plan([row.slice(0, 7)]).pending.length, 1);
+assert.equal(plan([[...row.slice(0,7), 101]]).pending.length, 1);
+const draft = { ...invoice, invoiceNo: "", id: "draft", status: "DRAFT" };
+assert.equal(plan([row], [draft]).ready[0].id, draft.id);
+assert.equal(plan([row], [{ ...draft, salesOrderId: "b", trNo: "" }]).ready[0].id, invoice.id);
+assert.equal(plan([row], [{ ...draft, totalAmount: 99 }]).ready.length, 0);
+assert.equal(plan([row], [{ ...invoice, id: "other", invoiceNo: "old", totalAmount: 150 }]).ready.length, 0);
+assert.match(plan([[999, ...row.slice(1)]]).ready[0].importIssue, /REVIEW/);
+console.log("Proforma import tests passed.");

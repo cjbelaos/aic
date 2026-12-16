@@ -58,6 +58,8 @@ const canEdit = (invoice: ProformaInvoice, isAdmin: boolean) => isLegacyProforma
   : invoice.status === "DRAFT" || (invoice.status === "ISSUED" && !!invoice.salesOrderId);
 
 export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) {
+  type ImportPreview = Awaited<ReturnType<typeof import("@/lib/proforma/import").importTracker>>;
+  const [batch, setBatch] = useState<ImportPreview | null>(null);
   const [invoices, setInvoices] = useState<ProformaInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -94,6 +96,24 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
     setLoading(true); setLoadFailed(false);
     try { setInvoices(await request<ProformaInvoice[]>("")); } catch (error) { setLoadFailed(true); toast.error(errorText(error)); } finally { setLoading(false); }
   }, []);
+  async function importInvoices(token?: string) {
+    setBusy(true);
+    try {
+      const result = await request<ImportPreview>("/import", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
+      });
+      if (!token) setBatch(result);
+      else {
+        setBatch(null);
+        toast.success(`Imported ${result.ready.length} invoices.`);
+        await load();
+      }
+    } catch (error) {
+      setBatch(null);
+      toast.error(errorText(error));
+      if (token) await load();
+    } finally { setBusy(false); }
+  }
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
   useEffect(() => {
     let active = true;
@@ -342,7 +362,10 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
     <DocumentRegisterHeader
       title="Proforma Invoices"
       loading={loading}
-      actions={<><Button variant="outline" onClick={() => void load()} disabled={loading || busy}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => void openForm()} disabled={busy}><Plus className="mr-2 h-4 w-4" />Create New</Button></>}
+      actions={<>
+        {isAdmin && <Button variant="outline" disabled={loading || busy} onClick={() => void importInvoices()}>Import Missing Invoices</Button>}
+        <Button variant="outline" onClick={() => void load()} disabled={loading || busy}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => void openForm()} disabled={busy}><Plus className="mr-2 h-4 w-4" />Create New</Button>
+      </>}
       cards={(["ALL", "ISSUED", "DRAFT", "CANCELLED"] as const).map(value => {
         const rows = matching.filter(invoice => value === "ALL" || invoice.status === value);
         return { label: value === "ALL" ? "Total" : STATUS[value].label, count: rows.length, amount: `₱${rows.reduce((sum, invoice) => sum + invoice.totalAmount, 0).toLocaleString("en-PH", { maximumFractionDigits: 0 })}`, selected: status === value, onClick: () => setStatus(value) };
@@ -379,6 +402,33 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
       setBusy(true);
       try { await upload(invoice, file, "scan"); } catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
     }} />
+
+    <Dialog open={!!batch} onOpenChange={open => { if (!open && !busy) setBatch(null); }}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Import Missing Invoices</DialogTitle>
+          <DialogDescription>Ready invoices will be issued in the app. The Invoice and Payment Tracker will stay unchanged.</DialogDescription>
+        </DialogHeader>
+        {batch && <>
+          <h3 className="font-semibold">Ready to issue ({batch.ready.length})</h3>
+          {!batch.ready.length && <p>No complete invoices are missing.</p>}
+          {batch.ready.map(row => <details key={row.number} className="border-b pb-2 text-sm">
+            <summary className="cursor-pointer">{row.action} · {row.number} · {row.customer} · ₱{row.amount.toLocaleString("en-PH")}
+              <div className="text-muted-foreground">{row.date} · {row.order}</div>
+            </summary>
+            {row.items.map((line, index) => <p key={index} className="mt-1 pl-4">{line}</p>)}
+          </details>)}
+          {!!batch.pending.length && <h3 className="font-semibold">Pending ({batch.pending.length})</h3>}
+          {batch.pending.map((reason, index) => <p className="text-sm" key={index}>{reason}</p>)}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setBatch(null)}>Close</Button>
+            {!!batch.ready.length && <Button disabled={busy} onClick={() => void importInvoices(batch.token)}>
+              {busy ? "Importing…" : `Import and issue (${batch.ready.length})`}
+            </Button>}
+          </div>
+        </>}
+      </DialogContent>
+    </Dialog>
 
     {/* Create / edit */}
     <Dialog open={!!form} onOpenChange={open => { if (!open) requestCloseForm(); }}>
