@@ -34,7 +34,9 @@ PMS contract billing, a manually picked PMS category, or a PMS Sales Order categ
 The upload route must reuse the register's category logic (`categoryForInvoice` in
 `src/lib/serviceInvoiceFilters.ts`, `deriveOrderCategory` in
 `src/lib/salesOrders/domain.ts`, including the Delivery Receipt to Sales Order link),
-so the file name cannot disagree with the list.
+so the file name cannot disagree with the list. The lookup maps those functions need are
+built today inside `src/app/api/service-invoices/route.ts`; move that into a helper both
+routes call. Test for `PMS` as one of the ` / ` separated labels, not as a substring.
 
 It follows that a Sales Order mixing Service and PMS items shows as `Service` and gets
 no tag.
@@ -52,8 +54,11 @@ The period is the one being billed, read from the invoice line descriptions
 
 - Months are three uppercase letters (`SEP`, not `SEPT`).
 - If no period can be read, use the month of the invoice date.
-- Hand-typed lines (builder's call): on lines mentioning PMS, a month name (full or
-  three letters) followed by a four-digit year counts. The first match wins.
+- Hand-typed lines: any line of a PMS invoice counts, whether or not it says `PMS`.
+  A month name is read in full or as three letters. The first match wins.
+- A month with no year (for example `MONTHLY PMS FOR THE MONTH OF AUGUST`, copied from
+  a Delivery Receipt) takes the year that puts it closest to the invoice date, so a
+  December line on a January invoice gets the previous year.
 
 ## Scope
 
@@ -64,7 +69,11 @@ The period is the one being billed, read from the invoice line descriptions
    category and line descriptions, and pass them to the naming code.
 3. **Rename script** (`scripts/rename-scanned-copies.mjs`): add a Service Invoice only
    option that applies the same rules to existing scans. The dry run writes its CSV
-   first, and nothing is renamed until Chris has reviewed it.
+   first, and nothing is renamed until Chris has reviewed it. The CSV shows, per file,
+   whether it was treated as PMS and whether the period came from a line or from the
+   invoice date. The script loads `categoryForInvoice` and `deriveOrderCategory` from
+   their source files (transpiled, with their unrelated imports stubbed) rather than
+   copying them.
 
 The new SR order applies to PDFs and images alike.
 
@@ -83,14 +92,11 @@ The new SR order applies to PDFs and images alike.
 
 ## Testing
 
-- Each example above, plus the fallback month and a hand-typed PMS line.
+- Each example above, plus the fallback month, a hand-typed PMS line and a month with no
+  year across a year end.
 - DR and SI names are identical to before (`scripts/test-scanned-copy-file-name.cjs`;
   its old SR expectation changes).
 - The upload route names contract, manual and Sales Order PMS invoices with the tag,
   and others without it.
-
-## Left to the builder
-
-How the rename script reads the category without the app's imports. It needs the
-contract column, the manual categories, the Delivery Receipt link and the Sales Order
-item categories.
+- `scripts/test-service-invoice-tracking.cjs` exercises the upload path and needs stubs
+  for the route's new lookups.
