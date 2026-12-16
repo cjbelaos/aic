@@ -16,6 +16,8 @@ import { monthLabel, shortMonth } from "./format";
 interface Props {
   customer: CustomerLedger | null;
   loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
   today: string;
   onRelease: (agreement: AgreementLedger) => void;
   onPreview: (dr: DeliveryReceiptResponse) => void;
@@ -33,19 +35,19 @@ function PeriodChip({ period, today }: { period: LedgerPeriod; today: string }) 
   if (current) {
     return (
       <Badge variant="outline" className="font-normal">
-        {shortMonth(period.periodStart)} {period.releasedQty}/{period.entitledQty}
+        {shortMonth(period.periodStart)} · {period.releasedQty} of {period.entitledQty}
       </Badge>
     );
   }
   return (
     <Badge variant="outline" className="border-destructive/50 font-normal text-destructive">
-      {shortMonth(period.periodStart)} ⚠{period.shortfall}
+      {shortMonth(period.periodStart)} · {period.shortfall} short
     </Badge>
   );
 }
 
 /** A selected customer's agreements: what is owed per item, release button and history. */
-export function CustomerPanel({ customer, loading, today, onRelease, onPreview }: Props) {
+export function CustomerPanel({ customer, loading, failed, onRetry, today, onRelease, onPreview }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   if (loading) {
@@ -53,6 +55,16 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
       <Card className="min-w-0">
         <CardContent className="flex justify-center py-12">
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (failed) {
+    return (
+      <Card className="min-w-0">
+        <CardContent role="alert" className="flex flex-col items-center gap-3 py-12 text-sm">
+          <p>Couldn&apos;t load this customer&apos;s agreements.</p>
+          <Button variant="outline" size="sm" onClick={onRetry}>Retry</Button>
         </CardContent>
       </Card>
     );
@@ -83,6 +95,8 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
       )}
       {customer.agreements.map((a) => {
         const releasable = a.items.some((i) => i.owedNow > 0 || (i.upcoming.length > 0 && i.advancedQty < i.entitledQty));
+        const isQuiet = (i: (typeof a.items)[number]) => i.owedNow <= 0 && i.advancedQty <= 0 && i.periods.every((p) => p.shortfall <= 0);
+        const quiet = a.items.filter(isQuiet);
         return (
           <Card key={a.contractId} className="min-w-0">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
@@ -97,14 +111,19 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                 size="sm"
                 onClick={() => onRelease(a)}
                 disabled={!releasable}
-                title={releasable ? undefined : "Nothing owed or left to advance. Extra releases go through the Delivery Receipts page."}
+                aria-describedby={releasable ? undefined : `${a.contractId}-blocked`}
               >
                 <Truck className="mr-1 h-4 w-4" /> Release…
               </Button>
             </CardHeader>
             <CardContent className="space-y-3">
+              {!releasable && (
+                <p id={`${a.contractId}-blocked`} className="text-xs text-muted-foreground">
+                  Nothing owed or left to advance. Extra releases go through the Delivery Receipts page.
+                </p>
+              )}
               {a.items.length === 0 && <p className="text-sm text-muted-foreground">No active items.</p>}
-              {a.items.map((item) => {
+              {a.items.filter((item) => !isQuiet(item)).map((item) => {
                 const open = item.periods.filter((p) => p.shortfall > 0);
                 return (
                   <div key={item.contractItemId} className="space-y-1">
@@ -123,7 +142,7 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                       </div>
                     )}
                     {item.openPeriods > 1 && (
-                      <p className="text-xs text-muted-foreground">catch-up: {item.openPeriods} visits due</p>
+                      <p className="text-xs text-muted-foreground">{item.openPeriods} periods still open</p>
                     )}
                     {item.advancedQty > 0 && (
                       <p className="text-xs text-emerald-700 dark:text-emerald-400">
@@ -133,6 +152,9 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                   </div>
                 );
               })}
+              {quiet.length > 0 && (
+                <p className="text-xs text-muted-foreground">Nothing owed: {quiet.map((i) => i.productName).join(", ")}</p>
+              )}
             </CardContent>
           </Card>
         );
@@ -158,7 +180,7 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                     {dr.status && <span className="text-muted-foreground"> · {dr.status}</span>}
                   </div>
                   <div className="flex shrink-0 items-center">
-                    <Button variant="ghost" size="icon" className="h-8 w-8" title="View Preview" onClick={() => preview(dr.drNumber)}>
+                    <Button variant="ghost" size="icon" className="h-8 w-8" title="View Preview" aria-label={`View preview of DR #${dr.drNumber}`} onClick={() => preview(dr.drNumber)}>
                       <Eye className="h-4 w-4" />
                     </Button>
                     {dr.driveFileLink && (
@@ -167,6 +189,7 @@ export function CustomerPanel({ customer, loading, today, onRelease, onPreview }
                         size="icon"
                         className="h-8 w-8 text-blue-600"
                         title="Open Drive PDF"
+                        aria-label={`Open Drive PDF of DR #${dr.drNumber}`}
                         onClick={() => window.open(dr.driveFileLink, "_blank")}
                       >
                         <ExternalLink className="h-4 w-4" />

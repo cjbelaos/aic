@@ -45,9 +45,13 @@ export async function getComputedPeriodSummaries(
 }
 
 export async function getBacklog(): Promise<BacklogCustomer[]> {
-  const [{ ledgers, contracts, today }, companies] = await Promise.all([loadLedgers(), getCompanies()]);
+  const [{ ledgers, contracts, today }, companies, products, units] = await Promise.all([
+    loadLedgers(), getCompanies(), getProducts(), getProductUnits(),
+  ]);
   const names = new Map(companies.map((c) => [c.companyId, c.companyName]));
-  return buildBacklog(ledgers, contracts, names, today);
+  const unitCode = new Map(units.map((u) => [u.unitId, u.unitCode]));
+  const productUnits = new Map(products.map((p) => [p.productCode.toLowerCase(), unitCode.get(p.unitId) || ""]));
+  return buildBacklog(ledgers, contracts, names, today, productUnits);
 }
 
 export async function getCustomerLedger(companyId: string): Promise<CustomerLedger> {
@@ -56,6 +60,7 @@ export async function getCustomerLedger(companyId: string): Promise<CustomerLedg
   ]);
   const unitCode = new Map(units.map((u) => [u.unitId, u.unitCode]));
   const productRows = products.map((p) => ({ code: p.productCode, name: p.productName, unit: unitCode.get(p.unitId) || "" }));
-  const companyName = companies.find((c) => c.companyId === companyId)?.companyName || companyId;
+  const name = companies.find((c) => c.companyId === companyId)?.companyName;
+  const companyName = name && name !== companyId ? name : `Unknown customer (${companyId})`;
   return buildCustomerLedger(companyId, ledgers, contracts, productRows, releases, drs, companyName, today);
 }

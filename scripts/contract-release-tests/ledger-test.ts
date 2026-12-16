@@ -123,6 +123,12 @@ assert.deepEqual(generatePeriods("Monthly", "2026-09-21", "bad", "2026-11-25"), 
   assert.equal(backlog[1].agreementCount, 2);
   assert.equal(backlog[2].oldestOverdue, ""); assert.equal(backlog[2].overduePeriods, 0);
   assert.equal(backlog.find(b => b.companyId === "D"), undefined);
+  // Owed is split by unit (never summed across SK and PC); unit-less products share one bucket.
+  const units = new Map([["sku", "SK"], ["ink", "PC"]]);
+  assert.deepEqual(buildBacklog(ledgers, contracts, names, today, units)[1].owed, [{ unit: "SK", qty: 3 }, { unit: "PC", qty: 1 }]);
+  assert.deepEqual(backlog[1].owed, [{ unit: "", qty: 4 }]);
+  // A raw company id is never shown as a name.
+  assert.equal(buildBacklog(ledgers, contracts, new Map([["A", "A"]]), today).find(b => b.companyId === "A")?.companyName, "Unknown customer (A)");
 
   const drs = [
     { drNumber: 11, date: "2026-10-05", companyId: "A", status: "printed", items: [{}], driveFileLink: "x" },

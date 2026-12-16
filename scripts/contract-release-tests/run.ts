@@ -2,5 +2,6 @@
 
 import "./ledger-test.ts";
 import "./lines-test.ts";
+import "./summary-test.ts";
 
 console.log("All contract-release tests passed.");
