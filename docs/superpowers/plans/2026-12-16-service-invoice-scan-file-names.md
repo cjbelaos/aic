@@ -61,6 +61,7 @@ assert.equal(period(['MONTHLY PMS FOR THE MONTH OF AUGUST']), 'AUG 2026');
 assert.equal(period(['PMS FOR DECEMBER'], { mm: '01', yyyy: '2027' }), 'DEC 2026');
 assert.equal(period(['PMS NOVEMBER TO JANUARY'], { mm: '12', yyyy: '2026' }), 'NOV 2026-JAN 2027');
 assert.equal(period(['PMS OCTOBER TO DECEMBER 2026']), 'OCT-DEC 2026');
+assert.equal(period(['PMS DECEMBER TO FEBRUARY'], { mm: '07', yyyy: '2026' }), 'DEC 2026-FEB 2027');
 assert.equal(period(['PMS FOR THE MONTH OF MAY'], { mm: '05', yyyy: '2026' }), 'MAY 2026');
 assert.deepEqual(n.pmsPeriod(['Parts may be replaced'], { mm: '10', yyyy: '2026' }), { label: 'OCT 2026', source: 'invoice-date' });
 assert.equal(period(['DECLOGGING OF MARKED LINES']), 'OCT 2026');
@@ -71,7 +72,8 @@ assert.equal(period(['DECLOGGING OF MARKED LINES']), 'OCT 2026');
 - [ ] **Step 3: Implement.** SR names use `[prefix, number, customer]` joined with `-`, then ` (PMS …)` when `pmsLines` is given, then ` (MM-DD-YYYY)`, for every extension. The period comes from the same date the name uses, including the `today` fallback. Parsing, per line in order, first hit wins:
   - Month tokens are whole words: full names, three letters, or `SEPT`.
   - A range is two months joined by `TO`, `-` or `–`, each with an optional year; it is tried before a single month.
-  - A missing year takes the one closest to the invoice month (tie: the earlier). In a range, the other end's year decides first, keeping start before end.
+  - A single month with no year takes the year closest to the invoice month (tie: the earlier).
+  - A range with one year: the other end takes the year that keeps start before end. With no year: the start takes the closest year, and the end is the first such month on or after the start.
   - A single `MAY` with no year counts only right after `OF`, `FOR` or `PMS`.
   - A range within one year prints `OCT-DEC 2026`; a range that is one month prints as one month.
 
@@ -93,7 +95,7 @@ assert.equal(period(['DECLOGGING OF MARKED LINES']), 'OCT 2026');
 
 Neither `domain.ts` nor `serviceInvoiceFilters.ts` may gain a `@/` import: Task 4 loads both outside the app.
 
-- [ ] **Step 1: Write the failing test.** The new file uses a recursive loader for relative imports:
+- [ ] **Step 1: Write the failing test.** The new file uses a recursive loader for relative imports, with the two filter imports it does not need stubbed:
 
 ```js
 /* eslint-disable @typescript-eslint/no-require-imports -- Plain Node test of PMS detection. */
@@ -104,7 +106,7 @@ const ts = require('typescript');
 function load(file) {
   const fixture = { exports: {} };
   const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function('require', 'module', 'exports', output)((id) => id.startsWith('.') ? load(path.resolve(path.dirname(file), id.endsWith('.ts') ? id : `${id}.ts`)) : require(id), fixture, fixture.exports);
+  new Function('require', 'module', 'exports', output)((id) => ['./serviceInvoiceTracking', './serviceInvoiceSummary'].includes(id) ? {} : id.startsWith('.') ? load(path.resolve(path.dirname(file), id.endsWith('.ts') ? id : `${id}.ts`)) : require(id), fixture, fixture.exports);
   return fixture.exports;
 }
 const domain = load('src/lib/salesOrders/domain.ts');
@@ -123,7 +125,7 @@ console.log('service invoice PMS name tests passed');
 
 - [ ] **Step 2:** Run `node scripts/test-service-invoice-pms-name.cjs`. Expected: FAIL, `orderCategoryMap is not a function`.
 - [ ] **Step 3: Implement** the three functions. `readInvoiceCategoryLookup` moves the loading now in the list route's `GET` (`readSalesOrderListSnapshot`, `getDeliverySalesOrderLinks`); the route calls it with `invoices.some((invoice) => invoice.drNumber != null)`.
-- [ ] **Step 4:** Run `node scripts/test-service-invoice-pms-name.cjs`, `node scripts/test-service-invoice-category.cjs`, `node scripts/test-service-invoice-tracker.cjs`, `node scripts/test-service-invoice-reporting.cjs` and `npx tsc --noEmit`. Expected: all pass. If a test fails only because the route's new import is unmocked, mock `@/lib/invoiceCategoryLookup` there.
+- [ ] **Step 4:** Run `node scripts/test-service-invoice-pms-name.cjs`, `node scripts/test-service-invoice-category.cjs`, `node scripts/test-service-invoice-tracker.cjs`, `node scripts/test-service-invoice-reporting.cjs`, `node scripts/test-accounting-access.cjs`, `npm run test:sales-orders` and `npx tsc --noEmit` (clean before this work). Expected: all pass. If a test fails only because the route's new import is unmocked, mock `@/lib/invoiceCategoryLookup` there.
 - [ ] **Step 5:** Commit: `refactor(service-invoices): share the category lookup and PMS check`.
 
 ---
@@ -146,6 +148,8 @@ console.log('service invoice PMS name tests passed');
   - Replace the old name assertion and its comment with `assert.match(uploadedName,/^SR-1002 \(\d{2}-\d{2}-\d{4}\)\.pdf$/);`, then add after the `service.uploadScanned` assertions:
 
 ```js
+  // Contract and manual PMS need no Sales Order or DR reads.
+  lookup=async()=>{throw new Error('lookup not needed');};
   const uploadAs=async({contractId='',drNumber='',metadata={},lines=[]})=>{
     invoiceRowFixture=Array(21).fill('');
     Object.assign(invoiceRowFixture,{0:'1002',1:'2026-10-10',2:'c1',10:contractId,11:drNumber,19:JSON.stringify(metadata)});
@@ -162,13 +166,13 @@ console.log('service invoice PMS name tests passed');
   await uploadAs({drNumber:'5'});
   assert.equal(uploadedName,'SR-1002-c1 (PMS OCT 2026) (10-10-2026).pdf');
   lookup=async()=>{throw new Error('Sheets quota');};
-  const degraded=await uploadAs({contractId:'CON-1'});
+  const degraded=await uploadAs({drNumber:'5'});
   assert.equal(uploadedName,'SR-1002-c1 (10-10-2026).pdf');
   assert.equal(degraded.success,true);assert.match(degraded.statusWarning,/PMS tag/);
 ```
 
 - [ ] **Step 3:** Run the test. Expected: FAIL on the contract PMS name.
-- [ ] **Step 4: Implement.** Build the invoice for `categoryForInvoice` from the row as the list does: `contractId` K (index 10), `drNumber` L (11, parsed, else undefined), `salesOrderId` S (18), `manualCategories` from T (19). If PMS, read `ServiceInvoiceItems!A2:B` and pass this invoice's descriptions as `pmsLines`. A failure in the lookup or item read must not stop the upload: log it, omit `pmsLines` and push the warning `Could not check whether this is a PMS invoice, so the file name has no PMS tag.`
+- [ ] **Step 4: Implement.** Build the invoice for `categoryForInvoice` from the row as the list does: `contractId` K (index 10), `drNumber` L (11, parsed, else undefined), `salesOrderId` S (18), `manualCategories` from T (19). If PMS, read `ServiceInvoiceItems!A2:B` and pass this invoice's descriptions as `pmsLines`. Uploads must not spend Sheets quota they do not need: call `readInvoiceCategoryLookup` only when the row has a DR (L) or Sales Order (S), and pass it `drNumber != null`; otherwise use empty maps. Read the items only when the invoice is PMS. A failure in the lookup or item read must not stop the upload: log it, omit `pmsLines` and push the warning `Could not check whether this is a PMS invoice, so the file name has no PMS tag.`
 - [ ] **Step 5:** Run the test and `npx tsc --noEmit`. Expected: PASS.
 - [ ] **Step 6:** Commit: `feat(scans): tag PMS Service Invoice scans on upload`.
 
@@ -204,7 +208,7 @@ assert.deepEqual([...result], [['1', ['PMS FOR THE MONTH OF SEPTEMBER 2026']], [
 
 - [ ] **Step 2:** Run `node scripts/test-service-invoice-pms-name.cjs`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement the module**, then in the script:
-  - Make `loadTs` follow relative imports, as the test loader does, and load `serviceInvoiceFilters.ts` and `salesOrders/domain.ts` with it.
+  - Make `loadTs` follow relative imports and stub the same two modules, as the test loader does, and load `serviceInvoiceFilters.ts` and `salesOrders/domain.ts` with it.
   - Add `--service-invoices`: process `SR` records only and skip the Sales Invoice folder check.
   - Read `ServiceInvoiceItems!A2:B` and `SalesOrderItems!A2:Z`, reuse the `DeliveryReceipts!A2:AB` rows, and pass `pmsLines: pmsLines.get(number)` to `scannedCopyFileName` for `SR`.
   - Add CSV columns `pms` (`yes`/`no` on SR rows, else blank) and `periodSource` (`line`, `invoice-date` or blank).
@@ -216,6 +220,6 @@ assert.deepEqual([...result], [['1', ['PMS FOR THE MONTH OF SEPTEMBER 2026']], [
 
 ### Task 5: Verify and hand over the preview
 
-- [ ] **Step 1:** Run all of: `npm run test:scanned-copy-file-name`, `npm run test:sales-invoices`, `node scripts/test-dr-scan-upload.cjs`, `node scripts/test-service-invoice-pms-name.cjs`, `node scripts/test-service-invoice-tracking.cjs`, `npm run test:service-invoice-tracker`, `npx tsc --noEmit`, and `npx eslint` on the changed files. Expected: pass; report any failure that also occurs on `main` as pre-existing.
+- [ ] **Step 1:** Grep `scripts/` for every changed module path and run every test that loads one, including `npm run test:scanned-invoice-batch`, `npm run test:service-invoice-billing`, `node scripts/test-accounting-access.cjs`, `npm run test:sales-orders`, `npm run test:scanned-copy-file-name`, `npm run test:sales-invoices`, `node scripts/test-dr-scan-upload.cjs`, `node scripts/test-service-invoice-pms-name.cjs`, `node scripts/test-service-invoice-tracking.cjs`, `npm run test:service-invoice-tracker`, `npx tsc --noEmit`, and `npx eslint` on the changed files. Expected: pass; report any failure that also occurs on `main` as pre-existing.
 - [ ] **Step 2:** Run the dry run, which changes nothing: `npm run scans:rename -- --service-invoices`. Expected: a JSON summary with `"mode": "dry-run"` and a CSV in `tmp/`.
 - [ ] **Step 3:** Give Chris the CSV, pointing out the `periodSource = invoice-date` rows and any `skip` rows. Stop. `npm run scans:rename:apply -- --service-invoices` runs only after Chris approves it.
