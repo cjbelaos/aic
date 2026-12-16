@@ -39,6 +39,7 @@ async function main() {
   const storage = {
     readProformas: async () => structuredClone(documents),
     writeProforma: async invoice => { if (failStorage === "before") throw new Error("App unavailable"); const i = documents.findIndex(item => item.id === invoice.id); if (i < 0) documents.push(structuredClone(invoice)); else documents[i] = structuredClone(invoice); if (failStorage === "after") throw new Error("Response lost"); },
+    deleteProforma: async id => { documents = documents.filter(item => item.id !== id); },
     withProformaLock: async action => { if (locked) throw new Error("Concurrent save"); locked = true; try { return await action(); } finally { locked = false; } },
   };
   const services = createLoader({
@@ -158,6 +159,20 @@ async function main() {
   await review("review-0000004", 1, true, "SO1");
   assert.equal(syncCalls, syncBeforeNoTr + 1); assert.equal(mirrored.salesOrderNo, order.salesOrderNo);
   order.grandTotal = 201.6;
+
+  // Only drafts can be deleted, by whoever may edit them; issued and migrated records stay.
+  const doomed = await service.saveProforma({ ...input, id: "delete-0000001" }, actor);
+  await assert.rejects(service.deleteDraftProforma(doomed.id, 0), /changed/);
+  const syncBeforeDelete = syncCalls;
+  await service.deleteDraftProforma(doomed.id, doomed.version);
+  assert.equal(documents.some(item => item.id === doomed.id), false); assert.equal(syncCalls, syncBeforeDelete);
+  await assert.rejects(service.deleteDraftProforma(doomed.id, doomed.version), /not found/);
+  await assert.rejects(service.deleteDraftProforma(legacyIssued.id, legacyEdited.version, true), /Only drafts/);
+  const legacyDoomed = await service.saveProforma({ ...legacyInput, id: "delete-0000002" }, actor, true);
+  await assert.rejects(service.deleteDraftProforma(legacyDoomed.id, legacyDoomed.version), /Only admins/);
+  await service.deleteDraftProforma(legacyDoomed.id, legacyDoomed.version, true);
+  documents.push({ ...structuredClone(doomed), id: "delete-0000003", salesOrderId: "", importIssue: "REVIEW: unlinked" });
+  await assert.rejects(service.deleteDraftProforma("delete-0000003", doomed.version, true), /Migrated/);
 
   // Numbers typed straight into the source tracker are never reused.
   trackerHighest = 31;

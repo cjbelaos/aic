@@ -6,7 +6,7 @@ import type { SalesOrder } from "@/types/salesOrder";
 import type { SessionUser } from "@/types/user";
 import { assertWithinOrderTotal, defaultProformaItems, isLegacyProforma, priceProformaItems, ProformaError, proformaNumber, sequenceOf, sourceNumber } from "./domain";
 import { applyProformaLineRenames } from "@/lib/productRename/classify";
-import { readProformas, withProformaLock, writeProforma } from "./repository";
+import { deleteProforma, readProformas, withProformaLock, writeProforma } from "./repository";
 import { highestTrackerSequence, prepareProformaTrackerWrite } from "./tracker";
 
 export async function getProforma(id: string): Promise<ProformaInvoice> {
@@ -209,6 +209,17 @@ export async function changeProforma(id: string, action: string, expectedVersion
     } else throw new ProformaError("Invalid action.");
     invoice.version++; invoice.updatedAt = new Date().toISOString(); invoice.updatedBy = actor.userId;
     return saveMirrored(invoice, previous);
+  });
+}
+/** A draft has no number and was never copied to the tracker, so it can be removed outright. */
+export async function deleteDraftProforma(id: string, expectedVersion: number, isAdmin = false): Promise<void> {
+  return withProformaLock(async () => {
+    const invoice = await getProforma(id);
+    assertVersion(invoice, expectedVersion);
+    if (invoice.status !== "DRAFT") throw new ProformaError("Only drafts can be deleted. Cancel an issued proforma instead.");
+    if (!invoice.salesOrderId && invoice.importIssue) throw new ProformaError("Migrated proformas cannot be deleted.");
+    if (isLegacyProforma(invoice) && !isAdmin) throw new ProformaError(ADMIN_ONLY, 403);
+    await deleteProforma(id);
   });
 }
 export async function recordProformaFile(id: string, kind: "pdfLink" | "scanLink", link: string, version: number): Promise<ProformaInvoice> {

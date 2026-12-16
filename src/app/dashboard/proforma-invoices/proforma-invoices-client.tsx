@@ -91,6 +91,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
   const orderRequest = useRef(0);
   const [preview, setPreview] = useState<ProformaInvoice | null>(null);
   const [cancelTarget, setCancelTarget] = useState<ProformaInvoice | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProformaInvoice | null>(null);
   const [signatureUrls, setSignatureUrls] = useState<UserSignatureUrls>({});
   const printFrame = useRef<BusinessDocumentPrintHandle>(null);
   const scanInput = useRef<HTMLInputElement>(null);
@@ -241,6 +242,14 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
       setPreview(previous => previous?.id === updated.id ? updated : previous); setCancelTarget(null); await load();
     } catch (error) { toast.error(errorText(error)); } finally { setBusy(false); }
   }
+  async function deleteDraft(invoice: ProformaInvoice) {
+    setBusy(true);
+    try {
+      await request(`/${invoice.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedVersion: invoice.version }) });
+      toast.success("Draft deleted.");
+      setPreview(previous => previous?.id === invoice.id ? null : previous); setDeleteTarget(null); await load();
+    } catch (error) { toast.error(errorText(error)); setDeleteTarget(null); await load(); } finally { setBusy(false); }
+  }
   async function upload(invoice: ProformaInvoice, file: File, kind: "pdf" | "scan") {
     const body = new FormData(); body.set("file", file); body.set("kind", kind); body.set("version", String(invoice.version));
     const updated = await request<ProformaInvoice>(`/${invoice.id}/files`, { method: "POST", body });
@@ -302,6 +311,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
             {invoice.pdfLink && <DropdownMenuItem onClick={() => window.open(invoice.pdfLink, "_blank", "noopener")}><ExternalLink className="mr-2 h-4 w-4" />View saved PDF (opens in new tab)</DropdownMenuItem>}
             {invoice.status === "ISSUED" && <DropdownMenuItem disabled={busy} onClick={() => pickScan(invoice)}><Upload className="mr-2 h-4 w-4" />Upload scanned proforma</DropdownMenuItem>}
             {cancellable && <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => setCancelTarget(invoice)}><Ban className="mr-2 h-4 w-4" />Cancel proforma</DropdownMenuItem>}
+            {resume && <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => setDeleteTarget(invoice)}><Trash2 className="mr-2 h-4 w-4" />Delete draft</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>}
       </div>;
@@ -600,6 +610,19 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
         </div>
       </DialogContent>}
     </Dialog>
+
+    <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open && !busy) setDeleteTarget(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
+          <AlertDialogDescription>The draft for {deleteTarget?.companyName} ({money(deleteTarget?.totalAmount ?? 0)}) will be permanently deleted. This cannot be undone.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Keep draft</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={busy} onClick={event => { event.preventDefault(); if (deleteTarget) void deleteDraft(deleteTarget); }}>Delete draft</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
 
     <AlertDialog open={!!cancelTarget} onOpenChange={open => { if (!open && !busy) setCancelTarget(null); }}>
       <AlertDialogContent>
