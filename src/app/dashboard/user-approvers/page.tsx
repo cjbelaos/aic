@@ -79,7 +79,7 @@ export default function UserApproversPage() {
 
   const sameDeptUsers = useMemo(() => {
     if (form.departmentId === 0) return [];
-    return users.filter((u) => u.departmentId === form.departmentId);
+    return users.filter((u) => u.active && u.departmentId === form.departmentId);
   }, [users, form.departmentId]);
 
   // Executive positions (General Manager, CFO, COO, CEO) may approve for ANY
@@ -106,7 +106,7 @@ export default function UserApproversPage() {
       }
     }
     for (const u of users) {
-      if (executiveUserIds.has(u.userId) && !seen.has(u.userId)) {
+      if (u.active && executiveUserIds.has(u.userId) && !seen.has(u.userId)) {
         seen.add(u.userId);
         list.push(u);
       }
@@ -357,7 +357,7 @@ export default function UserApproversPage() {
                       <SelectValue placeholder="Select requester" />
                     </SelectTrigger>
                     <SelectContent>
-                      {users.map((u) => (
+                      {users.filter((u) => u.active).map((u) => (
                         <SelectItem key={u.userId} value={u.userId}>
                           {u.fullName || u.username}
                         </SelectItem>

@@ -67,7 +67,11 @@ export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  return parseSessionToken(token);
+  const user = parseSessionToken(token);
+  if (!user) return null;
+  // Imported here so the proxy, which only parses tokens, stays free of Sheets.
+  const { isUserDeactivated } = await import("@/lib/userSheets");
+  return (await isUserDeactivated(user.userId)) ? null : user;
 }
 
 export async function setSessionCookie(user: SessionUser): Promise<void> {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getBearerToken, verifyMobileToken } from "@/lib/jwt";
+import { isUserDeactivated } from "@/lib/userSheets";
 import {
   createFieldWorkLog,
   getFieldWorkLogsByUser,
@@ -128,7 +129,7 @@ export async function POST(request: Request) {
     }
 
     const payload = verifyMobileToken(token);
-    if (!payload) {
+    if (!payload || (await isUserDeactivated(payload.userId))) {
       return NextResponse.json(
         { error: "Invalid or expired token." },
         { status: 401 },
@@ -181,7 +182,7 @@ export async function GET(request: Request) {
     }
 
     const payload = verifyMobileToken(token);
-    if (!payload) {
+    if (!payload || (await isUserDeactivated(payload.userId))) {
       return NextResponse.json(
         { error: "Invalid or expired token." },
         { status: 401 },

@@ -30,6 +30,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!user.active) {
+      return NextResponse.json(
+        {
+          isSuccess: false,
+          errorMessages: ["This account is deactivated. Contact an administrator."],
+        },
+        { status: 403 },
+      );
+    }
+
     await updateLastLogin(user.userId);
 
     await setSessionCookie({

@@ -17,6 +17,8 @@ export interface User {
    * submissions auto-approve. Defaults to true (requires approval).
    */
   requiresApproval: boolean;
+  /** False once deactivated: the user can no longer sign in. */
+  active: boolean;
 }
 
 export interface PublicUser {
@@ -32,6 +34,7 @@ export interface PublicUser {
   lastLogin: string;
   signature?: string; // Drive file ID of uploaded e-Signature
   requiresApproval: boolean;
+  active: boolean;
 }
 
 export interface CreateUserInput {
@@ -58,6 +61,7 @@ export interface UpdateUserInput {
   positionId?: number;
   signature?: string;
   requiresApproval?: boolean;
+  active?: boolean;
 }
 
 export interface SessionUser {

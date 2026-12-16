@@ -11,8 +11,9 @@ import type {
 const USERS_SHEET = "Users";
 // A=userId, B=username, C=fullName, D=email, E=passwordHash, F=salt,
 // G=userRoleId, H=departmentId, I=positionId, J=createdAt, K=lastLogin,
-// L=signature, M=requiresApproval (YES/NO, empty ⇒ YES), N=contactNumber
-const USERS_RANGE = `${USERS_SHEET}!A2:N`;
+// L=signature, M=requiresApproval (YES/NO, empty ⇒ YES), N=contactNumber,
+// O=status (INACTIVE, empty ⇒ active)
+const USERS_RANGE = `${USERS_SHEET}!A2:O`;
 
 // ── Simple TTL Cache ──────────────────────────
 // getUsers()/getUserById()/getUserByUsername() are called on hot paths
@@ -93,11 +94,12 @@ function rowToUser(row: string[], rowNumber: number): User | null {
     signature: (row[11] || "").trim() || undefined, // L
     requiresApproval: parseRequiresApproval(row[12] || ""), // M
     contactNumber: (row[13] || "").trim(), // N
+    active: (row[14] || "").trim().toUpperCase() !== "INACTIVE", // O
   };
 }
 
 /**
- * Maps user objects to sheet row data (14 columns, A-N).
+ * Maps user objects to sheet row data (15 columns, A-O).
  */
 function userToRow(user: User): string[] {
   return [
@@ -115,6 +117,7 @@ function userToRow(user: User): string[] {
     user.signature || "", // L
     user.requiresApproval ? "YES" : "NO", // M
     user.contactNumber || "", // N
+    user.active ? "" : "INACTIVE", // O
   ];
 }
 
@@ -132,6 +135,7 @@ export function toPublicUser(user: User): PublicUser {
     lastLogin: user.lastLogin,
     signature: user.signature,
     requiresApproval: user.requiresApproval,
+    active: user.active,
   };
 }
 
@@ -230,12 +234,13 @@ export async function addUser(input: CreateUserInput): Promise<PublicUser> {
     createdAt: new Date().toISOString().replace("T", " ").slice(0, 19),
     lastLogin: "",
     requiresApproval: input.requiresApproval ?? true,
+    active: true,
   };
 
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.append({
     spreadsheetId,
-    range: `${USERS_SHEET}!A:N`,
+    range: `${USERS_SHEET}!A:O`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(user)] },
   });
@@ -311,12 +316,13 @@ export async function updateUser(
       updatedData.requiresApproval !== undefined
         ? updatedData.requiresApproval
         : current.requiresApproval,
+    active: updatedData.active ?? current.active,
   };
 
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.update({
     spreadsheetId,
-    range: `${USERS_SHEET}!A${rowNumber}:N${rowNumber}`,
+    range: `${USERS_SHEET}!A${rowNumber}:O${rowNumber}`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(updated)] },
   });
@@ -325,43 +331,16 @@ export async function updateUser(
   return toPublicUser(updated);
 }
 
-export async function deleteUser(id: string): Promise<void> {
-  const spreadsheetId = await getUsersSpreadsheetId();
-  const rowNumber = await getRowByUuid(id);
-
-  const sheets = await getSheetsClient();
-  const spreadsheet = await sheets.spreadsheets.get({
-    spreadsheetId,
-  });
-
-  const sheet = spreadsheet.data.sheets?.find(
-    (entry) => entry.properties?.title === USERS_SHEET,
-  );
-  const sheetId = sheet?.properties?.sheetId;
-
-  if (sheetId === undefined) {
-    throw new Error(`Sheet "${USERS_SHEET}" not found.`);
+/**
+ * True only for a user marked inactive. A failed read counts as active, so a
+ * Sheets outage or quota error does not sign everyone out.
+ */
+export async function isUserDeactivated(userId: string): Promise<boolean> {
+  try {
+    return (await getUserById(userId))?.active === false;
+  } catch {
+    return false;
   }
-
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId,
-    requestBody: {
-      requests: [
-        {
-          deleteDimension: {
-            range: {
-              sheetId,
-              dimension: "ROWS",
-              startIndex: rowNumber - 1,
-              endIndex: rowNumber,
-            },
-          },
-        },
-      ],
-    },
-  });
-
-  invalidateUsersCache();
 }
 
 export async function updateLastLogin(id: string): Promise<void> {
