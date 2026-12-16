@@ -99,6 +99,11 @@ assert.equal(period(['PMS NOVEMBER 2026, DECEMBER 2026, JANUARY 2027']), 'NOV 20
 // A comma before an unrelated month does not stretch the period.
 assert.equal(period(['PMS AUGUST 2026, MARCH FILTER INCLUDED']), 'AUG 2026');
 
+// The verb "may" after a month does not stretch the period.
+assert.equal(period(['PMS FOR OCTOBER 2026 AND MAY REQUIRE PARTS']), 'OCT 2026');
+assert.equal(period(['PMS FOR JUNE 2026 - MAY BE EXTENDED']), 'JUN 2026');
+assert.equal(period(['PMS APRIL-MAY'], { mm: '05', yyyy: '2026' }), 'APR-MAY 2026');
+
 // Drive links.
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/file/d/abc_DEF-123/view'), 'abc_DEF-123');
 assert.equal(n.driveFileIdFromLink('https://drive.google.com/open?id=xyz789'), 'xyz789');

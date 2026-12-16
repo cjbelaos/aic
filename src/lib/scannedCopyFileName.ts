@@ -71,6 +71,8 @@ function span(text: string, first: RegExpExecArray): Named[] {
   for (let next = NEXT.exec(text); next; next = NEXT.exec(text)) {
     const [, separator, token, year] = next;
     const previous = months[months.length - 1];
+    // The verb "may" ("and may require parts") is followed by a word; only "to May" overrides that.
+    if (token === "MAY" && !year && separator.trim() !== "TO" && /^\s+[A-Z]/.test(text.slice(NEXT.lastIndex))) break;
     // After a year, a bare comma only continues the list with the following month.
     if (separator.trim() === "," && previous.year && monthOf(token) !== (previous.month + 1) % 12) break;
     months.push({ month: monthOf(token), year });
