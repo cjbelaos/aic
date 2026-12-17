@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogOut, User, ChevronDown, PenLine, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { LogOut, UserRound, ChevronDown, PenLine, Loader2 } from "lucide-react";
+import { UserAvatar } from "@/components/user-avatar";
+import { ACCOUNT_UPDATED_EVENT } from "@/lib/accountEvents";
 import { Button } from "@/components/ui/button";
 import authService from "@/lib/services/auth.service";
 import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
@@ -12,6 +15,7 @@ import { toast } from "sonner";
 interface StoredUser {
   fullName?: string;
   userName?: string;
+  avatar?: string | null;
   userRoleId?: number;
   departmentId?: number | null;
   isSuperAdmin?: boolean;
@@ -26,15 +30,22 @@ export function UserMenu() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem("auth:user");
-      if (raw) {
-        const parsed = JSON.parse(raw) as StoredUser;
-        setUser(parsed);
+    function readStoredUser() {
+      try {
+        const raw = window.localStorage.getItem("auth:user");
+        if (raw) setUser(JSON.parse(raw) as StoredUser);
+      } catch {
+        // ignore parse errors
       }
-    } catch {
-      // ignore parse errors
     }
+    readStoredUser();
+    // The sign-in guard fills in the name and picture a moment after load; a profile edit changes them.
+    window.addEventListener(ACCOUNT_UPDATED_EVENT, readStoredUser);
+    window.addEventListener("storage", readStoredUser);
+    return () => {
+      window.removeEventListener(ACCOUNT_UPDATED_EVENT, readStoredUser);
+      window.removeEventListener("storage", readStoredUser);
+    };
   }, []);
 
   useEffect(() => {
@@ -98,22 +109,20 @@ export function UserMenu() {
   };
 
   const displayName = user.fullName || user.userName || "User";
-  const initial = displayName.charAt(0).toUpperCase();
   const viewOnly = user.userRoleId === ACCOUNTING_ROLE_ID && !user.isSuperAdmin;
 
   return (
     <div ref={menuRef} className="relative">
       <Button
+        type="button"
         variant="ghost"
-        className="flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium"
+        className="flex h-9 md:h-8 items-center gap-2 rounded-md px-3 text-sm font-medium"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="true"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold uppercase text-white">
-          {initial}
-        </span>
-        <span className="hidden sm:block">{displayName}</span>
+        <UserAvatar name={displayName} avatar={user.avatar} size={24} />
+        <span className="hidden max-w-40 truncate sm:block">{displayName}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-200 ${
             open ? "rotate-180" : ""
@@ -127,7 +136,7 @@ export function UserMenu() {
           role="menu"
         >
           <div className="flex items-center gap-2 rounded-sm px-3 py-2">
-            <User className="h-4 w-4 text-muted-foreground" />
+            <UserAvatar name={displayName} avatar={user.avatar} size={32} />
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{displayName}</p>
               {(user.userRoleId || user.isSuperAdmin) && (
@@ -145,6 +154,16 @@ export function UserMenu() {
           </div>
 
           <div className="my-1 h-px bg-border" />
+
+          <Link
+            href="/dashboard/account"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
+          >
+            <UserRound className="h-4 w-4" />
+            My account
+          </Link>
 
           {!viewOnly && (
             <>

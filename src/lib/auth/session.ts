@@ -70,8 +70,19 @@ export async function getSession(): Promise<SessionUser | null> {
   const user = parseSessionToken(token);
   if (!user) return null;
   // Imported here so the proxy, which only parses tokens, stays free of Sheets.
-  const { isUserDeactivated } = await import("@/lib/userSheets");
-  return (await isUserDeactivated(user.userId)) ? null : user;
+  const { getUserById } = await import("@/lib/userSheets");
+  const { passwordFingerprint } = await import("@/lib/password");
+  let record;
+  try {
+    record = await getUserById(user.userId);
+  } catch {
+    return user; // a Sheets outage or quota error must not sign everyone out
+  }
+  if (record?.active === false) return null;
+  // A session issued before the password last changed is no longer valid. Sessions that predate
+  // this field (no pwv) stay valid until they expire.
+  if (record && user.pwv && user.pwv !== passwordFingerprint(record.passwordHash, record.salt)) return null;
+  return user;
 }
 
 export async function setSessionCookie(user: SessionUser): Promise<void> {

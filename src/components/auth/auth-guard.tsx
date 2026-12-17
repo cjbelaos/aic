@@ -19,6 +19,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
             JSON.stringify({
               userId: res.result?.userId ?? "",
               userName: res.result?.userName ?? "",
+              fullName: res.result?.fullName ?? "",
+              avatar: res.result?.avatar ?? null,
               userRoleId: res.result?.userRoleId ?? 2,
               departmentId: res.result?.departmentId ?? null,
               positionId: res.result?.positionId ?? null,
@@ -30,8 +32,10 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
           router.replace("/");
         }
       })
-      .catch(() => {
-        router.replace("/");
+      .catch((error: unknown) => {
+        // Only a real "not signed in" answer sends the user to the login page; a network or Sheets hiccup should not.
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 401 || status === 403) router.replace("/");
       });
   }, [router]);
 

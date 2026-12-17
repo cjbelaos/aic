@@ -15,6 +15,8 @@ const allowed = [
   ["GET", "/api/service-invoices"], ["GET", "/api/service-invoices/1801"],
   ["GET", "/api/sales-invoices"], ["GET", "/api/sales-invoices/55"],
   ["POST", "/api/auth/login"], ["POST", "/api/auth/logout"],
+  ["GET", "/dashboard/account"], ["GET", "/api/account"], ["PATCH", "/api/account"],
+  ["POST", "/api/account/password"], ["POST", "/api/account/avatar"], ["DELETE", "/api/account/avatar"],
 ];
 const blocked = [
   ["POST", "/api/service-invoices"], ["PUT", "/api/service-invoices/1801"],
@@ -25,6 +27,7 @@ const blocked = [
   ["POST", "/api/users"], ["GET", "/api/users/some-id"], ["POST", "/api/companies"],
   ["DELETE", "/api/companies/x.png"], ["POST", "/api/collections/history"],
   ["GET", "/api/purchase-orders"], ["GET", "/api/a-route-added-later"],
+  ["DELETE", "/api/account"], ["PUT", "/api/account"], ["GET", "/api/account/password"],
   ["GET", "/dashboard"], ["GET", "/dashboard/users"], ["POST", "/dashboard/service-invoices"],
 ];
 for (const [m, p] of allowed) assert.equal(ok(m, p), true, `${m} ${p} should be allowed`);

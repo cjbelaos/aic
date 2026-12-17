@@ -12,8 +12,8 @@ const USERS_SHEET = "Users";
 // A=userId, B=username, C=fullName, D=email, E=passwordHash, F=salt,
 // G=userRoleId, H=departmentId, I=positionId, J=createdAt, K=lastLogin,
 // L=signature, M=requiresApproval (YES/NO, empty ⇒ YES), N=contactNumber,
-// O=status (INACTIVE, empty ⇒ active)
-const USERS_RANGE = `${USERS_SHEET}!A2:O`;
+// O=status (INACTIVE, empty ⇒ active), P=avatar (Drive file ID of the profile picture)
+const USERS_RANGE = `${USERS_SHEET}!A2:P`;
 
 // ── Simple TTL Cache ──────────────────────────
 // getUsers()/getUserById()/getUserByUsername() are called on hot paths
@@ -95,11 +95,12 @@ function rowToUser(row: string[], rowNumber: number): User | null {
     requiresApproval: parseRequiresApproval(row[12] || ""), // M
     contactNumber: (row[13] || "").trim(), // N
     active: (row[14] || "").trim().toUpperCase() !== "INACTIVE", // O
+    avatar: (row[15] || "").trim() || undefined, // P
   };
 }
 
 /**
- * Maps user objects to sheet row data (15 columns, A-O).
+ * Maps user objects to sheet row data (16 columns, A-P).
  */
 function userToRow(user: User): string[] {
   return [
@@ -118,6 +119,7 @@ function userToRow(user: User): string[] {
     user.requiresApproval ? "YES" : "NO", // M
     user.contactNumber || "", // N
     user.active ? "" : "INACTIVE", // O
+    user.avatar || "", // P
   ];
 }
 
@@ -134,6 +136,7 @@ export function toPublicUser(user: User): PublicUser {
     createdAt: user.createdAt,
     lastLogin: user.lastLogin,
     signature: user.signature,
+    avatar: user.avatar,
     requiresApproval: user.requiresApproval,
     active: user.active,
   };
@@ -159,8 +162,8 @@ async function getRowByUuid(uuid: string): Promise<number> {
   throw new Error(`User not found with ID: ${uuid}`);
 }
 
-async function fetchUserRows(): Promise<{ users: User[]; rows: string[][] }> {
-  const cached = getCachedUsers();
+async function fetchUserRows(fresh = false): Promise<{ users: User[]; rows: string[][] }> {
+  const cached = fresh ? undefined : getCachedUsers();
   if (cached) return cached;
 
   const spreadsheetId = await getUsersSpreadsheetId();
@@ -192,6 +195,12 @@ export async function getUserByUsername(
   return (
     users.find((user) => user.username.toLowerCase() === normalized) ?? null
   );
+}
+
+/** Reads the Users sheet directly, skipping the 10 second cache. Use before writing a row back, so a stale copy is never merged over a newer edit. */
+export async function getUserByIdFresh(id: string): Promise<User | null> {
+  const { users } = await fetchUserRows(true);
+  return users.find((user) => user.userId === id) ?? null;
 }
 
 export async function getUserById(id: string): Promise<User | null> {
@@ -240,7 +249,7 @@ export async function addUser(input: CreateUserInput): Promise<PublicUser> {
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.append({
     spreadsheetId,
-    range: `${USERS_SHEET}!A:O`,
+    range: `${USERS_SHEET}!A:P`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(user)] },
   });
@@ -256,7 +265,7 @@ export async function updateUser(
   const spreadsheetId = await getUsersSpreadsheetId();
 
   const rowNumber = await getRowByUuid(id);
-  const current = await getUserById(id);
+  const current = await getUserByIdFresh(id);
   if (!current) {
     throw new Error("User not found.");
   }
@@ -312,6 +321,7 @@ export async function updateUser(
       updatedData.signature !== undefined
         ? updatedData.signature
         : current.signature,
+    avatar: updatedData.avatar !== undefined ? updatedData.avatar || undefined : current.avatar,
     requiresApproval:
       updatedData.requiresApproval !== undefined
         ? updatedData.requiresApproval
@@ -322,7 +332,7 @@ export async function updateUser(
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.update({
     spreadsheetId,
-    range: `${USERS_SHEET}!A${rowNumber}:O${rowNumber}`,
+    range: `${USERS_SHEET}!A${rowNumber}:P${rowNumber}`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(updated)] },
   });

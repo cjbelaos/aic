@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyPassword } from "@/lib/password";
+import { passwordFingerprint, verifyPassword } from "@/lib/password";
 import { getUserByUsername, updateLastLogin } from "@/lib/userSheets";
 import { setSessionCookie } from "@/lib/auth/session";
 import { isSuperAdminUserId } from "@/lib/auth/superAdmin";
@@ -51,6 +51,7 @@ export async function POST(request: Request) {
       departmentId: user.departmentId,
       positionId: user.positionId,
       fullName: user.fullName,
+      pwv: passwordFingerprint(user.passwordHash, user.salt),
     });
 
     return NextResponse.json({
