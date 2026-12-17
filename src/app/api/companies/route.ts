@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     };
     const { contacts, ...companyPayload } = body;
 
-    const created = await addCompany(companyPayload);
+    const created = await addCompany(companyPayload, session.userId);
 
     // Create contacts if provided, linking them to the new companyId
     if (contacts && contacts.length > 0) {

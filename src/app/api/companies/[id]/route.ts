@@ -37,7 +37,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
       id,
     };
 
-    const updatedCompany = await updateCompanyInSheets(updatePayload);
+    const updatedCompany = await updateCompanyInSheets(updatePayload, session.userId);
 
     // Propagate only the company NAME to the linked LocationAddresses row —
     // Address/Latitude/Longitude on the location are never overwritten.

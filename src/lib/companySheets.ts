@@ -7,7 +7,7 @@ import {
 } from "@/types/company";
 
 const COMPANIES_SHEET = "Companies";
-const COMPANIES_RANGE = `${COMPANIES_SHEET}!A2:I`; // A:companyId, B:companyType, C:companyName, D:tin, E:address, F:latitude, G:longitude, H:status
+const COMPANIES_RANGE = `${COMPANIES_SHEET}!A2:M`; // A:companyId, B:companyType, C:companyName, D:tin, E:address, F:latitude, G:longitude, H:status, I:billingCompanyId, J:createdBy, K:createdAt, L:updatedBy, M:updatedAt
 
 function getRowFromId(id: string): number {
   const rowStr = id.replace("comp_", "");
@@ -80,6 +80,10 @@ export async function getCompanies(): Promise<Company[]> {
             longitude: row[6] ? parseFloat(row[6]) : undefined,
             status: parseStatus(row[7]),
             billingCompanyId: String(row[8] || "").trim() || undefined,
+            createdBy: String(row[9] || "").trim() || undefined,
+            createdAt: String(row[10] || "").trim() || undefined,
+            updatedBy: String(row[11] || "").trim() || undefined,
+            updatedAt: String(row[12] || "").trim() || undefined,
           };
         })
         // Hide stale/blank rows (e.g. leftover rows containing only an ID and no
@@ -121,14 +125,25 @@ async function ensureBillingColumn(sheets: Awaited<ReturnType<typeof getSheetsCl
   if (!value) await sheets.spreadsheets.values.update({ spreadsheetId, range: "Companies!I1", valueInputOption: "RAW", requestBody: { values: [["BillingCompanyId"]] } });
 }
 
+async function ensureAuditColumns(sheets: Awaited<ReturnType<typeof getSheetsClient>>, spreadsheetId: string) {
+  const header = await sheets.spreadsheets.values.get({ spreadsheetId, range: "Companies!J1:M1" });
+  const current = (header.data.values?.[0] || []).map(v => String(v || ""));
+  const wanted = ["CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"];
+  if (current.some((v, i) => v && v !== wanted[i])) throw new Error("Companies columns J:M are already in use.");
+  if (current.length < wanted.length || current.some(v => !v)) await sheets.spreadsheets.values.update({ spreadsheetId, range: "Companies!J1:M1", valueInputOption: "RAW", requestBody: { values: [wanted] } });
+}
+
 export async function addCompany(
   payload: CreateCompanyPayload,
+  actor: string,
 ): Promise<Company> {
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
     await validateBillingCompany(payload.billingCompanyId, payload.companyId);
     await ensureBillingColumn(sheets, spreadsheetId);
+    await ensureAuditColumns(sheets, spreadsheetId);
+    const now = new Date().toISOString();
 
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -159,7 +174,7 @@ export async function addCompany(
         existingType === payload.companyType ? existingType : "Both";
 
       const rowNumber = matchIndex + 2; // +2 because row 1 is header
-      const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:I${rowNumber}`;
+      const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:M${rowNumber}`;
       const updatedValues = [
         existingRow[0] || "", // keep existing CompanyId
         mergedType,
@@ -173,8 +188,11 @@ export async function addCompany(
           ? String(payload.longitude)
           : existingRow[6] || "",
         payload.status === "active" ? "Active" : existingRow[7] || "Active",
-      payload.billingCompanyId ?? existingRow[8] ?? "",
         payload.billingCompanyId ?? existingRow[8] ?? "",
+        existingRow[9] || "",
+        existingRow[10] || "",
+        actor,
+        now,
       ];
 
       await sheets.spreadsheets.values.update({
@@ -200,6 +218,10 @@ export async function addCompany(
           : undefined,
         status: parseStatus(updatedValues[7]),
         billingCompanyId: updatedValues[8] || undefined,
+        createdBy: updatedValues[9] || undefined,
+        createdAt: updatedValues[10] || undefined,
+        updatedBy: actor,
+        updatedAt: now,
       };
     }
 
@@ -224,6 +246,10 @@ export async function addCompany(
         : "",
       payload.status === "active" ? "Active" : "Inactive",
       payload.billingCompanyId || "",
+      actor,
+      now,
+      actor,
+      now,
     ];
 
     await sheets.spreadsheets.values.append({
@@ -247,6 +273,10 @@ export async function addCompany(
       longitude: payload.longitude,
       status: payload.status,
       billingCompanyId: payload.billingCompanyId,
+      createdBy: actor,
+      createdAt: now,
+      updatedBy: actor,
+      updatedAt: now,
     };
   } catch (error) {
     console.error(`Failed to create company row in Google Sheets:`, error);
@@ -256,15 +286,18 @@ export async function addCompany(
 
 export async function updateCompanyInSheets(
   payload: UpdateCompanyPayload,
+  actor: string,
 ): Promise<Company> {
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
     await validateBillingCompany(payload.billingCompanyId, payload.companyId);
     await ensureBillingColumn(sheets, spreadsheetId);
+    await ensureAuditColumns(sheets, spreadsheetId);
+    const now = new Date().toISOString();
 
     const rowNumber = getRowFromId(payload.id);
-    const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:I${rowNumber}`;
+    const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:M${rowNumber}`;
 
     const currentDataResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -329,6 +362,10 @@ export async function updateCompanyInSheets(
           : "Inactive"
         : existingRow[7] || "Active",
       payload.billingCompanyId ?? existingRow[8] ?? "",
+      existingRow[9] || "",
+      existingRow[10] || "",
+      actor,
+      now,
     ];
 
     await sheets.spreadsheets.values.update({
@@ -353,7 +390,11 @@ export async function updateCompanyInSheets(
         ? parseFloat(updatedValues[6])
         : undefined,
       status: parseStatus(updatedValues[7]),
-        billingCompanyId: updatedValues[8] || undefined,
+      billingCompanyId: updatedValues[8] || undefined,
+      createdBy: updatedValues[9] || undefined,
+      createdAt: updatedValues[10] || undefined,
+      updatedBy: actor,
+      updatedAt: now,
     };
   } catch (error) {
     console.error(
