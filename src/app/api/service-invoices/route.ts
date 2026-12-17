@@ -10,15 +10,19 @@ import { CreateServiceInvoicePayload } from "@/types/serviceInvoice";
 import { getUserById } from "@/lib/userSheets";
 import { readInvoiceCategoryLookup } from "@/lib/invoiceCategoryLookup";
 import { categoryForInvoice } from "@/lib/serviceInvoiceFilters";
+import { withSharedReads } from "@/lib/googleSheets";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET() {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
 
   try {
-    const invoices = await getServiceInvoices();
+    const invoices = await withSharedReads(() => getServiceInvoices());
     if (!invoices.length) return NextResponse.json([], { status: 200 });
-    const { categories, deliveryLinks } = await readInvoiceCategoryLookup(invoices.some((invoice) => invoice.drNumber != null));
+    const { categories, deliveryLinks } = await withSharedReads(() => readInvoiceCategoryLookup(invoices.some((invoice) => invoice.drNumber != null)));
     return NextResponse.json(invoices.map((invoice) => {
       const automatic = categoryForInvoice({ ...invoice, manualCategories: undefined }, categories, deliveryLinks);
       const category = categoryForInvoice(invoice, categories, deliveryLinks);

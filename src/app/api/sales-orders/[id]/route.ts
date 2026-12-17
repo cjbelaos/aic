@@ -11,14 +11,18 @@ import { syncSalesOrderServiceInvoiceReferences } from "@/lib/serviceInvoiceShee
 import { getProducts } from "@/lib/productSheets";
 import { getProductCategories, getProductUnits } from "@/lib/productReferenceSheets";
 import { bindNewCatalogLines } from "@/lib/salesOrders/catalogBinding";
+import { withSharedReads } from "@/lib/googleSheets";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireSalesPermission("so.view");
   if (auth.response) return auth.response;
   try {
     const { id } = await params;
-    const detail = await getOrderDetail(id);
-    const users = await getUsers();
+    const detail = await withSharedReads(() => getOrderDetail(id));
+    const users = await withSharedReads(() => getUsers());
     const fullNameByUserId = new Map(users.map((user) => [user.userId, user.fullName]));
     return NextResponse.json(
       {

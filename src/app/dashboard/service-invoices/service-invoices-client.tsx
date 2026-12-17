@@ -88,6 +88,7 @@ import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
 import { BulkScanUploadDialog } from "@/components/bulk-scan-upload-dialog";
 
 import companyService from "@/lib/services/company.service";
+import { reuseFor } from "@/lib/reuseFor";
 import { isAdvancePmsItem, pmsContractForDelivery, pmsInvoiceItem, type InvoiceBillingMode } from "@/lib/serviceInvoiceBilling";
 import { pmsCycleAnchor } from "@/lib/contractBillingPeriod";
 import { effectiveContractStatus } from "@/lib/contractStatus";
@@ -384,6 +385,22 @@ export default function ServiceInvoicesClient({
   const [drOptionsFailed, setDrOptionsFailed] = useState(false);
   const [soOptionsFailed, setSoOptionsFailed] = useState(false);
   const [optionsReload, setOptionsReload] = useState(0);
+  const [companiesFailed, setCompaniesFailed] = useState(false);
+  /** The invoice being prepared from a DR: the form is open but not yet filled in. */
+  const [prefillState, setPrefillState] = useState<"idle" | "loading" | "failed">("idle");
+  const prefillKey = isSales ? "salesInvoicePrefill" : "siPrefill";
+  // The effects below all need the same lists; each is fetched once and shared.
+  // A failed fetch rejects, so it is never mistaken for an empty list.
+  const [lists] = useState(() => ({
+    drs: reuseFor(() => deliveryService.getAll({ throwOnError: true }), 10_000),
+    companies: reuseFor(() => companyService.getAll({ throwOnError: true }), 10_000),
+    contracts: reuseFor(() => contractService.getAll(), 10_000),
+    releases: reuseFor(async (): Promise<ContractRelease[]> => {
+      const response = await fetch("/api/contract-releases");
+      if (!response.ok) throw new Error("Failed to load contract releases.");
+      return response.json();
+    }, 10_000),
+  }));
   /** Edit dialog: inline errors after a failed save, plus a discard guard. */
   const [editShowErrors, setEditShowErrors] = useState(false);
   const [editDiscardOpen, setEditDiscardOpen] = useState(false);
@@ -451,6 +468,12 @@ export default function ServiceInvoicesClient({
   >([]);
   const [deliveryUsersLoading, setDeliveryUsersLoading] = useState(true);
   const [deliveryUsersError, setDeliveryUsersError] = useState("");
+  const retryLoads = () => {
+    Object.values(lists).forEach((list) => list.clear());
+    setDeliveryUsersError("");
+    setDeliveryUsersLoading(true);
+    setOptionsReload((n) => n + 1);
+  };
 
   /* Invoice details modal */
   const [viewSi, setViewSi] = useState<ServiceInvoiceResponse | null>(null);
@@ -593,47 +616,54 @@ export default function ServiceInvoicesClient({
 
   useEffect(() => {
     if (viewOnly) return;
-    deliveryService
-      .getAll()
+    lists.drs
+      .get()
       .then((allDrs) => { setDrOptions(billableDrOptions(allDrs)); setDrOptionsFailed(false); })
       .catch(() => { setDrOptions([]); setDrOptionsFailed(true); });
-  }, [viewOnly, optionsReload]);
+  }, [viewOnly, optionsReload, lists]);
 
   /* Read DR prefill from sessionStorage (set by DR preview modal "Create SI" button) */
   useEffect(() => {
     if (viewOnly) return;
+    let active = true;
     (async () => {
       try {
-        const raw = sessionStorage.getItem(isSales ? "salesInvoicePrefill" : "siPrefill");
+        const raw = sessionStorage.getItem(prefillKey);
         if (!raw) return;
         const prefill = JSON.parse(raw);
         if (!prefill.drNumber) return;
 
-        // Load companies directly so they're guaranteed available for matching
-        const allCos = await companyService.getAll();
+        // Open at once with the DR linked. It stays stored until everything has loaded,
+        // so Retry can finish the job and nothing is billed from a half-filled form.
+        setPrefillState("loading");
+        setLinkedDrNumber(String(prefill.drNumber));
+        setModalOpen(true);
+
+        const [allCos, allDrs] = await Promise.all([lists.companies.get(), lists.drs.get()]);
+        // Cancelling the form removes the stored DR.
+        if (!active || !sessionStorage.getItem(prefillKey)) return;
         const customers = allCos.filter(
           (c: any) => c.companyType === "Customer" || c.companyType === "Both",
         );
-
-        // Load DR options synchronously so the Linked DR dropdown is populated
-        const allDrs = await deliveryService.getAll();
         setDrOptions(billableDrOptions(allDrs));
 
         const dr = allDrs.find(d => d.drNumber === Number(prefill.drNumber));
         if (dr && isNoChargeDelivery(dr)) {
-          sessionStorage.removeItem(isSales ? "salesInvoicePrefill" : "siPrefill");
+          sessionStorage.removeItem(prefillKey);
+          setPrefillState("idle");
+          setLinkedDrNumber("");
+          setModalOpen(false);
           toast.error("A no-charge DR can't be billed.");
           return;
         }
         const customer = customers.find(c => c.companyId === dr?.companyId) ||
           customers.find(c => c.companyName === prefill.companyName);
         if (customer && dr && !dr.salesOrderId) {
-          const [response, availableContracts] = await Promise.all([
-            fetch("/api/contract-releases"),
-            contractService.getAll(),
+          const [releases, availableContracts] = await Promise.all([
+            lists.releases.get(),
+            lists.contracts.get(),
           ]);
-          if (!response.ok) throw new Error("Failed to load contract releases.");
-          const releases: ContractRelease[] = await response.json();
+          if (!active || !sessionStorage.getItem(prefillKey)) return;
           const contract = pmsContractForDelivery(dr.drNumber, customer.companyId, releases, availableContracts);
           setContracts(availableContracts);
           if (!isSales && contract) {
@@ -646,17 +676,16 @@ export default function ServiceInvoicesClient({
             setLineItems([item]);
           }
         }
-        setLinkedDrNumber(String(prefill.drNumber));
         if (customer) setSelectedCustomer(customer.companyId);
 
-        // Only clear sessionStorage after the match attempt succeeds
-        sessionStorage.removeItem(isSales ? "salesInvoicePrefill" : "siPrefill");
-        setModalOpen(true);
+        sessionStorage.removeItem(prefillKey);
+        setPrefillState("idle");
       } catch {
-        toast.error("Failed to prepare the invoice from the delivery receipt. Please try again from the Delivery Receipt.");
+        if (active) setPrefillState("failed");
       }
     })();
-  }, [isSales, viewOnly]);
+    return () => { active = false; };
+  }, [isSales, viewOnly, prefillKey, lists, optionsReload]);
 
   /* Eligible application users for manual Service Invoice handover. */
   useEffect(() => {
@@ -678,20 +707,21 @@ export default function ServiceInvoicesClient({
         ),
       )
       .finally(() => setDeliveryUsersLoading(false));
-  }, [viewOnly]);
+  }, [viewOnly, optionsReload]);
 
   /* Load customers + current user for PreparedBy */
   useEffect(() => {
-    companyService
-      .getAll()
-      .then((all) =>
+    lists.companies
+      .get()
+      .then((all) => {
+        setCompaniesFailed(false);
         setCompanies(
           all.filter(
             (c) => c.companyType === "Customer" || c.companyType === "Both",
           ),
-        ),
-      )
-      .catch(() => toast.error("Failed to load customers."));
+        );
+      })
+      .catch(() => { setCompaniesFailed(true); toast.error("Failed to load customers."); });
     (async () => {
       try {
         const response = await fetch("/api/auth/me");
@@ -704,7 +734,7 @@ export default function ServiceInvoicesClient({
         setPreparedByFailed(true);
       }
     })();
-  }, [optionsReload]);
+  }, [optionsReload, lists]);
 
   /* Derived options */
   const customerOptions = useMemo(
@@ -720,7 +750,7 @@ export default function ServiceInvoicesClient({
   useEffect(() => {
     if (!modalOpen && !editTarget) return;
     let cancelled = false;
-    void Promise.all([deliveryService.getAll(), contractService.getAll()]).then(([drs, available]) => {
+    void Promise.all([lists.drs.get(), lists.contracts.get()]).then(([drs, available]) => {
       if (cancelled) return;
       setDrOptions(billableDrOptions(drs));
       setContracts(available);
@@ -729,7 +759,7 @@ export default function ServiceInvoicesClient({
       setDrOptionsFailed(false);
     }).catch(() => { setDrOptionsFailed(true); toast.error("Failed to load invoice billing options."); });
     return () => { cancelled = true; };
-  }, [modalOpen, editTarget, optionsReload]);
+  }, [modalOpen, editTarget, optionsReload, lists]);
 
   useEffect(() => {
     if (!isSales || !modalOpen || !linkedSalesOrderId) return;
@@ -760,7 +790,7 @@ export default function ServiceInvoicesClient({
     if (!editTarget?.replacesInvoiceNo || editTarget.status !== "draft" || editTarget.billingMode === "PMS_CONTRACT" || editTarget.contractId) return;
     let active = true;
     (async () => {
-      const dr = editTarget.drNumber ? (await deliveryService.getAll()).find(row => row.drNumber === editTarget.drNumber) : undefined;
+      const dr = editTarget.drNumber ? (await lists.drs.get()).find(row => row.drNumber === editTarget.drNumber) : undefined;
       const orderId = dr ? dr.salesOrderId : editTarget.salesOrderId;
       const order = orderId ? await salesOrderService.get(orderId) : undefined;
       if (!active) return;
@@ -768,7 +798,7 @@ export default function ServiceInvoicesClient({
       else if (order) setCorrectedCopySource({ label: order.order.salesOrderNo, items: salesOrderInvoiceItems(order.items) });
     })().catch(() => { /* The notice is advisory; the save still validates against the SO. */ });
     return () => { active = false; };
-  }, [editTarget, isSales]);
+  }, [editTarget, isSales, lists]);
 
   const loadingOrderItems = isSales && modalOpen && !!linkedSalesOrderId && loadedOrderItemsId !== linkedSalesOrderId;
   const loadingEditOrderItems = isSales && !!editTarget && !!editSalesOrderId && editSalesOrderId !== editTarget.salesOrderId && loadedEditOrderItemsId !== editSalesOrderId;
@@ -779,7 +809,7 @@ export default function ServiceInvoicesClient({
     if (!modalOpen || !companies.length || loadedDr.current === linkedDrNumber) return;
     let active = true;
     setDrLoading(true); setDrLoadError("");
-    deliveryService.getAll().then(async drs => {
+    lists.drs.get().then(async drs => {
       const dr = drs.find(d => d.drNumber === Number(linkedDrNumber));
       if (!dr) throw new Error("Delivery Receipt not found.");
       const branch = companies.find(c => c.companyId === dr.companyId);
@@ -796,15 +826,15 @@ export default function ServiceInvoicesClient({
     }).catch(error => { if (active) { setDrLoadError(error.message); toast.error(error.message); } })
       .finally(() => { if (active) setDrLoading(false); });
     return () => { active = false; };
-  }, [linkedDrNumber, companies, modalOpen, isSales, billingMode]);
+  }, [linkedDrNumber, companies, modalOpen, isSales, billingMode, lists, optionsReload]);
 
   /* A linked DR supplies references and its deliverer (shown read-only). For
      sales invoices the DR also owns the technician; a service invoice's
      Service Technician is always picked explicitly. */
   useEffect(() => {
     if (!linkedDrNumber) { setDrDeliveredByName(""); return; }
-    const selected = deliveryService
-      .getAll()
+    const selected = lists.drs
+      .get()
       .then((drs) =>
         drs.find((dr) => dr.drNumber === parseInt(linkedDrNumber, 10)),
       );
@@ -829,7 +859,7 @@ export default function ServiceInvoicesClient({
           setTechnicianName("");
         }
       });
-  }, [linkedDrNumber, isSales]);
+  }, [linkedDrNumber, isSales, lists, optionsReload]);
 
   useEffect(() => {
     if (!modalOpen && !editTarget) return;
@@ -875,8 +905,8 @@ export default function ServiceInvoicesClient({
 
   useEffect(() => {
     if (!editDrNumber) { setEditDrDeliveredByName(""); return; }
-    deliveryService
-      .getAll()
+    lists.drs
+      .get()
       .then((drs) =>
         drs.find((dr) => dr.drNumber === parseInt(editDrNumber, 10)),
       )
@@ -900,7 +930,7 @@ export default function ServiceInvoicesClient({
           setEditTechnicianName("");
         }
       });
-  }, [editDrNumber, isSales]);
+  }, [editDrNumber, isSales, lists, optionsReload]);
 
   useEffect(() => {
     if (
@@ -1547,7 +1577,12 @@ export default function ServiceInvoicesClient({
       ? createFormKey !== createBaseline.current
       : !!(selectedCustomer || lineItems.length || linkedDrNumber || linkedSalesOrderId || referenceMode || poNo || trNo || createCategories.length);
     if (createDirty) setDiscardOpen(true);
-    else setModalOpen(false);
+    else closeCreate();
+  };
+  const closeCreate = () => {
+    sessionStorage.removeItem(prefillKey);
+    setPrefillState("idle");
+    setModalOpen(false);
   };
   const applyCustomer = (customer: string) => {
     setSelectedCustomer(customer);
@@ -1612,6 +1647,16 @@ export default function ServiceInvoicesClient({
   const removeLineItem = (index: number) => {
     setLineItems((prev) => prev.filter((_, i) => i !== index));
   };
+
+  const createLoadFailures = [
+    (prefillState === "failed" || drLoadError) && "the Delivery Receipt details",
+    drOptionsFailed && "Delivery Receipts and contracts",
+    companiesFailed && "customers",
+    soOptionsFailed && "Sales Orders",
+    deliveryUsersError && "users",
+    preparedByFailed && "your name from your profile",
+  ].filter((what): what is string => !!what);
+  const createBlocked = createLoadFailures.length > 0 || prefillState !== "idle" || drLoading;
 
   const requestFinalize = () => {
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
@@ -2528,7 +2573,6 @@ export default function ServiceInvoicesClient({
                     triggerProps={{ "aria-labelledby": "lbl-dr-create" }}
                     placeholder="Select Delivery Receipt"
                   />
-                  {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
                 </div>
                 <div className="w-full space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2556,7 +2600,6 @@ export default function ServiceInvoicesClient({
                           : "Not needed for legacy SO / TR number"
                     }
                   />
-                  {soOptionsFailed && <LoadFailure what="Sales Orders" onRetry={() => setOptionsReload((n) => n + 1)} />}
                   <FieldError id="err-salesOrder" message={createErrors.salesOrder} />
                 </div>
               </div>
@@ -2789,7 +2832,6 @@ export default function ServiceInvoicesClient({
                     className="bg-muted"
                     placeholder="Auto-filled from your profile"
                   />
-                  {preparedByFailed && <LoadFailure what="your name from your profile" onRetry={() => setOptionsReload((n) => n + 1)} />}
                   <FieldError id="err-preparedBy" message={createErrors.preparedBy} />
                 </div>
                 {isSales && (
@@ -2830,15 +2872,20 @@ export default function ServiceInvoicesClient({
           </div>
 
           </div>
+          {createLoadFailures.length > 0 && (
+            <div className="border-t px-6 py-3">
+              <LoadFailure what={createLoadFailures.join(", ")} onRetry={retryLoads} />
+            </div>
+          )}
           <DialogFooter className="border-t px-6 py-4">
             <Button variant="outline" onClick={requestCloseCreate} disabled={drafting || printing}>
               Cancel
             </Button>
-            <Button variant="outline" onClick={handleSaveDraft} disabled={drafting || printing}>
+            <Button variant="outline" onClick={handleSaveDraft} disabled={drafting || printing || createBlocked}>
               {drafting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save as Draft
             </Button>
-            <Button onClick={requestFinalize} disabled={drafting || printing}>
+            <Button onClick={requestFinalize} disabled={drafting || printing || createBlocked}>
               {printing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
               Finalize Invoice
             </Button>
@@ -2853,7 +2900,7 @@ export default function ServiceInvoicesClient({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => { setDiscardOpen(false); setModalOpen(false); }}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { setDiscardOpen(false); closeCreate(); }}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2999,7 +3046,7 @@ export default function ServiceInvoicesClient({
                     if (value && value !== editDrNumber && !isSales && editTarget?.serviceContext) {
                       setEditDrLoading(true);
                       try {
-                        const dr = (await deliveryService.getAll()).find(row => row.drNumber === Number(value));
+                        const dr = (await lists.drs.get()).find(row => row.drNumber === Number(value));
                         if (!dr) throw new Error("Delivery Receipt not found.");
                         const branch = companies.find(company => company.companyId === dr.companyId);
                         const payerId = branch?.billingCompanyId || dr.companyId;
@@ -3024,7 +3071,7 @@ export default function ServiceInvoicesClient({
                   triggerProps={{ "aria-labelledby": "lbl-dr-edit" }}
                   placeholder="Select Delivery Receipt"
                 />
-                {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={() => setOptionsReload((n) => n + 1)} />}
+                {drOptionsFailed && <LoadFailure what="Delivery Receipts" onRetry={retryLoads} />}
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -3062,7 +3109,7 @@ export default function ServiceInvoicesClient({
                         : "Not needed for legacy SO / TR number"
                   }
                 />
-                {soOptionsFailed && <LoadFailure what="Sales Orders" onRetry={() => setOptionsReload((n) => n + 1)} />}
+                {soOptionsFailed && <LoadFailure what="Sales Orders" onRetry={retryLoads} />}
                 <FieldError id="err-edit-salesOrder" message={editErrors.salesOrder} />
               </div>
               </div>

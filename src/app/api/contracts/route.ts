@@ -5,12 +5,16 @@ import { getContracts, addContract } from "@/lib/contractSheets";
 import { getCustomers } from "@/lib/companySheets";
 import { CreateContractPayload } from "@/types/contract";
 import { ContractNoteError, validateContractNoteText } from "@/lib/contractNoteSheets";
+import { withSharedReads } from "@/lib/googleSheets";
 
 /**
  * GET /api/contracts
  * Fetches contract header entries.
  * Optional query parameter: ?companyId=COMP-0001
  */
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
@@ -19,7 +23,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const companyId = searchParams.get("companyId");
 
-    let contracts = await getContracts();
+    let contracts = await withSharedReads(() => getContracts());
 
     if (companyId) {
       contracts = contracts.filter(

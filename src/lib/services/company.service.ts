@@ -8,12 +8,14 @@ import {
 const API_BASE_URL = "/api/companies";
 
 const companyService = {
-  getAll: async (): Promise<Company[]> => {
+  getAll: async ({ throwOnError = false } = {}): Promise<Company[]> => {
     try {
       const response = await axios.get<Company[]>(API_BASE_URL);
-      return Array.isArray(response.data) ? response.data : [];
+      if (!Array.isArray(response.data)) throw new Error("Invalid company list.");
+      return response.data;
     } catch (error) {
       console.error("Failed to fetch companies in service layer:", error);
+      if (throwOnError) throw error;
       return [];
     }
   },

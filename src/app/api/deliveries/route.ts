@@ -6,7 +6,7 @@ import {
   getDeliveryReceipts,
   exportDeliveryReceiptFormPdf,
 } from "@/lib/deliverySheets";
-import { getDriveUploadClient, resolveDriveFolderPath, MONTH_NAMES, getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { getDriveUploadClient, resolveDriveFolderPath, MONTH_NAMES, getDatabaseSpreadsheetId, getSheetsClient, withSharedReads } from "@/lib/googleSheets";
 import { CreateDeliveryPayload } from "@/types/deliveryReceipt";
 import { getOrderDetail } from "@/lib/salesOrders/service";
 import { linkOrderProductLines, salesOrderDeliveryLineError } from "@/lib/deliverySalesOrderLines";
@@ -31,12 +31,15 @@ import type { ContractItem } from "@/types/contract";
 
 const DR_PARENT_FOLDER_ID = "1AuGCBFxa-wp-SdfYXf_YTgY7wgtYHILo";
 
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
+
 export async function GET() {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
 
   try {
-    const receipts = await getDeliveryReceipts();
+    const receipts = await withSharedReads(() => getDeliveryReceipts());
     return NextResponse.json(receipts, { status: 200 });
   } catch (error) {
     const message =

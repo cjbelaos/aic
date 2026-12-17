@@ -47,7 +47,7 @@ async function resolveReferences(options) {
     batchUpdate: async () => { writes += 1; return {}; },
   } } };
   const { resolveDeliveryReceiptReferences } = load("src/lib/deliverySheets.ts", {
-    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet", withSharedReads: (run) => run() },
     "@/lib/deliveryReference": load("src/lib/deliveryReference.ts", {}),
     "@/lib/salesOrders/service": { getOrderDetail: async () => ({ order: { customerPONo: "NEW-PO", salesOrderNo: "NEW-TR" } }) },
   });
@@ -68,7 +68,7 @@ async function persistPassedByDetailRoute(file, roleId) {
   } } };
   const { GET } = load(file, {
     "@/lib/auth/session": { requireAuthenticatedSession: async () => ({ userId: "u1", roleId }), isAdminUser: () => false, isViewOnlyUser: (user) => user.roleId === 3 },
-    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet", withSharedReads: (run) => run() },
     "@/lib/serviceInvoiceSheets": { resolvePreparedByPosition: async () => "" },
     "@/lib/salesInvoiceSheets": { resolvePreparedByPosition: async () => "" },
     // Stop the handler right after the call under test.

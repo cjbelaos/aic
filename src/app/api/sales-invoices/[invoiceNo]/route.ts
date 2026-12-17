@@ -12,13 +12,16 @@ import {
   UpdateServiceInvoicePayload,
   readServiceInvoiceItemValues,
 } from "@/lib/salesInvoiceSheets";
-import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
+import { getSheetsClient, getDatabaseSpreadsheetId, withSharedReads } from "@/lib/googleSheets";
 import { getCustomers } from "@/lib/companySheets";
 import { resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { getOrderDetail } from "@/lib/salesOrders/service";
 import { getUserById } from "@/lib/userSheets";
 
 const SERVICE_INVOICES_SHEET = "SalesInvoices";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET(
   _request: Request,
@@ -41,10 +44,10 @@ export async function GET(
     const spreadsheetId = await getDatabaseSpreadsheetId();
 
     // 1. Find invoice header row
-    const invRows = await sheets.spreadsheets.values.get({
+    const invRows = await withSharedReads(() => sheets.spreadsheets.values.get({
       spreadsheetId,
       range: `${SERVICE_INVOICES_SHEET}!A2:A`,
-    });
+    }));
     const rows = invRows.data.values || [];
     const invRowIdx = rows.findIndex(
       (row) => String(row[0] ?? "").trim() === normalized,
@@ -57,29 +60,29 @@ export async function GET(
     }
     const invRowNumber = invRowIdx + 2;
 
-    const invResponse = await sheets.spreadsheets.values.get({
+    const invResponse = await withSharedReads(() => sheets.spreadsheets.values.get({
       spreadsheetId,
       range: `${SERVICE_INVOICES_SHEET}!A${invRowNumber}:Z${invRowNumber}`,
-    });
+    }));
     const invRow = invResponse.data.values?.[0] || [];
     const date = String(invRow[1] ?? "").trim();
     const customerId = String(invRow[2] ?? "").trim();
     const storedPreparedBy = String(invRow[3] ?? "").trim();
     const createdBy = String(invRow[4] ?? "").trim();
     const preparedBy = createdBy
-      ? (await getUserById(createdBy))?.fullName?.trim() || storedPreparedBy
+      ? (await withSharedReads(() => getUserById(createdBy)))?.fullName?.trim() || storedPreparedBy
       : storedPreparedBy;
-    const preparedByPosition = await resolvePreparedByPosition(createdBy);
+    const preparedByPosition = await withSharedReads(() => resolvePreparedByPosition(createdBy));
     const linkedDrNumber = parseInt(String(invRow[11] ?? ""), 10);
     const directSalesOrderId = String(invRow[18] ?? "").trim();
     const references = Number.isFinite(linkedDrNumber)
       ? await resolveDeliveryReceiptReferences(linkedDrNumber, { persist: !isViewOnlyUser(session) })
       : directSalesOrderId && invRow[20] !== "TR_NUMBER"
-        ? await getOrderDetail(directSalesOrderId).then((detail) => ({ poNo: detail.order.customerPONo || "", trNo: detail.order.salesOrderNo || "" }))
+        ? await withSharedReads(() => getOrderDetail(directSalesOrderId)).then((detail) => ({ poNo: detail.order.customerPONo || "", trNo: detail.order.salesOrderNo || "" }))
         : { poNo: String(invRow[16] ?? "").trim(), trNo: String(invRow[17] ?? "").trim() };
 
     // 2. Fetch items
-    const allItemRows = await readServiceInvoiceItemValues(sheets, spreadsheetId);
+    const allItemRows = await withSharedReads(() => readServiceInvoiceItemValues(sheets, spreadsheetId));
     const items = allItemRows
       .filter(
         (row) => String(row[0] ?? "").trim() === normalized,
@@ -94,7 +97,7 @@ export async function GET(
       }));
 
     // 3. Fetch customer details
-    const customers = await getCustomers();
+    const customers = await withSharedReads(() => getCustomers());
     const company = customers.find(
       (c) => c.companyId === customerId || c.id === customerId,
     );
@@ -107,7 +110,7 @@ export async function GET(
     let discountData = invoiceDiscountSnapshot(metadata.discountData);
     hydrateInvoiceDiscount(items, discountData);
     if (["draft", "created"].includes(String(invRow[8])) && sourceId) {
-      const source = await getOrderDetail(String(sourceId));
+      const source = await withSharedReads(() => getOrderDetail(String(sourceId)));
       if (discountData?.sourceVersion !== source.order.version) discountData = resolveInvoiceDiscount(items, undefined, source, "sales");
       hydrateInvoiceDiscount(items, discountData);
     }

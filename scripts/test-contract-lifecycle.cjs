@@ -62,6 +62,7 @@ async function main() {
     "@/lib/contractNoteSheets": require("./proforma-runtime.cjs").createLoader({ "@/lib/googleSheets": {} })("src/lib/contractNoteSheets.ts"),
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@/lib/auth/session": { requireAuthenticatedSession: async () => ({}) },
+    "@/lib/googleSheets": { withSharedReads: run => run() },
     "@/lib/contractSheets": { addContract: async body => { writes++; added = body; return body; }, updateContractInSheets: async body => { writes++; saved = body; return body; } },
     "@/lib/companySheets": { getCustomers: async () => [{ companyId: "COMP-1" }] },
     "@/lib/contractBillingPeriod": load("src/lib/contractBillingPeriod.ts"),
