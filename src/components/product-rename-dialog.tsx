@@ -149,7 +149,7 @@ function RenameBody({ onClose, onDone }: Props) {
                   <span>→</span>
                   <span className="font-medium">{row.newName || "—"}</span>
                 </div>
-                {row.reason && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{row.reason}</p>}
+                {row.reason && <p className="mt-1 text-xs text-warning">{row.reason}</p>}
                 {row.status === "needs_stock_confirm" && (
                   <label className="mt-1 flex items-center gap-2 text-xs">
                     <Checkbox checked={confirmed.some((c) => c.toLowerCase() === row.row.code.trim().toLowerCase())} onCheckedChange={(value) => toggleConfirm(row.row.code.trim(), value === true)} />
@@ -165,13 +165,13 @@ function RenameBody({ onClose, onDone }: Props) {
               </li>
             ))}
           </ul>
-          {stale && <p className="text-xs text-amber-700 dark:text-amber-400">The list changed since the preview. Preview again before applying.</p>}
+          {stale && <p className="text-xs text-warning">The list changed since the preview. Preview again before applying.</p>}
         </div>
       )}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {failures.length > 0 && (
-        <div className="space-y-1 rounded-md border border-amber-500 p-3 text-sm">
+        <div className="space-y-1 rounded-md border border-warning/40 p-3 text-sm">
           <p className="font-medium">Some of the rename is not finished. Fix these, then press Preview and rename again with the same list:</p>
           <ul className="list-disc pl-5 text-xs">{failures.map((failure, index) => <li key={index}>{failure}</li>)}</ul>
         </div>

@@ -193,7 +193,7 @@ export default function FTISummaryReportPage() {
                     <p className="text-sm text-muted-foreground">
                       Total Toll (₱)
                     </p>
-                    <p className="text-2xl font-bold text-blue-600">
+                    <p className="text-2xl font-bold text-primary">
                       ₱{summary.totalToll.toFixed(2)}
                     </p>
                   </CardContent>
@@ -203,7 +203,7 @@ export default function FTISummaryReportPage() {
                     <p className="text-sm text-muted-foreground">
                       Total Misc (₱)
                     </p>
-                    <p className="text-2xl font-bold text-orange-600">
+                    <p className="text-2xl font-bold text-warning">
                       ₱{summary.totalMiscAmount.toFixed(2)}
                     </p>
                   </CardContent>
@@ -213,7 +213,7 @@ export default function FTISummaryReportPage() {
                     <p className="text-sm text-muted-foreground">
                       Total Fuel (₱)
                     </p>
-                    <p className="text-2xl font-bold text-green-600">
+                    <p className="text-2xl font-bold text-success">
                       ₱{summary.totalFuel.toFixed(2)}
                     </p>
                   </CardContent>
@@ -223,7 +223,7 @@ export default function FTISummaryReportPage() {
                     <p className="text-sm text-muted-foreground">
                       Total Distance (KM)
                     </p>
-                    <p className="text-2xl font-bold text-purple-600">
+                    <p className="text-2xl font-bold text-tint-sky-foreground">
                       {summary.totalKm.toFixed(2)} km
                     </p>
                   </CardContent>

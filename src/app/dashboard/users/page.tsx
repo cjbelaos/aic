@@ -127,7 +127,7 @@ export default function UsersPage() {
           </Button>
         ),
         cell: ({ row }) => (
-          <span className="font-medium text-gray-900 dark:text-gray-100">
+          <span className="font-medium text-foreground dark:text-foreground">
             {row.original.fullName || "—"}
             {!row.original.active && (
               <Badge variant="outline" className="ml-2">Inactive</Badge>
@@ -558,7 +558,7 @@ export default function UsersPage() {
                 <Button
                   onClick={handleSave}
                   disabled={saving}
-                  className="bg-blue-600 text-white hover:bg-blue-700"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {editTarget ? "Update" : "Create"}

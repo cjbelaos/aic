@@ -5,27 +5,27 @@ type LogoLoaderProps = {
   size?: number;
 };
 
-/** A shared, accessible progress indicator for indeterminate data loads. */
-export function LogoLoader({ label = "Loading…", size = 72 }: LogoLoaderProps) {
-  const logoSize = Math.round(size * 0.55);
+/**
+ * Shared progress indicator for indeterminate loads. The logo drop fills with clean water
+ * (reverse-osmosis idea); the animation lives in globals.css (.logo-loader-*).
+ */
+export function LogoLoader({ label = "Loading…", size = 56 }: LogoLoaderProps) {
+  const logo = (cls: string) => (
+    <Image src="/logo-loader.png" alt="" width={size} height={size} priority className={`absolute inset-0 size-full object-contain ${cls}`} />
+  );
 
   return (
-    <div role="status" aria-live="polite" className="inline-flex flex-col items-center gap-3">
-      <div
-        className="relative grid place-items-center rounded-full"
-        style={{ width: size, height: size }}
-      >
-        <div className="logo-loader-ring absolute inset-0 rounded-full" aria-hidden="true" />
-        <Image
-          src="/logo.png"
-          alt=""
-          width={logoSize}
-          height={logoSize}
-          className="relative object-contain"
-          priority
-        />
+    <div role="status" aria-live="polite" className="logo-loader inline-flex flex-col items-center gap-2">
+      <div className="relative" style={{ width: size, height: size, ["--s" as string]: size }} aria-hidden="true">
+        {logo("logo-loader-base")}
+        {logo("logo-loader-fill")}
+        <div className="logo-loader-fx">
+          {(size >= 32 ? [38, 50, 44] : []).map((left, i) => (
+            <span key={i} className="logo-loader-bubble" style={{ left: `${left}%`, animationDelay: `${i * 0.45}s` }} />
+          ))}
+        </div>
       </div>
-      <span className="text-sm text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
     </div>
   );
 }

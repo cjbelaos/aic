@@ -147,7 +147,7 @@ export default function ServiceReportDetailPage() {
               <CardContent>
                 <div className="flex flex-col gap-3">
                   {section.fields.map((pair) => (
-                    <div key={pair.key} className="rounded-md border border-input p-3">
+                    <div key={pair.key} className="rounded-md border border-border p-3">
                       <p className="text-sm font-medium">{pair.label}</p>
                       <dl className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div><dt className="text-xs text-muted-foreground">Before</dt><dd className="tabular-nums">{display(wt[pair.beforeKey])}</dd></div>
@@ -173,7 +173,7 @@ export default function ServiceReportDetailPage() {
               </dl>
               <div className="mt-5 flex flex-col gap-2">
                 {WATER_TREATMENT_EQUIPMENT_FIELDS.map((equipment) => (
-                  <div key={equipment.key} className="flex items-center justify-between gap-3 rounded-md border border-input px-3 py-2">
+                  <div key={equipment.key} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
                     <span className="text-sm">{equipment.label}</span>
                     <Badge variant={wt[equipment.key] === "DEFECTIVE" ? "destructive" : wt[equipment.key] === "WORKING" ? "default" : "outline"}>
                       {equipmentLabel(wt[equipment.key])}
@@ -224,7 +224,7 @@ export default function ServiceReportDetailPage() {
           {report.signatureDriveFileId ? (
             <div className="mt-4">
               <p className="text-xs font-semibold text-muted-foreground">Customer signature</p>
-              <div className="mt-1 overflow-hidden rounded-md border border-input bg-white p-2">
+              <div className="mt-1 overflow-hidden rounded-md border border-border bg-white p-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={SIGNATURE_PROXY + report.signatureDriveFileId} alt="Drawn customer signature" className="h-28 w-full object-contain" />
               </div>

@@ -24,9 +24,9 @@ interface Props {
 }
 
 const STATUS_CLASS: Record<string, string> = {
-  Completed: "bg-emerald-600 text-white hover:bg-emerald-700",
-  Partial: "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300",
-  Overdue: "bg-destructive text-white",
+  Completed: "bg-success text-primary-foreground hover:bg-success/90",
+  Partial: "bg-tint-amber text-warning border-warning/40 dark:bg-tint-amber dark:text-warning",
+  Overdue: "bg-destructive text-white dark:text-background",
   Pending: "",
 };
 
@@ -145,7 +145,7 @@ export function CustomerPanel({ customer, loading, failed, onRetry, today, onRel
                       <p className="text-xs text-muted-foreground">{item.openPeriods} periods still open</p>
                     )}
                     {item.advancedQty > 0 && (
-                      <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                      <p className="text-xs text-success">
                         {item.advancedQty}{item.unit ? ` ${item.unit}` : ""} advanced for {monthLabel(item.upcoming[0])}
                       </p>
                     )}
@@ -187,7 +187,7 @@ export function CustomerPanel({ customer, loading, failed, onRetry, today, onRel
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-blue-600"
+                        className="h-8 w-8 text-primary"
                         title="Open Drive PDF"
                         aria-label={`Open Drive PDF of DR #${dr.drNumber}`}
                         onClick={() => window.open(dr.driveFileLink, "_blank")}

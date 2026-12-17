@@ -84,6 +84,7 @@ import { DeliveryItemSerialTags, DeliveryItemSummary } from "@/components/delive
 import { EditDrSerialsDialog } from "@/components/edit-dr-serials-dialog";
 import { BulkScanUploadDialog } from "@/components/bulk-scan-upload-dialog";
 import { DELIVERY_RECEIPT_PROFILE, type BatchInvoiceInfo } from "@/lib/scannedInvoiceBatch";
+import { statusTone } from "@/lib/statusTone";
 
 interface LineItem {
   deliveryReceiptItemId?: string;
@@ -126,14 +127,14 @@ const EMPTY_LINE_ITEM: LineItem = {
 };
 
 const receiptStatuses = {
-  draft: { label: "Draft", variant: "outline" },
-  pending_approval: { label: "Pending approval", variant: "outline" },
-  rejected: { label: "Rejected", variant: "destructive" },
-  created: { label: "Created", variant: "secondary" },
-  printed: { label: "Printed", variant: "default" },
-  completed: { label: "Completed", variant: "default" },
-  deleted: { label: "Deleted", variant: "destructive" },
-  cancelled: { label: "Cancelled", variant: "destructive" },
+  draft: { label: "Draft", variant: statusTone("draft") },
+  pending_approval: { label: "Pending approval", variant: statusTone("pending approval") },
+  rejected: { label: "Rejected", variant: statusTone("rejected") },
+  created: { label: "Created", variant: statusTone("created") },
+  printed: { label: "Printed", variant: statusTone("printed") },
+  completed: { label: "Completed", variant: statusTone("completed") },
+  deleted: { label: "Deleted", variant: statusTone("deleted") },
+  cancelled: { label: "Cancelled", variant: statusTone("cancelled") },
 } as const;
 
 type InvoiceReceipt = Pick<DeliveryReceiptSummary, "drNumber" | "companyName" | "status" | "noChargeReason">;
@@ -920,9 +921,9 @@ export default function DeliveryReleasePage() {
           const status = String(row.original.status || "created");
           const config = receiptStatuses[status as keyof typeof receiptStatuses];
           return (
-            <div className="flex flex-col items-start gap-0.5">
+            <div className="flex items-center gap-1">
               <Badge variant={config?.variant ?? "outline"}>{config?.label ?? status}</Badge>
-              <ScanStatus link={row.original.scannedFileLink} label={`Open signed scan for DR ${row.original.drNumber}`} />
+              <ScanStatus compact link={row.original.scannedFileLink} label={`Open signed scan for DR ${row.original.drNumber}`} />
             </div>
           );
         },

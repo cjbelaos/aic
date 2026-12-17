@@ -280,7 +280,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
       return <div className="flex flex-col items-start gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-1.5">
         <Badge variant={STATUS[invoice.status].variant}>{STATUS[invoice.status].label}</Badge>
         {invoice.status === "ISSUED" && <ScanStatus link={invoice.scanLink || undefined} label={`Open scanned copy of ${invoice.invoiceNo} (opens in new tab)`} />}
-        {needsReview(invoice) && <ExplainedBadge label="Needs review" className="border-amber-500 text-amber-700 dark:text-amber-400"><p>Imported from the old tracker: {invoice.importIssue}</p>{isAdmin && <Button size="sm" variant="outline" onClick={() => setPreview(invoice)}>Resolve</Button>}</ExplainedBadge>}
+        {needsReview(invoice) && <ExplainedBadge label="Needs review" className="border-warning/40 text-warning"><p>Imported from the old tracker: {invoice.importIssue}</p>{isAdmin && <Button size="sm" variant="outline" onClick={() => setPreview(invoice)}>Resolve</Button>}</ExplainedBadge>}
       </div>;
     } },
     { accessorKey: "notes", header: "Notes", meta: { className: "w-[9%]" }, cell: ({ row }) => <span className="line-clamp-2" title={row.original.notes}>{row.original.notes}</span> },
@@ -552,7 +552,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
           <DialogDescription className="sr-only">Details and print preview for {preview.invoiceNo || "this draft"}</DialogDescription>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={STATUS[preview.status].variant}>{STATUS[preview.status].label}</Badge>
-            {needsReview(preview) && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">Needs review</Badge>}
+            {needsReview(preview) && <Badge variant="outline" className="border-warning/40 text-warning">Needs review</Badge>}
           </div>
         </DialogHeader>
         <Tabs defaultValue="details" className="flex min-h-0 flex-1 flex-col gap-4 px-4 py-4 sm:px-6">
@@ -568,7 +568,7 @@ export default function ProformaInvoicesPage({ isAdmin }: { isAdmin: boolean }) 
             <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
               {[["Invoice date", day(preview.date)], ["Sales Order", preview.salesOrderNo], ["SO / TR number", preview.trNo], ["PO number", preview.poNo], ["DR number", preview.drNo], ["Prepared by", preview.preparedBy]].map(([label, value]) => <div key={label} className="space-y-0.5"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words text-sm font-medium">{value || <span className="text-muted-foreground">None</span>}</dd></div>)}
             </dl>
-            {needsReview(preview) && <div className="space-y-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm">
+            {needsReview(preview) && <div className="space-y-3 rounded-md border border-warning/40 bg-tint-amber px-3 py-2 text-sm">
               <p>Imported record needs review: {preview.importIssue}</p>
               {isAdmin && <ProformaReviewResolver key={`${preview.id}-${preview.version}`} invoice={preview} onSaved={value => { setPreview(value); void load(); }} />}
             </div>}

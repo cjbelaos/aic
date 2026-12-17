@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Badge } from "@/components/ui/badge";
+import { statusTone } from "@/lib/statusTone";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export function money(value: number | null | undefined): string {
@@ -15,12 +16,12 @@ export function formatDate(date: string | undefined): string {
 }
 
 export function orderStatusBadge(status: string): React.ReactNode {
-  const variant = status === "CONFIRMED" ? "default" : status === "DRAFT" ? "secondary" : status === "ON_HOLD" ? "outline" : status === "CANCELLED" ? "destructive" : status === "CLOSED" ? "ghost" : "outline";
+  const variant = status === "ON_HOLD" ? "outline" : status === "CLOSED" ? "ghost" : statusTone(status);
   return <Badge variant={variant}>{status}</Badge>;
 }
 
 export function fulfillmentBadge(status: string): React.ReactNode {
-  const variant = status === "FULFILLED" ? "default" : status === "PARTIAL" ? "secondary" : status === "UNFULFILLED" ? "outline" : "ghost";
+  const variant = ["FULFILLED", "PARTIAL", "UNFULFILLED"].includes(status) ? statusTone(status) : "ghost";
   return <Badge variant={variant}>{status}</Badge>;
 }
 

@@ -70,19 +70,19 @@ export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack, onVi
   return (
     <div className="w-full space-y-2 text-sm">
       {incompleteVat.length > 0 && (
-        <ul className="rounded-md border border-red-300 p-2 text-xs text-red-600">
+        <ul className="rounded-md border border-destructive/40 p-2 text-xs text-destructive">
           {incompleteVat.map(({ item, number, missing }) => (
             <li key={item.receiptItemId}>Receipt {number} ({item.description}): {missing}</li>
           ))}
         </ul>
       )}
       {nonVat.length > 0 && (
-        <details open className="rounded-md border border-amber-300 p-2">
+        <details open className="rounded-md border border-warning/40 p-2">
           <summary className="cursor-pointer font-medium">
             Non-VAT receipts: {confirmedCount} of {nonVat.length} confirmed
           </summary>
           {!canConfirm && (
-            <p className="mt-1 text-xs text-amber-700">A manager or above must confirm these before approval.</p>
+            <p className="mt-1 text-xs text-warning">A manager or above must confirm these before approval.</p>
           )}
           <ul className="mt-2 max-h-[28vh] space-y-2 overflow-y-auto">
             {nonVat.map(({ item, number, missing }) => {
@@ -98,10 +98,10 @@ export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack, onVi
                     <span>{peso(item)}</span>
                     {item.nonVatReason
                       ? <span>{item.nonVatReason}</span>
-                      : <span className="font-semibold text-red-600">No reason given</span>}
+                      : <span className="font-semibold text-destructive">No reason given</span>}
                     {hasDocumentReference(item)
                       ? <span>{numbers.join(", ")}</span>
-                      : <span className="font-semibold text-red-600">No number</span>}
+                      : <span className="font-semibold text-destructive">No number</span>}
                     {item.receiptImageUrl
                       ? onViewReceipt
                         ? <button type="button" className="underline" onClick={() => onViewReceipt(item.receiptItemId)}>View receipt</button>
@@ -109,7 +109,7 @@ export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack, onVi
                       : <span className="text-muted-foreground">No image</span>}
                     <span className="ml-auto flex items-center gap-2">
                       {!missing && isNonVatConfirmed(item) ? (
-                        <span className="flex items-center gap-1 font-semibold text-green-600">
+                        <span className="flex items-center gap-1 font-semibold text-success">
                           <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed
                         </span>
                       ) : canConfirm && (
@@ -136,7 +136,7 @@ export function NonVatReview({ receipts, canConfirm, onChanged, onSentBack, onVi
                       )}
                     </span>
                   </div>
-                  {missing && <p className="text-red-600">{missing}</p>}
+                  {missing && <p className="text-destructive">{missing}</p>}
                   {canConfirm && sendingBack === item.receiptItemId && (
                     <div className="flex flex-wrap items-center gap-2">
                       <Input

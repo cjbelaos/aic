@@ -124,6 +124,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { statusTone } from "@/lib/statusTone";
 import { suggestNextInvoiceNo } from "@/lib/nextInvoiceNo";
 import {
   ServiceInvoiceResponse,
@@ -1058,7 +1059,7 @@ export default function ServiceInvoicesClient({
         cell: ({ row }) => {
           const invoice = row.original;
           const payment = invoice.paymentStatus ?? "unpaid";
-          const paymentBadge = payment === "full" ? "default" : "outline";
+          const paymentBadge = statusTone(payment === "full" ? "paid" : payment);
           return (
             <div className="flex flex-wrap items-center gap-1">
               {isAdmin && invoice.status === "created" ? (
@@ -1084,7 +1085,7 @@ export default function ServiceInvoicesClient({
                 <ExplainedBadge
                   label={invoice.trackerSyncStatus === "failed" ? "Not on tracker" : "Tracker: needs review"}
                   variant={invoice.trackerSyncStatus === "failed" ? "destructive" : "outline"}
-                  className={invoice.trackerSyncStatus === "failed" ? undefined : "border-amber-500 text-amber-700 dark:text-amber-400"}
+                  className={invoice.trackerSyncStatus === "failed" ? undefined : "border-warning/40 text-warning"}
                 >
                   <p>
                     {invoice.trackerSyncStatus === "failed"
@@ -1129,11 +1130,11 @@ export default function ServiceInvoicesClient({
             string,
             {
               label: string;
-              variant: "default" | "secondary" | "outline" | "destructive";
+              variant: "default" | "secondary" | "outline" | "destructive" | "success" | "info";
             }
           > = {
-            created: { label: "Created", variant: "secondary" },
-            draft: { label: "Draft", variant: "secondary" },
+            created: { label: "Created", variant: statusTone("created") },
+            draft: { label: "Draft", variant: statusTone("draft") },
             void: { label: "Void", variant: "outline" },
             deleted: { label: "Deleted", variant: "destructive" },
             cancelled: { label: "Cancelled", variant: "destructive" },
@@ -1332,14 +1333,14 @@ export default function ServiceInvoicesClient({
                                 setReversalNotes("");
                               }}
                             >
-                              <RotateCcw className="mr-2 h-4 w-4 text-amber-600" />
+                              <RotateCcw className="mr-2 h-4 w-4 text-warning" />
                               Reverse manual service completion
                             </DropdownMenuItem>
                           ) : (
                             <DropdownMenuItem
                               onClick={() => openManualCompletion(row.original)}
                             >
-                              <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-600" />
+                              <CheckCircle2 className="mr-2 h-4 w-4 text-success" />
                               Mark service complete
                             </DropdownMenuItem>
                           ))}
@@ -2392,11 +2393,11 @@ export default function ServiceInvoicesClient({
           )}
           <TabsContent value="invoices" className="space-y-6">
             {viewDrRaw && (
-              <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 p-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-blue-800 dark:text-blue-200">
+              <div className="bg-tint-blue dark:bg-tint-blue border border-primary/30 dark:border-primary/40 p-3 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm text-primary dark:text-tint-blue-foreground">
                   Showing {invoiceLabel}s linked to DR #
                   <span className="font-semibold">{viewDrRaw}</span>
-                  <span className="text-blue-700/70 dark:text-blue-300/70">
+                  <span className="text-primary dark:text-primary">
                     {" "}
                     ({displayInvoices.length} found)
                   </span>
@@ -2404,7 +2405,7 @@ export default function ServiceInvoicesClient({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="border-blue-300 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-900/40 dark:hover:text-blue-200"
+                  className="border-primary/30 text-primary hover:bg-tint-blue hover:text-primary dark:border-primary/40 dark:text-primary dark:hover:bg-tint-blue dark:hover:text-tint-blue-foreground"
                   onClick={() => router.replace(invoicePath)}
                 >
                   Show all {invoiceLabel}s
@@ -3248,7 +3249,7 @@ export default function ServiceInvoicesClient({
             {/* Items Section */}
             <div className="space-y-2">
               {correctedCopySource && editStatus === "draft" && invoiceItemsDiffer(editLineItems, correctedCopySource.items) && (
-                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
+                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-tint-amber px-3 py-2 text-sm">
                   <p>
                     {correctedCopySource.label} has changed since invoice #{editTarget?.replacesInvoiceNo} was issued. These items may be out of date.
                     {" "}Current total: ₱{invoiceTotals({ items: correctedCopySource.items, invoiceKind }).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.
@@ -3393,7 +3394,7 @@ export default function ServiceInvoicesClient({
                 )}
                 <FieldError id="err-edit-technician" message={editErrors.technician} />
                 {editTarget?.serviceReportId && editTechnicianId !== (editTarget.assignedTechnicianUserId || "") && (
-                  <p role="status" className="text-sm text-amber-600 dark:text-amber-400">
+                  <p role="status" className="text-sm text-warning">
                     Service Report {editTarget.serviceReportId} is linked. Its &ldquo;Attended by&rdquo; keeps the technician who filled it in.
                   </p>
                 )}

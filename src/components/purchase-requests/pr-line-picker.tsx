@@ -93,7 +93,7 @@ export function PrLinePicker({ open, onOpenChange, excludePoNumber, alreadyLinke
                   <tr key={r.prItemId} className="border-t">
                     <td className="p-2"><Checkbox checked={checked} onCheckedChange={(c) => toggle(r, !!c)} aria-label={`Select ${r.prNo} ${r.productName}`} /></td>
                     <td className="p-2">{r.prNo}</td>
-                    <td className="p-2">{r.reference || "—"}{warn && <Badge variant="outline" className="ml-1 border-amber-500 text-amber-700 dark:text-amber-400">{warn}</Badge>}</td>
+                    <td className="p-2">{r.reference || "—"}{warn && <Badge variant="outline" className="ml-1 border-warning/40 text-warning">{warn}</Badge>}</td>
                     <td className="p-2">{lineName({ productCodeSnapshot: r.productCode, productNameSnapshot: r.productName })}</td>
                     <td className="p-2 text-right">{available(r)} {r.unit}</td>
                     <td className="p-2"><Input type="number" min={0} max={available(r)} step="any" disabled={!checked} value={qty.get(r.prItemId) ?? ""} onChange={(e) => setQty((prev) => new Map(prev).set(r.prItemId, Number(e.target.value) || 0))} /></td>

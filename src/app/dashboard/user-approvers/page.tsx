@@ -131,7 +131,7 @@ export default function UserApproversPage() {
         cell: ({ row }) => {
           const u = userMap.get(row.original.requesterUserId);
           return (
-            <span className="font-medium text-gray-900 dark:text-gray-100">
+            <span className="font-medium text-foreground dark:text-foreground">
               {u ? u.fullName || u.username : row.original.requesterUserId}
             </span>
           );
@@ -160,7 +160,7 @@ export default function UserApproversPage() {
         cell: ({ row }) => {
           const u = userMap.get(row.original.approverUserId);
           return (
-            <span className="font-medium text-blue-600">
+            <span className="font-medium text-primary">
               {u ? u.fullName || u.username : row.original.approverUserId}
             </span>
           );
@@ -478,7 +478,7 @@ export default function UserApproversPage() {
                 <Button
                   onClick={handleSave}
                   disabled={saving}
-                  className="bg-blue-600 text-white hover:bg-blue-700"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Add Mapping

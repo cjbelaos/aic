@@ -644,8 +644,8 @@ export default function DocumentTrackerPage() {
               variant="outline"
               className={
                 row.original.documentType === "delivery_receipt"
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border-blue-200"
-                  : "bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200"
+                  ? "bg-tint-blue text-primary dark:bg-tint-blue dark:text-primary border-primary/30"
+                  : "bg-tint-blue text-primary dark:bg-primary/50 dark:text-primary border-primary/30"
               }
             >
               {row.original.documentType === "delivery_receipt" ? "DR" : row.original.documentType === "sales_invoice" ? "Sales Invoice" : "Service Invoice"}
@@ -701,15 +701,15 @@ export default function DocumentTrackerPage() {
         cell: ({ getValue }) => {
           const s = String(getValue());
           return s === "returned" ? (
-            <Badge className="bg-green-600 hover:bg-green-700">Returned</Badge>
+            <Badge variant="success">Returned</Badge>
           ) : s === "received_by_after_sales" ? (
-            <Badge className="bg-blue-600 hover:bg-blue-700">Received by After Sales</Badge>
+            <Badge variant="default">Received by After Sales</Badge>
           ) : s === "unassigned" ? (
             <Badge variant="secondary">Unassigned</Badge>
           ) : (
             <Badge
               variant="outline"
-              className="bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300"
+              className="bg-tint-amber text-warning border-warning/40 dark:bg-tint-amber dark:text-warning"
             >
               Assigned
             </Badge>
@@ -722,7 +722,7 @@ export default function DocumentTrackerPage() {
         header: "Notes",
         cell: ({ row }) => (
           <div className="max-w-[260px] space-y-1 whitespace-normal break-words text-xs">
-            {row.original.sourceStatusNote && <p className="font-medium text-amber-700 dark:text-amber-400">{row.original.sourceStatusNote}</p>}
+            {row.original.sourceStatusNote && <p className="font-medium text-warning">{row.original.sourceStatusNote}</p>}
             {row.original.notes && <p className="whitespace-pre-wrap text-muted-foreground">{row.original.notes}</p>}
             {!row.original.sourceStatusNote && !row.original.notes && <span className="text-muted-foreground">?</span>}
           </div>
@@ -738,7 +738,7 @@ export default function DocumentTrackerPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs border-green-500 text-green-600 hover:bg-green-50 dark:hover:bg-green-950"
+              className="h-7 text-xs border-success/40 text-success hover:bg-tint-green dark:hover:bg-tint-green"
               onClick={() => handleSingleReturn(row.original.id)}
             >
               <RotateCcw className="h-3 w-3 mr-1" /> {canReceiveAndVerify ? verifyLabel : row.original.status === "handed_over" ? "Receive" : "Verify"}
@@ -747,7 +747,7 @@ export default function DocumentTrackerPage() {
             </div>
           ) : (
             <span className="text-xs text-muted-foreground flex items-center gap-1">
-              <CheckCircle className="h-3.5 w-3.5 text-green-600" /> Completed
+              <CheckCircle className="h-3.5 w-3.5 text-success" /> Completed
             </span>
           );
         },
@@ -850,7 +850,7 @@ export default function DocumentTrackerPage() {
               setReturnModalOpen(true);
             }}
             disabled={assignedDocs.length === 0}
-            className="w-full gap-2 border-green-500 text-green-600 hover:bg-green-50 dark:hover:bg-green-950 sm:w-auto"
+            className="w-full gap-2 border-success/40 text-success hover:bg-tint-green dark:hover:bg-tint-green sm:w-auto"
           >
             <BadgeCheck className="h-4 w-4" />
             {workflowAction === "receive" ? "Receive Documents" : canReceiveAndVerify ? "Receive & Verify Documents" : "Verify Received Documents"}
@@ -884,10 +884,10 @@ export default function DocumentTrackerPage() {
             <CardTitle className="text-sm font-medium">
               Awaiting After Sales
             </CardTitle>
-            <Clock className="h-4 w-4 text-amber-500" />
+            <Clock className="h-4 w-4 text-warning" />
           </CardHeader>
           <CardContent className="p-4 pt-0 md:p-6 md:pt-0">
-            <div className="text-2xl font-bold text-amber-600">
+            <div className="text-2xl font-bold text-warning">
               {stats.pending}
             </div>
             <p className="hidden text-xs text-muted-foreground sm:block">
@@ -898,10 +898,10 @@ export default function DocumentTrackerPage() {
         <Card className="col-span-2 min-w-0 md:col-span-1">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 p-4 pb-2 md:p-6 md:pb-2">
             <CardTitle className="text-sm font-medium">Returned</CardTitle>
-            <CheckCircle className="h-4 w-4 text-green-500" />
+            <CheckCircle className="h-4 w-4 text-success" />
           </CardHeader>
           <CardContent className="p-4 pt-0 md:p-6 md:pt-0">
-            <div className="text-2xl font-bold text-green-600">
+            <div className="text-2xl font-bold text-success">
               {stats.returned}
             </div>
             <p className="hidden text-xs text-muted-foreground sm:block">
@@ -923,7 +923,7 @@ export default function DocumentTrackerPage() {
           labels: { documentNumber: "Document", customerName: "Customer", assignedToName: "Assigned to", assignedAt: "Assigned at", status: "Status", notes: "Notes", actions: "Actions" },
           renderTitle: (record) => (
             <span className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className={record.documentType === "delivery_receipt" ? "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border-blue-200" : "bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200"}>
+              <Badge variant="outline" className={record.documentType === "delivery_receipt" ? "bg-tint-blue text-primary dark:bg-tint-blue dark:text-primary border-primary/30" : "bg-tint-blue text-primary dark:bg-primary/50 dark:text-primary border-primary/30"}>
                 {record.documentType === "delivery_receipt" ? "DR" : record.documentType === "sales_invoice" ? "Sales Invoice" : "Service Invoice"}
               </Badge>
               <span className="font-mono tabular-nums">#{record.documentNumber}</span>
@@ -1047,7 +1047,7 @@ export default function DocumentTrackerPage() {
                   size="sm"
                   onClick={() => setFilterDocType("delivery_receipt")}
                   className={
-                    filterDocType === "delivery_receipt" ? "bg-blue-600" : ""
+                    filterDocType === "delivery_receipt" ? "bg-primary" : ""
                   }
                 >
                   📦 DR
@@ -1059,7 +1059,7 @@ export default function DocumentTrackerPage() {
                   size="sm"
                   onClick={() => setFilterDocType("service_invoice")}
                   className={
-                    filterDocType === "service_invoice" ? "bg-purple-600" : ""
+                    filterDocType === "service_invoice" ? "bg-primary" : ""
                   }
                 >
                   🧾 SR
@@ -1194,14 +1194,14 @@ export default function DocumentTrackerPage() {
                               {doc.documentType === "delivery_receipt" ? (
                                 <Badge
                                   variant="outline"
-                                  className="bg-blue-50 text-blue-700 border-blue-200 text-xs"
+                                  className="bg-tint-blue text-primary border-primary/30 text-xs"
                                 >
                                   DR
                                 </Badge>
                               ) : (
                                 <Badge
                                   variant="outline"
-                                  className="bg-purple-50 text-purple-700 border-purple-200 text-xs"
+                                  className="bg-tint-blue text-primary border-primary/30 text-xs"
                                 >
                                   {doc.documentType === "sales_invoice" ? "Sales Invoice" : "Service Invoice"}
                                 </Badge>
@@ -1265,7 +1265,7 @@ export default function DocumentTrackerPage() {
                 submitting ||
                 !currentUser.userId
               }
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
@@ -1286,7 +1286,7 @@ export default function DocumentTrackerPage() {
         <DialogContent className="flex max-h-[92dvh] flex-col sm:max-w-[800px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <BadgeCheck className="h-5 w-5 text-green-600" />
+              <BadgeCheck className="h-5 w-5 text-success" />
               {workflowAction === "receive" ? "Receive Documents from Staff" : canReceiveAndVerify ? "Receive & Verify Documents" : "Verify Documents Received by After Sales"}
             </DialogTitle>
           </DialogHeader>
@@ -1312,7 +1312,7 @@ export default function DocumentTrackerPage() {
               </div>
               <div className="min-w-0 sm:min-w-48">
                 <Label htmlFor="return-assignee" className="sr-only">Filter by assignee</Label>
-                <Select value={returnAssignee} onValueChange={(selected) => setReturnAssignee(selected)}><SelectTrigger id="return-assignee" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"><SelectValue /></SelectTrigger><SelectContent>
+                <Select value={returnAssignee} onValueChange={(selected) => setReturnAssignee(selected)}><SelectTrigger id="return-assignee" className="h-9 md:h-8 w-full rounded-md border border-input bg-background px-3 text-sm"><SelectValue /></SelectTrigger><SelectContent>
                   <SelectItem value="all">All assignees</SelectItem>
                   {Array.from(new Map(assignedDocs.map((doc) => [doc.assignedToId, doc.assignedToName])).entries()).map(([id, name]) => (
                     <SelectItem key={id} value={id ?? ""}>{name}</SelectItem>
@@ -1393,14 +1393,14 @@ export default function DocumentTrackerPage() {
                       {doc.documentType === "delivery_receipt" ? (
                         <Badge
                           variant="outline"
-                          className="bg-blue-50 text-blue-700 border-blue-200 text-xs"
+                          className="bg-tint-blue text-primary border-primary/30 text-xs"
                         >
                           DR
                         </Badge>
                       ) : (
                         <Badge
                           variant="outline"
-                          className="bg-purple-50 text-purple-700 border-purple-200 text-xs"
+                          className="bg-tint-blue text-primary border-primary/30 text-xs"
                         >
                           {doc.documentType === "sales_invoice" ? "Sales Invoice" : "Service Invoice"}
                         </Badge>
@@ -1430,7 +1430,7 @@ export default function DocumentTrackerPage() {
                 {selectedHandoverIds.length !== 1 ? "s" : ""} selected
               </span>
               {selectedHandoverIds.length > 0 && (
-                <Badge variant="outline" className="border-green-600 text-green-700">
+                <Badge variant="outline" className="border-success/40 text-success">
                   {workflowAction === "receive" ? "Ready to receive" : "Ready to verify"}
                 </Badge>
               )}
@@ -1457,7 +1457,7 @@ export default function DocumentTrackerPage() {
                 submitting ||
                 !currentUser.userId
               }
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className="bg-success hover:bg-success/90 text-primary-foreground"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
@@ -1483,7 +1483,7 @@ export default function DocumentTrackerPage() {
         <DialogContent className="sm:max-w-[480px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <RotateCcw className="h-5 w-5 text-green-600" />
+              <RotateCcw className="h-5 w-5 text-success" />
               {workflowAction === "receive" ? "Receive document" : canReceiveAndVerify ? "Receive & Verify document" : "Verify document"}
             </DialogTitle>
           </DialogHeader>
@@ -1517,7 +1517,7 @@ export default function DocumentTrackerPage() {
             <Button
               onClick={handleSingleReturnConfirm}
               disabled={submitting || !currentUser.userId}
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className="bg-success hover:bg-success/90 text-primary-foreground"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
               {workflowAction === "receive" ? "Mark as Received" : canReceiveAndVerify ? "Receive & Verify" : "Verify Document"}

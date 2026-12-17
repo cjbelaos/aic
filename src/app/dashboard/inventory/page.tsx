@@ -20,7 +20,7 @@ import { exportStockMovements } from "@/lib/inventory/export";
 import { hasStockOnHand, matchesStockSearch, pivotStock, warehouseSortValue, type ProductRow, type StockRow } from "@/lib/inventory/pivot";
 
 const NEG_ON_HAND = "font-semibold text-destructive";
-const NEG_AVAILABLE = "text-amber-600 dark:text-amber-400";
+const NEG_AVAILABLE = "text-warning";
 
 /** One warehouse cell: on hand over available, or a prompt to count. */
 function WarehouseCell({ cell, onOpen }: { cell: StockRow | undefined; onOpen: (row: StockRow) => void }) {
@@ -365,7 +365,7 @@ export default function InventoryPage() {
           {warehouses.map((w) => <SelectItem key={w.warehouseId} value={w.warehouseId}>{w.name}</SelectItem>)}
         </SelectContent>
       </Select>
-      <div role="group" aria-label="Stock status" className="inline-flex rounded-md border border-input p-0.5">
+      <div role="group" aria-label="Stock status" className="inline-flex rounded-md border border-border p-0.5">
         <Button type="button" size="sm" variant={inStockOnly ? "secondary" : "ghost"} aria-pressed={inStockOnly} onClick={() => setInStockOnly(true)}>In stock</Button>
         <Button type="button" size="sm" variant={inStockOnly ? "ghost" : "secondary"} aria-pressed={!inStockOnly} onClick={() => setInStockOnly(false)}>All products</Button>
       </div>

@@ -81,18 +81,18 @@ function getStoredUser(): StoredUser {
 function statusBadgeClass(status: string): string {
   switch ((status || "").toUpperCase()) {
     case "APPROVED":
-      return "bg-green-100 text-green-800";
+      return "bg-tint-green text-tint-green-foreground";
     case "REQUESTED_FOR_CHANGE":
-      return "bg-amber-100 text-amber-800";
+      return "bg-tint-amber text-warning";
     case "REJECTED":
-      return "bg-red-100 text-red-800";
+      return "bg-destructive/10 text-destructive";
     case "SUBMITTED":
     case "SENT":
-      return "bg-blue-100 text-blue-800";
+      return "bg-tint-blue text-primary";
     case "SAVED":
     case "DRAFT":
     default:
-      return "bg-gray-100 text-gray-800";
+      return "bg-muted text-foreground";
   }
 }
 
@@ -550,7 +550,7 @@ export function LiquidationList() {
   const createNewElement = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button className="bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-600 text-white w-full sm:w-auto">
+        <Button className="bg-primary hover:bg-primary/90 focus-visible:ring-ring text-primary-foreground w-full sm:w-auto">
           <Plus className="mr-2 h-4 w-4" />
           Create New
           <ChevronDown className="ml-1 h-4 w-4" />
@@ -586,7 +586,7 @@ export function LiquidationList() {
       header: "Reference No.",
       cell: ({ row }) =>
         row.original.controlNo ? (
-          <span className="font-mono text-blue-600 font-medium">
+          <span className="font-mono text-primary font-medium">
             {row.original.controlNo}
           </span>
         ) : (
@@ -635,7 +635,7 @@ export function LiquidationList() {
         const status = l.canViewReturn ? getLiquidationReturnStatus(l) : undefined;
         if (!status) return <span className="text-muted-foreground">—</span>;
         return <div className="space-y-1">
-          <Badge variant="outline" className={status === "RETURNED" ? "bg-green-100 text-green-800" : ""}>{RETURN_STATUS_LABELS[status]}</Badge>
+          <Badge variant="outline" className={status === "RETURNED" ? "bg-tint-green text-tint-green-foreground" : ""}>{RETURN_STATUS_LABELS[status]}</Badge>
           {status !== "NOT_APPLICABLE" && <div className="text-xs">{formatCurrency(getLiquidationReturnAmount(l))}{l.returnDate ? ` · ${l.returnDate}` : ""}</div>}
         </div>;
       },
@@ -724,7 +724,7 @@ export function LiquidationList() {
       <div className="flex flex-wrap items-center gap-2">
         {isAdmin && (
           <Select value={userFilter} onValueChange={setUserFilter}>
-            <SelectTrigger className="h-9 w-[180px]">
+            <SelectTrigger className="h-9 md:h-8 w-[180px]">
               <SelectValue placeholder="User" />
             </SelectTrigger>
             <SelectContent>
@@ -738,7 +738,7 @@ export function LiquidationList() {
           </Select>
         )}
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="h-9 w-[180px]">
+          <SelectTrigger className="h-9 md:h-8 w-[180px]">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
@@ -750,7 +750,7 @@ export function LiquidationList() {
           </SelectContent>
         </Select>
         <Select value={returnFilter} onValueChange={setReturnFilter}>
-          <SelectTrigger className="h-9 w-[190px]" aria-label="Filter by cash return status"><SelectValue placeholder="Cash Return" /></SelectTrigger>
+          <SelectTrigger className="h-9 md:h-8 w-[190px]" aria-label="Filter by cash return status"><SelectValue placeholder="Cash Return" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="ALL">All Return Statuses</SelectItem>
             {Object.entries(RETURN_STATUS_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
@@ -893,7 +893,7 @@ export function LiquidationList() {
                           </TableCell>
                           <TableCell className="text-center">
                             {item.receiptImageUrl ? (
-                              <span className="text-xs text-blue-600 underline">
+                              <span className="text-xs text-primary underline">
                                 View
                               </span>
                             ) : (

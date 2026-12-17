@@ -95,9 +95,9 @@ function SummaryCard({
 }) {
   const bgMap: Record<string, string> = {
     default: "bg-card",
-    success: "bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800",
-    warning: "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800",
-    destructive: "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800",
+    success: "bg-tint-green dark:bg-tint-green border-success/40 dark:border-success/40",
+    warning: "bg-tint-amber dark:bg-tint-amber border-warning/40",
+    destructive: "bg-destructive/10 dark:bg-destructive/10 border-destructive/40 dark:border-destructive/40",
   };
   return (
     <Card className={bgMap[variant]}>

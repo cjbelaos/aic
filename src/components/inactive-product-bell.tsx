@@ -54,7 +54,7 @@ export function InactiveProductBell() {
               <Button variant="ghost" size="icon" className="relative" aria-label={label}>
                 <Bell className="h-4 w-4" />
                 {documentCount > 0 && (
-                  <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold leading-none text-white">
+                  <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold leading-none text-white dark:text-background">
                     {documentCount > 99 ? "99+" : documentCount}
                   </span>
                 )}
@@ -90,7 +90,7 @@ export function InactiveProductBell() {
                         <Link href={usage.href} className="underline-offset-2 hover:underline" onClick={() => setOpen(false)}>{usage.documentNo}</Link>
                         {usage.partyName ? <span className="text-muted-foreground">· {usage.partyName}</span> : null}
                         {usage.lineLabel && usage.documentType !== "customerPrice" ? <span className="text-muted-foreground">· {usage.lineLabel}</span> : null}
-                        {usage.reason ? <span className="text-amber-700 dark:text-amber-400">— {usage.reason}</span> : null}
+                        {usage.reason ? <span className="text-warning">— {usage.reason}</span> : null}
                       </li>
                     ))}
                   </ul>

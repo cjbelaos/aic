@@ -8,6 +8,8 @@ import { toast } from "sonner";
 import { isDraftQuotationReference, quotationNumberLabel } from "@/lib/quotationReference";
 import { isAxiosError } from "axios";
 import ExcelJS from "exceljs";
+import { Badge } from "@/components/ui/badge";
+import { statusTone } from "@/lib/statusTone";
 import { Button } from "@/components/ui/button";
 import { EntityTable } from "@/components/ui/entity-table";
 import { useUrlParam } from "@/hooks/use-url-param";
@@ -649,7 +651,7 @@ export default function QuotationsPage() {
         </Button>
       ),
       cell: ({ row }) => (
-        <span className="text-blue-600 font-medium">
+        <span className="text-primary font-medium">
           {(row.original.customer as any)?.companyName ??
             row.original.customer ??
             ""}
@@ -723,19 +725,10 @@ export default function QuotationsPage() {
       ),
       cell: ({ row }) => {
         const status = row.original.status || "DRAFT";
-        const statusColors = {
-          DRAFT: "bg-yellow-100 text-yellow-800",
-          SENT: "bg-green-100 text-green-800",
-        };
         return (
-          <span
-            className={`px-2 py-1 rounded-full text-xs font-medium ${
-              statusColors[status as keyof typeof statusColors] ||
-              "bg-gray-100 text-gray-800"
-            }`}
-          >
+          <Badge variant={statusTone(status)}>
             {status}
-          </span>
+          </Badge>
         );
       },
     },
@@ -752,7 +745,7 @@ export default function QuotationsPage() {
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-600 underline text-xs"
+              className="text-primary underline text-xs"
             >
               View File
             </a>
@@ -761,7 +754,7 @@ export default function QuotationsPage() {
 
         if (status === "DRAFT") {
           return (
-            <span className="text-yellow-600 text-xs">Draft (No File)</span>
+            <span className="text-warning text-xs">Draft (No File)</span>
           );
         }
 
@@ -832,7 +825,7 @@ export default function QuotationsPage() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-blue-600"
+            className="h-8 w-8 text-primary"
             title={isSent ? "Revise quotation" : "Edit"}
             aria-label={isSent ? `Revise quotation ${row.original.quotationNo}` : `Edit quotation ${row.original.quotationNo}`}
             onClick={() => handleEdit(row.original)}
@@ -971,7 +964,7 @@ export default function QuotationsPage() {
   // Default: List Mode
   return (
     <>
-      <div className="p-3 sm:p-6 space-y-6 min-w-0">
+      <div className="space-y-3 min-w-0">
       <DocumentRegisterHeader title="Quotations" loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={loading} onClick={() => { setLoading(true); void loadQuotations().finally(() => setLoading(false)); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button></div>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
       {printableModal}
       {historyModal}

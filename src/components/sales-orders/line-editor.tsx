@@ -292,7 +292,7 @@ export function LineEditor({
                   )}
                   {line.lineType === "PRODUCT" ? (
                     <Field label="Category" className="md:col-span-4">
-                      {line.productId ? <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm" title="Inherited from the selected catalog product">{line.orderCategory || "Uncategorized"}</div> : <Select
+                      {line.productId ? <div className="flex h-9 md:h-8 items-center rounded-md border bg-muted/40 px-3 text-sm" title="Inherited from the selected catalog product">{line.orderCategory || "Uncategorized"}</div> : <Select
                         value={line.orderCategory || ""}
                         onValueChange={(value) =>
                           update(index, { orderCategory: value })
@@ -313,7 +313,7 @@ export function LineEditor({
                   ) : (
                     <Field label="Category" className="md:col-span-4">
                       <div
-                        className="flex h-9 items-center rounded-md border border-dashed bg-muted/40 px-3 text-sm text-muted-foreground"
+                        className="flex h-9 md:h-8 items-center rounded-md border border-dashed bg-muted/40 px-3 text-sm text-muted-foreground"
                         title="Assigned automatically for Services/ Repair reporting; no choice is required."
                       >
                         {(line.salesOrderItemId && line.orderCategory !== serviceCategoryName ? line.orderCategory : serviceCategoryName) || "Service / Repair category missing from Product Categories"} · automatic
@@ -343,7 +343,7 @@ export function LineEditor({
                         : "md:col-span-4"
                     }
                   >
-                    {line.lineType === "SERVICE" || !!line.productId ? <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm" title="Inherited automatically">{line.lineType === "SERVICE" ? (line.salesOrderItemId && line.unitId !== serviceUnitId ? line.unitSnapshot || line.unitId : setUnit?.unitName || setUnit?.unitCode || "SET unit missing from Product Units") : units.find((unit) => unit.unitId === line.unitId)?.unitCode || line.unitSnapshot || line.unitId || "Unit unavailable"}</div> : <SearchableSelect
+                    {line.lineType === "SERVICE" || !!line.productId ? <div className="flex h-9 md:h-8 items-center rounded-md border bg-muted/40 px-3 text-sm" title="Inherited automatically">{line.lineType === "SERVICE" ? (line.salesOrderItemId && line.unitId !== serviceUnitId ? line.unitSnapshot || line.unitId : setUnit?.unitName || setUnit?.unitCode || "SET unit missing from Product Units") : units.find((unit) => unit.unitId === line.unitId)?.unitCode || line.unitSnapshot || line.unitId || "Unit unavailable"}</div> : <SearchableSelect
                       value={line.unitId}
                       onValueChange={(value) =>
                         update(index, {

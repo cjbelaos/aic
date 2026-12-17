@@ -101,7 +101,7 @@ const columns: ColumnDef<Company>[] = [
       </Button>
     ),
     cell: ({ row }) => (
-      <span className="text-blue-600 font-medium">
+      <span className="text-primary font-medium">
         {row.original.companyName}
       </span>
     ),
@@ -469,7 +469,7 @@ export default function CustomersPage() {
             <Button
               onClick={handleSave}
               disabled={saving}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editTarget ? "Update" : "Create"}

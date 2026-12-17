@@ -102,7 +102,7 @@ export default function PurchaseRequestsPage() {
       id: "status", header: "Status", accessorFn: (pr) => PR_STATUS_LABELS[pr.derivedStatus],
       cell: ({ row }) => {
         const warn = salesOrderWarning(row.original.salesOrderStatus);
-        return <div className="flex flex-wrap gap-1"><Badge variant={STATUS_VARIANT[row.original.derivedStatus]}>{PR_STATUS_LABELS[row.original.derivedStatus]}</Badge>{warn && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">{warn}</Badge>}</div>;
+        return <div className="flex flex-wrap gap-1"><Badge variant={STATUS_VARIANT[row.original.derivedStatus]}>{PR_STATUS_LABELS[row.original.derivedStatus]}</Badge>{warn && <Badge variant="outline" className="border-warning/40 text-warning">{warn}</Badge>}</div>;
       },
     },
     {

@@ -9,11 +9,13 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
+        default: "bg-tint-blue text-tint-blue-foreground [a&]:hover:bg-tint-blue/80",
+        success: "bg-tint-green text-tint-green-foreground [a&]:hover:bg-tint-green/80",
+        info: "bg-tint-sky text-tint-sky-foreground [a&]:hover:bg-tint-sky/80",
         secondary:
-          "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
+          "bg-tint-slate text-tint-slate-foreground [a&]:hover:bg-tint-slate/80",
         destructive:
-          "bg-destructive text-white focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40 [a&]:hover:bg-destructive/90",
+          "bg-destructive/10 text-[oklch(0.47_0.2_27)] dark:text-[oklch(0.82_0.1_22)] focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a&]:hover:bg-destructive/20",
         outline:
           "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",

@@ -28,7 +28,7 @@ export function DeliveryItemSerialTags({
         <span
           className={
             warranty.state === "active"
-              ? "rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+              ? "rounded bg-tint-green px-1.5 py-0.5 text-success dark:bg-tint-green dark:text-success"
               : "rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
           }
         >
@@ -36,7 +36,7 @@ export function DeliveryItemSerialTags({
         </span>
       )}
       {shortfall && (
-        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+        <span className="rounded bg-tint-amber px-1.5 py-0.5 text-warning dark:bg-tint-amber dark:text-warning">
           {shortfall.label}
         </span>
       )}

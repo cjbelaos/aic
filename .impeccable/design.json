@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T12:00:00.000Z",
+  "title": "Design System: AIC Operations Desk",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Drop Blue",
+        "canonical": "oklch(0.46 0.15 259)",
+        "tonalRamp": [
+          "oklch(0.15 0.06 262)",
+          "oklch(0.25 0.1 261)",
+          "oklch(0.36 0.13 260)",
+          "oklch(0.46 0.15 259)",
+          "oklch(0.58 0.13 256)",
+          "oklch(0.72 0.1 250)",
+          "oklch(0.85 0.06 250)",
+          "oklch(0.95 0.025 250)"
+        ]
+      },
+      "success": {
+        "role": "secondary",
+        "displayName": "Leaf Green",
+        "canonical": "oklch(0.55 0.14 140)",
+        "tonalRamp": [
+          "oklch(0.15 0.05 140)",
+          "oklch(0.25 0.08 140)",
+          "oklch(0.38 0.1 140)",
+          "oklch(0.55 0.14 140)",
+          "oklch(0.68 0.13 140)",
+          "oklch(0.8 0.1 140)",
+          "oklch(0.9 0.07 140)",
+          "oklch(0.95 0.055 140)"
+        ]
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Cool Canvas",
+        "canonical": "oklch(0.982 0.005 250)",
+        "tonalRamp": [
+          "oklch(0.15 0.03 262)",
+          "oklch(0.24 0.045 262)",
+          "oklch(0.38 0.04 258)",
+          "oklch(0.5 0.03 255)",
+          "oklch(0.7 0.02 252)",
+          "oklch(0.9 0.012 250)",
+          "oklch(0.955 0.012 250)",
+          "oklch(0.982 0.005 250)"
+        ]
+      },
+      "foreground": {
+        "role": "neutral",
+        "displayName": "Navy Ink",
+        "canonical": "oklch(0.24 0.045 262)",
+        "tonalRamp": [
+          "oklch(0.15 0.03 262)",
+          "oklch(0.24 0.045 262)",
+          "oklch(0.38 0.04 258)",
+          "oklch(0.5 0.03 255)",
+          "oklch(0.65 0.02 253)",
+          "oklch(0.8 0.015 252)",
+          "oklch(0.9 0.012 250)",
+          "oklch(0.95 0.008 250)"
+        ]
+      },
+      "destructive": {
+        "role": "feedback",
+        "displayName": "Alert Red",
+        "canonical": "oklch(0.577 0.245 27.325)",
+        "tonalRamp": [
+          "oklch(0.15 0.06 27)",
+          "oklch(0.28 0.1 27)",
+          "oklch(0.4 0.17 27)",
+          "oklch(0.577 0.245 27)",
+          "oklch(0.68 0.2 27)",
+          "oklch(0.8 0.12 27)",
+          "oklch(0.9 0.06 27)",
+          "oklch(0.95 0.025 27)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default desktop text at 11px; phones use 14px."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Secondary text, tile labels, badges at 10px, the desktop floor."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card titles at 11px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings and the app-bar page title at 13px."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "Rare large figures at 19px; tile figures use 16px."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 1px 2px oklch(0.3 0.06 260 / 0.05), 0 4px 14px oklch(0.3 0.06 260 / 0.04)",
+        "purpose": "Cards, selected and hovered tiles."
+      }
+    ],
+    "motion": [
+      {
+        "name": "tile-lift",
+        "value": "200ms ease-out, translateY(-1px)",
+        "purpose": "Tile hover lift; dashboard tiles lift 2px."
+      },
+      {
+        "name": "login-rise",
+        "value": "700ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Login page entrance only; disabled under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-desktop",
+        "value": "768px"
+      },
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action; one per view.",
+      "html": "<button class=\"ds-btn\">Save</button>",
+      "css": ".ds-btn{background:oklch(0.46 0.15 259);color:oklch(0.99 0.003 250);border:1px solid transparent;border-radius:9.6px;height:27px;padding:0 7.5px;font:500 11px Inter,system-ui,sans-serif;cursor:pointer;transition:all .15s}.ds-btn:hover{background:oklch(0.46 0.15 259 / .9)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 3px oklch(0.55 0.13 259 / .5)}.ds-btn:active{transform:translateY(1px)}"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Secondary action on the canvas.",
+      "html": "<button class=\"ds-btn-o\">Export</button>",
+      "css": ".ds-btn-o{background:oklch(0.982 0.005 250);color:oklch(0.24 0.045 262);border:1px solid oklch(0.925 0.01 250);border-radius:9.6px;height:27px;padding:0 7.5px;font:500 11px Inter,system-ui,sans-serif;cursor:pointer}.ds-btn-o:hover{background:oklch(0.962 0.008 250)}.ds-btn-o:focus-visible{outline:none;box-shadow:0 0 0 3px oklch(0.55 0.13 259 / .5)}"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge-success",
+      "description": "Pill status chip in pastel tint.",
+      "html": "<span class=\"ds-badge\">Paid</span>",
+      "css": ".ds-badge{display:inline-flex;align-items:center;border-radius:9999px;padding:1.5px 6px;background:oklch(0.95 0.055 140);color:oklch(0.38 0.1 140);font:500 10px Inter,system-ui,sans-serif}"
+    },
+    {
+      "name": "Scan Status (compact)",
+      "kind": "custom",
+      "refersTo": "badge-success",
+      "description": "24px icon beside the status badge in the Delivery Receipts status cell; green when a scan exists, muted when not.",
+      "html": "<a class=\"ds-scan\" href=\"#\" aria-label=\"Scanned copy\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/></svg></a>",
+      "css": ".ds-scan{display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;border-radius:6px;color:oklch(0.55 0.14 140)}.ds-scan:hover{background:oklch(0.962 0.008 250)}.ds-scan:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.55 0.13 259)}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "White surface with hairline border and soft shadow.",
+      "html": "<div class=\"ds-card\"><strong>Title</strong><p>Body text</p></div>",
+      "css": ".ds-card{background:#fff;color:oklch(0.24 0.045 262);border:1px solid oklch(0.925 0.01 250 / .7);border-radius:16.8px;padding:18px;box-shadow:0 1px 2px oklch(0.3 0.06 260 / .05),0 4px 14px oklch(0.3 0.06 260 / .04);font:400 11px Inter,system-ui,sans-serif}.ds-card strong{font-weight:600;font-size:11px}"
+    },
+    {
+      "name": "Status Tile",
+      "kind": "custom",
+      "refersTo": "stat-tile",
+      "description": "Pastel filter tile above registers; selected adds a primary ring.",
+      "html": "<button class=\"ds-tile\"><span>Total</span><strong>128</strong></button>",
+      "css": ".ds-tile{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:60px;padding:6px 9px;border:0;border-radius:16.8px;background:oklch(0.945 0.035 250);color:oklch(0.36 0.12 260);font-family:Inter,system-ui,sans-serif;cursor:pointer;transition:transform .2s ease-out,box-shadow .2s ease-out}.ds-tile span{font-size:10px;opacity:.8}.ds-tile strong{font-size:16px;font-weight:600;line-height:1}.ds-tile:hover{transform:translateY(-1px);box-shadow:0 1px 2px oklch(0.3 0.06 260 / .05),0 4px 14px oklch(0.3 0.06 260 / .04)}.ds-tile:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.55 0.13 259)}"
+    },
+    {
+      "name": "Active Nav Pill",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Sidebar item; active state is a full tinted pill.",
+      "html": "<a class=\"ds-nav ds-nav-active\" href=\"#\">Dashboard</a>",
+      "css": ".ds-nav{display:block;padding:5px 9px;border-radius:9999px;color:oklch(0.28 0.05 262);font:400 11px Inter,system-ui,sans-serif;text-decoration:none}.ds-nav:hover{background:oklch(0.945 0.03 250)}.ds-nav-active{background:oklch(0.945 0.03 250);color:oklch(0.3 0.12 260);font-weight:600}.ds-nav:focus-visible{outline:2px solid oklch(0.55 0.13 259)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Operations Desk",
+    "overview": "White cards sit on a cool near-white canvas, inked in brand navy, with pastel tiles carrying status. The build follows the user-supplied SnowUI reference, recolored to the logo: a blue drop (primary) and a green leaf (success). Neutrals carry a faint blue hue so borders, text and surfaces share the logo's family. Operate mode: the shell recedes and the document registers do the work.\n\nIt refuses the stock grey shadcn look and the loud gradient admin template. Desktop runs a deliberately compact scale (11px body, 10px smallest, nothing below 10px); phones keep default sizes; printed and PDF documents keep legacy neutral tokens.",
+    "keyCharacteristics": [
+      "Cool-white canvas, white cards, hairline borders, one faint shadow.",
+      "Brand blue is the only action color; green appears only for healthy or positive state.",
+      "Pastel tints (blue, sky, green, slate) mark status; exceptions stay slate.",
+      "Large soft radii (12 to 17px), pill badges, full-pill active nav.",
+      "Dark theme is blue-tinted charcoal with a lighter blue primary and muted tints."
+    ],
+    "rules": [
+      {
+        "name": "The Healthy-Gets-Color Rule",
+        "body": "Total, completed, paid and approved states take blue or green; pending and created take sky; draft, cancelled and deleted stay slate.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tinted-Neutral Rule",
+        "body": "No pure grey in the app shell; every neutral carries blue chroma. Only print roots (.print-scale, .liquidation-document) and @media print use true neutrals.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Shadow Rule",
+        "body": "Everything that floats uses the card shadow; no other elevation values.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do take colors from the tokens above; tint neutrals toward hue 250.",
+      "Do use the pastel tint pair for any status chip or tile.",
+      "Do keep desktop text at 11px body and 10px secondary with nothing below 10px, and phone at default sizes.",
+      "Do put print-scale on any new print root and give it an explicit text size.",
+      "Do use 12 to 17px radii and the single card shadow."
+    ],
+    "donts": [
+      "Don't use stock grey neutrals or gradient admin styling in the app shell.",
+      "Don't let printed or PDF documents pick up the app theme.",
+      "Don't use green for anything but positive state.",
+      "Don't add new shadow values or hard offsets.",
+      "Don't restyle .login-shell; it keeps its own brand block."
+    ]
+  }
+}

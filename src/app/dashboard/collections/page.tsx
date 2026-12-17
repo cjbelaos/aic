@@ -271,14 +271,14 @@ export default function CollectionsPage() {
 
         if (status === "CANCELLED") {
           return (
-            <span className="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-semibold text-red-800 dark:bg-red-950 dark:text-red-300">
+            <span className="inline-flex items-center rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-semibold text-destructive dark:bg-destructive/10 dark:text-destructive">
               Cancelled
             </span>
           );
         }
 
         return (
-          <span className="inline-flex items-center rounded-full bg-yellow-100 px-2.5 py-0.5 text-xs font-semibold text-yellow-800 dark:bg-yellow-950 dark:text-yellow-300">
+          <span className="inline-flex items-center rounded-full bg-tint-amber px-2.5 py-0.5 text-xs font-semibold text-warning dark:bg-tint-amber dark:text-warning">
             Pending Schedule
           </span>
         );
@@ -297,7 +297,7 @@ export default function CollectionsPage() {
               variant="ghost"
               size="icon"
               disabled={isCancelled}
-              className="h-8 w-8 text-green-600 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950/50 disabled:opacity-30"
+              className="h-8 w-8 text-success hover:text-success hover:bg-tint-green dark:hover:bg-tint-green disabled:opacity-30"
               onClick={() => handleOpenLogModal(item)}
               title={isCancelled ? "Schedule Cancelled" : "Confirm Collection"}
             >
@@ -380,7 +380,7 @@ export default function CollectionsPage() {
         </Button>
       ),
       cell: ({ row }) => (
-        <span className="font-medium text-emerald-600">
+        <span className="font-medium text-success">
           {row.original.amountCollected.toLocaleString("en-PH", {
             style: "currency",
             currency: "PHP",
@@ -501,7 +501,7 @@ export default function CollectionsPage() {
             <Button
               onClick={handleCreateSchedule}
               disabled={scheduleSaving}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {scheduleSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save
               Schedule
@@ -581,7 +581,7 @@ export default function CollectionsPage() {
             <Button
               onClick={handleSaveCollection}
               disabled={logSaving}
-              className="bg-green-600 hover:bg-green-700 text-white"
+              className="bg-success hover:bg-success/90 text-primary-foreground"
             >
               {logSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{" "}
               Confirm Collection

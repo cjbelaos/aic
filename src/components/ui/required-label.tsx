@@ -13,7 +13,7 @@ export function RequiredLabel({ children, className }: RequiredLabelProps) {
   return (
     <Label className={className}>
       {children}
-      <span className="text-red-500 ml-0.5">*</span>
+      <span className="text-destructive ml-0.5">*</span>
     </Label>
   );
 }

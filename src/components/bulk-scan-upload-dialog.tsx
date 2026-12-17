@@ -65,13 +65,13 @@ const STATUS_LABELS: Record<BatchRowStatus, string> = {
 };
 
 const STATUS_CLASSES: Record<BatchRowStatus, string> = {
-  match: "border-green-600 text-green-700 dark:text-green-400",
-  check_number: "border-amber-500 text-amber-700 dark:text-amber-400",
-  replaces_scan: "border-amber-500 text-amber-700 dark:text-amber-400",
-  inactive: "border-amber-500 text-amber-700 dark:text-amber-400",
-  not_found: "border-red-600 text-red-700 dark:text-red-400",
-  unread: "border-red-600 text-red-700 dark:text-red-400",
-  duplicate: "border-red-600 text-red-700 dark:text-red-400",
+  match: "border-success/40 text-success",
+  check_number: "border-warning/40 text-warning",
+  replaces_scan: "border-warning/40 text-warning",
+  inactive: "border-warning/40 text-warning",
+  not_found: "border-destructive/40 text-destructive",
+  unread: "border-destructive/40 text-destructive",
+  duplicate: "border-destructive/40 text-destructive",
   skipped: "text-muted-foreground",
 };
 
@@ -351,8 +351,8 @@ export function BulkScanUploadDialog({
                       <td className="p-2">
                         {row.saveState === "saved" ? (
                           <div className="flex flex-col items-start gap-1">
-                            <Badge variant="outline" className="border-green-600 text-green-700 dark:text-green-400">Saved</Badge>
-                            {row.warning && <div className="max-w-56 text-xs text-amber-700 dark:text-amber-400">{row.warning}</div>}
+                            <Badge variant="outline" className="border-success/40 text-success">Saved</Badge>
+                            {row.warning && <div className="max-w-56 text-xs text-warning">{row.warning}</div>}
                           </div>
                         ) : row.saveState === "saving" ? (
                           <Badge variant="outline"><Loader2 className="mr-1 h-3 w-3 animate-spin" />Saving</Badge>
@@ -372,7 +372,7 @@ export function BulkScanUploadDialog({
                         ) : (
                           <Badge variant="outline" className={STATUS_CLASSES[status]}>{STATUS_LABELS[status]}</Badge>
                         )}
-                        {row.saveState === "failed" && row.error && <div className="mt-1 max-w-48 text-xs text-red-600">{row.error}</div>}
+                        {row.saveState === "failed" && row.error && <div className="mt-1 max-w-48 text-xs text-destructive">{row.error}</div>}
                       </td>
                       <td className="p-2">
                         {info?.hasScan && row.saveState !== "saved" && (

@@ -130,7 +130,7 @@ export default function SalesOrdersPage(): React.ReactNode {
       const busy = loadingActionId === order.order.salesOrderId;
       return <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
         <Button variant="ghost" size="icon" title={draft ? "Confirm the order to preview its PDF" : "Preview"} aria-label="Preview Sales Order PDF" disabled={busy || draft} onClick={() => void openPreview(order)}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}</Button>
-        <Button variant="ghost" size="icon" title="View PDF" aria-label="View Sales Order PDF" disabled={busy || draft} onClick={() => void openPdf(order)}><ExternalLink className="h-4 w-4 text-blue-600" /></Button>
+        <Button variant="ghost" size="icon" title="View PDF" aria-label="View Sales Order PDF" disabled={busy || draft} onClick={() => void openPdf(order)}><ExternalLink className="h-4 w-4 text-primary" /></Button>
         <Button variant="ghost" size="icon" title="View Items" aria-label="View Sales Order items" disabled={busy || !order.itemsCount} onClick={() => void openItems(order)}><FileText className="h-4 w-4" /></Button>
         {draft ? <><Button variant="ghost" size="icon" title="Edit" aria-label="Edit Sales Order" onClick={() => router.push(`/dashboard/sales-orders/${order.order.salesOrderId}/edit`)}><Pencil className="h-4 w-4" /></Button><Button variant="ghost" size="icon" title="Delete draft" aria-label="Delete draft Sales Order" onClick={() => setDeleteTarget(order)}><Trash2 className="h-4 w-4 text-destructive" /></Button></> : null}
       </div>;
@@ -141,7 +141,7 @@ export default function SalesOrdersPage(): React.ReactNode {
   const categoryOptions = [...new Set([...ORDER_CATEGORIES, ...rows.map((row) => row.category).filter(Boolean), ...(category !== "all" ? [category] : [])])];
 
   return (
-    <div className="p-3 sm:p-6 space-y-6 min-w-0">
+    <div className="space-y-3 min-w-0">
       <DocumentRegisterHeader title={view === "services" ? "Services / Repair Orders" : "Sales Orders"} loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => router.push(view === "services" ? "/dashboard/sales-orders" : "/dashboard/sales-orders?view=services")}>{view === "services" ? <FileText className="mr-2 h-4 w-4" /> : <Wrench className="mr-2 h-4 w-4" />}{view === "services" ? "All Orders" : "Services / Repair"}</Button><Button onClick={() => router.push("/dashboard/sales-orders/new")}><Plus className="mr-2 h-4 w-4" />Create Order</Button></div>} cards={["all", ...ORDER_STATUSES].map(item => ({ label: item === "all" ? "Total" : item.replaceAll("_", " ").toLowerCase().replace(/^./, char => char.toUpperCase()), count: matchingRows.filter(row => item === "all" || row.order.orderStatus === item).length, selected: status === item, onClick: () => setStatus(item) }))} />
 
       {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p> : null}

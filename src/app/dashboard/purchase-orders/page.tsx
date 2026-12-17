@@ -54,6 +54,7 @@ import { generatePurchaseOrderPdfBase64 } from "@/lib/purchaseOrderPdf";
 import { PurchaseOrderPreviewModal } from "@/components/purchase-order-preview-modal";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
 import { Badge } from "@/components/ui/badge";
+import { statusTone } from "@/lib/statusTone";
 import {
   Select,
   SelectContent,
@@ -513,14 +514,14 @@ export default function PurchaseOrderPage() {
             string,
             {
               label: string;
-              variant: "default" | "secondary" | "outline" | "destructive";
+              variant: "default" | "secondary" | "outline" | "destructive" | "success" | "info";
             }
           > = {
-            draft: { label: "Draft", variant: "outline" },
-            created: { label: "Created", variant: "secondary" },
-            printed: { label: "Printed", variant: "default" },
-            approved: { label: "Approved", variant: "default" },
-            completed: { label: "Completed", variant: "default" },
+            draft: { label: "Draft", variant: statusTone("draft") },
+            created: { label: "Created", variant: statusTone("created") },
+            printed: { label: "Printed", variant: statusTone("printed") },
+            approved: { label: "Approved", variant: "success" },
+            completed: { label: "Completed", variant: "success" },
             deleted: { label: "Deleted", variant: "destructive" },
             cancelled: { label: "Cancelled", variant: "destructive" },
           };
@@ -612,7 +613,7 @@ export default function PurchaseOrderPage() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8 text-blue-600 hover:text-blue-800"
+                  className="h-8 w-8 text-primary hover:text-primary"
                   onClick={() =>
                     window.open(row.original.driveFileLink, "_blank")
                   }
@@ -1116,7 +1117,7 @@ export default function PurchaseOrderPage() {
 
   return (
     <>
-      <div className="p-3 sm:p-6 space-y-6 min-w-0">
+      <div className="space-y-3 min-w-0">
         <DocumentRegisterHeader title="Purchase Orders" loading={loading} actions={<Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />Create New</Button>} cards={["all", ...Array.from(new Set(["draft", "created", "printed", "approved", "completed", "cancelled", ...orders.map(order => order.status || "created")]))].map(status => ({ label: status === "all" ? "Total" : status.charAt(0).toUpperCase() + status.slice(1), count: orders.filter(order => matchesDocumentSearch(registerSearch, [order.poNumber, order.date, order.supplierName, order.totalAmount, order.preparedBy, order.status]) && (status === "all" || (order.status || "created") === status)).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
         <EntityTable
           mobileLayout={{ primary: ["poNumber", "supplierName", "status", "date", "itemCount", "totalAmount"], labels: { poNumber: "PO number", supplierName: "Supplier", status: "Status", date: "Order date", itemCount: "Items", totalAmount: "Total amount", preparedBy: "Prepared by", lastUpdated: "Last updated", actions: "Actions" } }}

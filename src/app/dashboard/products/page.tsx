@@ -197,7 +197,7 @@ const columns: ColumnDef<ProductTableRow>[] = [
     cell: ({ row }) => {
       const value = row.original.pricePerUnit;
       return (
-        <span className="text-blue-600">
+        <span className="text-primary">
           {value.toLocaleString("en-PH", {
             style: "currency",
             currency: "PHP",

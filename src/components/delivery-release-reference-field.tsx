@@ -129,7 +129,7 @@ export function DeliveryReleaseReferenceField({
                 </ul>
               </div>
             )}
-            {salesOrderNotes?.heldWarnings.map((warning, index) => <p key={index} className="text-amber-600 dark:text-amber-400">{warning}</p>)}
+            {salesOrderNotes?.heldWarnings.map((warning, index) => <p key={index} className="text-warning">{warning}</p>)}
           </div>
         </>
       ) : mode === "TR_NUMBER" ? (

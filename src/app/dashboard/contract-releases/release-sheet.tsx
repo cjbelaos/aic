@@ -335,7 +335,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
                   </Button>
                 </div>
                 {r.contractItemId && r.quantity > r.owed && (
-                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                  <p className="text-xs text-warning">
                     More than owed ({r.owed}). The extra {r.quantity - r.owed} will not pay future periods; use Advance for that.
                   </p>
                 )}
@@ -404,7 +404,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
                 </span>
               </p>
               {summary.skipped.length > 0 && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">Left off this DR: {summary.skipped.join(", ")}</p>
+                <p className="text-xs text-warning">Left off this DR: {summary.skipped.join(", ")}</p>
               )}
               {blocker && <p id="release-blocker" className="text-xs text-muted-foreground">{blocker}</p>}
             </div>
