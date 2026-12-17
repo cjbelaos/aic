@@ -48,6 +48,8 @@ export interface CreateServiceInvoicePayload {
   contractId?: string;
   /** Linked Delivery Receipt number. */
   drNumber?: number | null;
+  /** Service Invoices without a DR: the center (a company billed through the customer) where the work was done. */
+  serviceLocationId?: string;
   /** Optional direct Sales Order link for services that do not have a DR. */
   salesOrderId?: string | null;
   /** Customer PO Number. A linked Delivery Receipt is the source of truth. */

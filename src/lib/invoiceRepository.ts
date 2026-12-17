@@ -69,6 +69,18 @@ export function createInvoiceRepository(invoiceKind: "service" | "sales") {
     if (site) return { version: 1, serviceCompanyId: site.companyId, serviceCompanyName: site.companyName, drCompanyId: dr.companyId };
     return { version: 1, serviceCompanyId: dr.companyId, serviceCompanyName: dr.companyName };
   }
+  /** The center a DR-less Service Invoice is for. It prints as "Service location" and owns the contract / Sales Order. */
+  async function serviceContextForLocation(customerId: string, locationId: string): Promise<ServiceInvoiceContext> {
+    const center = (await getCompanies()).find(c => c.companyId === locationId);
+    if (!center || center.billingCompanyId !== customerId || center.status !== "active") throw new InvoiceBillingError("The service location must be an active center billed through the customer.");
+    return { version: 1, serviceCompanyId: center.companyId, serviceCompanyName: center.companyName };
+  }
+  /** A center that is billed through a registered company is never the customer: the registered company is. */
+  function assertNotBilledThroughAnother(customer: { companyName: string; billingCompanyId?: string }, companies: { companyId: string; companyName: string }[]) {
+    if (invoiceKind !== "service" || !customer.billingCompanyId) return;
+    const registered = companies.find(c => c.companyId === customer.billingCompanyId)?.companyName ?? customer.billingCompanyId;
+    throw new InvoiceBillingError(`Bill ${registered} and set ${customer.companyName} as the service location.`);
+  }
   async function resolveInvoicePic(id: string | undefined) {
     if (!id?.trim()) throw new InvoiceBillingError("Assigned PIC is required for invoice delivery.");
     const user = await getUserById(id.trim());
@@ -732,11 +744,15 @@ async function processServiceInvoice(
       }
     }
 
-    const serviceContext = invoiceKind === "service" ? (copyExistingBilling ? copiedServiceContext : await serviceContextForDr(payload.drNumber)) : undefined;
+    const serviceContext = invoiceKind === "service"
+      ? (copyExistingBilling ? copiedServiceContext
+        : payload.drNumber || !payload.serviceLocationId ? await serviceContextForDr(payload.drNumber) : await serviceContextForLocation(payload.customerId, payload.serviceLocationId))
+      : undefined;
     const customers = await getCustomers();
     const company = customers.find((c) => c.companyId === payload.customerId);
     if (!company)
       throw new Error(`Customer "${payload.customerId}" not found.`);
+    if (!copyExistingBilling) assertNotBilledThroughAnother(company, customers);
     const companyName = company.companyName;
     const { address, tin } = billedPartyDetails(company, customers, serviceContext);
 
@@ -971,9 +987,16 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
     const itemRows = await findInvoiceItemRows(sheets, spreadsheetId, invoiceNo);
     const copiedItems = itemRows.map(({ rowData }) => ({ description: String(rowData[1] ?? ""), quantity: Number(rowData[2]) || 0, unitPrice: Number(rowData[3]) || 0, productId: String(rowData[5] ?? "") || undefined, productCategoryId: String(rowData[6] ?? "") || undefined }));
     hydrateInvoiceDiscount(copiedItems, invoiceDiscountSnapshot(metadata.discountData));
+    // A center billed through a registered company is re-billed to that company; the center becomes the service location.
+    const companies = await getCompanies();
+    const originalCustomer = companies.find((c) => c.companyId === String(row[2] ?? ""));
+    const registered = originalCustomer?.billingCompanyId ? companies.find((c) => c.companyId === originalCustomer.billingCompanyId) : undefined;
+    const copiedContext = registered && originalCustomer
+      ? { version: 1 as const, serviceCompanyId: originalCustomer.companyId, serviceCompanyName: originalCustomer.companyName, ...metadata.serviceContext }
+      : metadata.serviceContext;
     const replacement = await processServiceInvoice({
       invoiceNo: "", status: "draft", date: String(row[1] ?? ""),
-      customerId: String(row[2] ?? ""), preparedBy: String(row[3] ?? ""),
+      customerId: registered?.companyId ?? String(row[2] ?? ""), preparedBy: String(row[3] ?? ""),
       items: copiedItems,
       contractId: String(row[10] ?? ""), drNumber: Number(row[11]) || undefined,
       billingMode: metadata.billingMode ?? (row[10] ? "PMS_CONTRACT" : "REGULAR"),
@@ -983,7 +1006,7 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
       referenceMode: row[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER",
       discountSettings: invoiceDiscountSnapshot(metadata.discountData)?.discountSettings,
       poNo: String(row[16] ?? ""), trNo: String(row[17] ?? ""), salesOrderId: String(row[18] ?? "") || undefined,
-    }, userId, true, metadata.serviceContext);
+    }, userId, true, copiedContext);
     replacementNo = replacement.invoiceNo;
   }
   const replacementRowNumber = await findInvoiceRow(sheets, spreadsheetId, replacementNo);
@@ -1052,7 +1075,12 @@ async function updateServiceInvoice(
       : undefined;
     const serviceContext = invoiceKind === "service" && currentMetadata.serviceContext
       ? (linkedDrNumber === Number(currentRow[11]) ? currentMetadata.serviceContext : await serviceContextForDr(linkedDrNumber)) : undefined;
-    if (serviceContext && payload.customerId && payload.customerId !== String(currentRow[2]) && !(await getCustomers()).some(c => c.companyId === payload.customerId && c.status === "active")) throw new InvoiceBillingError("Choose an active billing customer.");
+    if (serviceContext && payload.customerId && payload.customerId !== String(currentRow[2])) {
+      const customers = await getCustomers();
+      const chosen = customers.find(c => c.companyId === payload.customerId && c.status === "active");
+      if (!chosen) throw new InvoiceBillingError("Choose an active billing customer.");
+      assertNotBilledThroughAnother(chosen, customers);
+    }
     const references = await resolveInvoiceReferences({
       drNumber: linkedDrNumber,
       referenceMode: payload.referenceMode ?? (currentRow[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER"),

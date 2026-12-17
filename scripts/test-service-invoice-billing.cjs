@@ -84,6 +84,10 @@ async function main() {
   let writes = [];
   const headers = ["InvoiceNo", "Date", "CustomerId", "PreparedBy", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt", "Status", "DriveFileLink", "ContractId", "DRNo", "AssignedTechnicianUserId", "AssignedTechnicianName", "ServiceReportId", "ServiceReportStatus", "PONumber", "TRNumber", "SalesOrderId", "ManualCompletionData", "ReferenceMode"];
   const stop = new Error("STOP_AFTER_HEADER_WRITE");
+  // A registered company, a center billed through it, and a company that is neither.
+  const center = { companyId: "COMP-CTR", companyName: "TAGAYTAY MEDICAL CENTER - ANGONO", billingCompanyId: regular.customerId, status: "active" };
+  const companies = [{ companyId: regular.customerId, companyName: "TAGAYTAY MEDICAL CENTER" }, center, { companyId: "COMP-122", companyName: "HOLY FAMILY" }];
+  const centerContract = { ...contract, id: "CTR-CTR", companyId: center.companyId };
   const sheets = { spreadsheets: { values: {
     get: async ({ range }) => ({ data: { values: range === "ServiceInvoices!A2:A" ? [[row[0]]] : range === "ServiceInvoices!A1:U1" ? [headers] : range.startsWith("ServiceInvoiceItems!") ? [[row[0], regular.items[0].description, 1, 4500, 4500]] : [row] } }),
     append: async request => { writes.push(request.requestBody.values[0]); throw stop; },
@@ -92,11 +96,11 @@ async function main() {
   const storage = load("src/lib/serviceInvoiceSheets.ts", {
     "@/lib/documentHandoverCommit": { commitDocumentWithHandover: async source => { writes.push(source.row); throw stop; } },
     "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "fixture" },
-    "@/lib/companySheets": { getCompanies: async () => [{ companyId: regular.customerId, companyName: "TAGAYTAY MEDICAL CENTER" }, { companyId: "COMP-122", companyName: "HOLY FAMILY" }], getCustomers: async () => [{ companyId: regular.customerId, companyName: "TAGAYTAY MEDICAL CENTER" }] },
+    "@/lib/companySheets": { getCompanies: async () => companies, getCustomers: async () => companies.filter(c => c.companyId !== "COMP-122") },
     "@/lib/deliverySheets": { getDeliveryReceipts: async () => [{ drNumber: 3941, companyId: "COMP-336", companyName: "HEMOTEK CABANATUAN" }, { drNumber: 4096, companyId: regular.customerId, companyName: "TAGAYTAY MEDICAL CENTER", forCompanyId: "COMP-122" }], resolveDeliveryReceiptReferences: async drNumber => drNumber === 4096 ? { poNo: "", trNo: "" } : ({ salesOrderId: "SO-TEST", poNo: "PO", trNo: "SO" }), resolveDeliveryReceiptDeliveredBy: async () => ({ deliveredById: "tech", deliveredByName: "Technician" }) },
     "@/lib/salesOrders/service": { getOrderDetail: async () => ({ order: { customerId: "COMP-336", salesOrderNo: "SO-1", billingType: "SERVICE_INVOICE" }, items: [], category: "Service", totals: { grandTotal: 1000000 } }) },
     "@/lib/userSheets": { getUserById: async id => ({ userId: id, fullName: "Technician" }) },
-    "@/lib/contractSheets": { getContracts: async () => [contract] },
+    "@/lib/contractSheets": { getContracts: async () => [contract, centerContract] },
     "@/lib/serviceInvoiceBilling": billing,
     "@/lib/serviceInvoiceFilters": filters,
     "./serviceInvoiceDiscounts": { resolveInvoiceDiscount: () => undefined, hydrateInvoiceDiscount: () => {}, invoiceDiscountSnapshot: () => undefined, invoiceTotals: load("src/lib/serviceInvoiceDiscounts.ts").invoiceTotals },
@@ -142,6 +146,31 @@ async function main() {
     await assert.rejects(storage.updateServiceInvoice("1721", { ...regular, contractId: "", referenceMode: "TR_NUMBER", drNumber: 4096 }, "tester"), error => error === stop);
     assert.equal(writes[0][12], "stored-tech", "Editing without a technician keeps the stored Service Technician");
     row[12] = "tech"; row[13] = "";
+
+    // Multi-center customers: the registered company is billed, the center is the service location.
+    writes = [];
+    await assert.rejects(storage.processServiceInvoice({ ...create, customerId: center.companyId, status: "draft" }, "tester"), /Bill TAGAYTAY MEDICAL CENTER and set TAGAYTAY MEDICAL CENTER - ANGONO as the service location/);
+    assert.equal(writes.length, 0, "A center is never the customer of a new Service Invoice");
+    await assert.rejects(storage.processServiceInvoice({ ...create, serviceLocationId: "COMP-122", status: "draft" }, "tester"), /service location must be an active center/);
+    assert.equal(writes.length, 0, "A service location must be billed through the customer");
+    await assert.rejects(storage.processServiceInvoice({ ...create, serviceLocationId: center.companyId, status: "draft" }, "tester"), error => error === stop);
+    assert.equal(writes[0][2], regular.customerId, "The registered company is the customer");
+    assert.deepEqual(JSON.parse(writes[0][19]).serviceContext, { version: 1, serviceCompanyId: center.companyId, serviceCompanyName: center.companyName });
+    writes = [];
+    await assert.rejects(storage.processServiceInvoice({ ...create, ...pms, contractId: centerContract.id, serviceLocationId: center.companyId, status: "draft" }, "tester"), error => error === stop);
+    assert.equal(writes[0][10], centerContract.id, "The center keeps its PMS contract while the registered company is billed");
+    writes = [];
+    await assert.rejects(storage.processServiceInvoice({ ...create, ...pms, contractId: centerContract.id, status: "draft" }, "tester"), /different customer/);
+    assert.equal(writes.length, 0, "A center contract needs its center as the service location");
+
+    // Cancel and re-make an invoice addressed to a center.
+    const addressedToCenter = row.slice(); addressedToCenter[2] = center.companyId; addressedToCenter[10] = ""; addressedToCenter[19] = JSON.stringify({ billingMode: "REGULAR", manualCategories: ["Service"], paymentStatus: "unpaid" });
+    const savedRow = row; row = addressedToCenter;
+    writes = [];
+    await assert.rejects(storage.cancelAndCreateCorrectedServiceInvoice("1721", "tester", "Addressed to the center"), error => error === stop);
+    assert.equal(writes[0][2], regular.customerId, "The copy is billed to the registered company");
+    assert.deepEqual(JSON.parse(writes[0][19]).serviceContext, { version: 1, serviceCompanyId: center.companyId, serviceCompanyName: center.companyName }, "The old customer becomes the service location");
+    row = savedRow;
     writes = [];
     row[8] = "draft";
     await assert.rejects(storage.updateServiceInvoice("1721", { status: "created", billingMode: "REGULAR", contractId: "", manualCategories: [] }, "tester"), /Select an invoice category/);

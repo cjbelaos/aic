@@ -441,6 +441,8 @@ export default function ServiceInvoicesClient({
   const [linkedDrNumber, setLinkedDrNumber] = useState("");
   const [linkedSalesOrderId, setLinkedSalesOrderId] = useState("");
   const [selectedContractId, setSelectedContractId] = useState("");
+  /** Service Invoice with no DR: the center the work was done at, billed through the customer. */
+  const [serviceLocationId, setServiceLocationId] = useState("");
   const [billingMode, setBillingMode] = useState<InvoiceBillingMode>("REGULAR");
   const [createCategories, setCreateCategories] = useState<string[]>([]);
   const [drCustomers, setDrCustomers] = useState<Record<string, string>>({});
@@ -737,6 +739,15 @@ export default function ServiceInvoicesClient({
   }, [optionsReload, lists]);
 
   /* Derived options */
+  // A center billed through a registered company is never the customer of a Service Invoice.
+  const createCustomerOptions = useMemo(
+    () => companies.filter((c) => isSales || !c.billingCompanyId).map((c) => ({ value: c.companyId, label: c.companyName })),
+    [companies, isSales],
+  );
+  const serviceLocationOptions = useMemo(
+    () => (isSales || !selectedCustomer ? [] : companies.filter((c) => c.billingCompanyId === selectedCustomer && c.status === "active").map((c) => ({ value: c.companyId, label: c.companyName }))),
+    [companies, isSales, selectedCustomer],
+  );
   const customerOptions = useMemo(
     () =>
       companies.map((c) => ({
@@ -1521,6 +1532,7 @@ export default function ServiceInvoicesClient({
     setPoNo("");
     setTrNo("");
     setSelectedContractId("");
+    setServiceLocationId("");
     setBillingMode("REGULAR");
     setCreateCategories([]);
     setShowErrors(null);
@@ -1533,7 +1545,7 @@ export default function ServiceInvoicesClient({
   // The server prints a "Service location" line on Service Invoices with a linked DR; it takes space too.
   const printOverflow = (items: LineItem[], branch: { companyName: string } | null) =>
     printOverflowMessage(items, !isSales && branch ? { version: 1, serviceCompanyName: branch.companyName } : undefined, printedLineCount);
-  const createOverflow = printOverflow(lineItems, serviceBranch);
+  const createOverflow = printOverflow(lineItems, serviceBranch ?? (serviceLocationId ? { companyName: serviceLocationOptions.find((o) => o.value === serviceLocationId)?.label ?? "" } : null));
 
   const validateCreate = (final: boolean) => {
     const e: Record<string, string> = {};
@@ -1565,7 +1577,7 @@ export default function ServiceInvoicesClient({
     requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
     return true;
   };
-  const createFormKey = JSON.stringify([invoiceNo, selectedCustomer, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
+  const createFormKey = JSON.stringify([invoiceNo, selectedCustomer, serviceLocationId, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
   useEffect(() => {
     if (!modalOpen) { createBaselineStage.current = 0; return; }
     // openCreateModal sets every field in one batch, so the first commit with the dialog open is the clean form.
@@ -1587,6 +1599,7 @@ export default function ServiceInvoicesClient({
   const applyCustomer = (customer: string) => {
     setSelectedCustomer(customer);
     setSelectedContractId("");
+    setServiceLocationId("");
     if (billingMode === "PMS_CONTRACT") setLineItems([]);
     setLinkedDrNumber("");
     setLinkedSalesOrderId("");
@@ -1688,6 +1701,7 @@ export default function ServiceInvoicesClient({
         manualCategories: billingMode === "REGULAR" ? createCategories : [],
         contractId: billingMode === "PMS_CONTRACT" ? selectedContractId : "",
         drNumber: linkedDrNumber ? parseInt(linkedDrNumber, 10) : undefined,
+        serviceLocationId: !linkedDrNumber && serviceLocationId ? serviceLocationId : undefined,
         referenceMode: referenceMode || "SALES_ORDER",
         salesOrderId: linkedDrNumber
           ? undefined
@@ -1739,6 +1753,7 @@ export default function ServiceInvoicesClient({
         manualCategories: billingMode === "REGULAR" ? createCategories : [],
         contractId: billingMode === "PMS_CONTRACT" ? selectedContractId : "",
         drNumber: linkedDrNumber ? parseInt(linkedDrNumber, 10) : undefined,
+        serviceLocationId: !linkedDrNumber && serviceLocationId ? serviceLocationId : undefined,
         referenceMode: referenceMode || "SALES_ORDER",
         salesOrderId: linkedDrNumber
           ? undefined
@@ -2650,12 +2665,25 @@ export default function ServiceInvoicesClient({
                       }
                       applyCustomer(customer);
                     }}
-                    options={customerOptions}
+                    options={createCustomerOptions}
                     triggerProps={{ "aria-labelledby": "lbl-customer-create" }}
                     placeholder="Select Customer"
                   />
                   <FieldError id="err-customer" message={createErrors.customer} />
                 </div>
+                {serviceLocationOptions.length > 0 && !linkedDrNumber && (
+                  <div className="space-y-1.5 md:col-span-12">
+                    <Label id="lbl-service-location-create">Service location (optional)</Label>
+                    <SearchableSelect
+                      value={serviceLocationId}
+                      onValueChange={(center) => { setServiceLocationId(center); setSelectedContractId(""); if (billingMode === "PMS_CONTRACT") setLineItems([]); }}
+                      options={serviceLocationOptions}
+                      triggerProps={{ "aria-labelledby": "lbl-service-location-create" }}
+                      placeholder="Select the center where the work was done"
+                    />
+                    <p className="text-sm text-muted-foreground">The invoice is addressed to the customer. This center prints as Service location under the items.</p>
+                  </div>
+                )}
                 <div className="space-y-1.5 md:col-span-3">
                   <Label htmlFor="create-date">
                     Date <span className="text-destructive">*</span>
@@ -2680,7 +2708,7 @@ export default function ServiceInvoicesClient({
 
             <FormSection title="Billing and items">
               <InvoiceBillingFields invoiceKind={invoiceKind}
-                mode={billingMode} contractId={selectedContractId} customerId={serviceBranch?.companyId || selectedCustomer}
+                mode={billingMode} contractId={selectedContractId} customerId={serviceBranch?.companyId || serviceLocationId || selectedCustomer}
                 contracts={contracts} categories={createCategories} onCategoriesChange={setCreateCategories}
                 automatic={!!linkedSalesOrderId || !!drSalesOrders[linkedDrNumber]}
                 date={invoiceDate} pmsItem={lineItems[0]}
@@ -2693,7 +2721,7 @@ export default function ServiceInvoicesClient({
                 onModeChange={(mode) => {
                   const apply = () => {
                   try {
-                    const contract = contracts.find(c => c.id === selectedContractId && c.companyId === (serviceBranch?.companyId || selectedCustomer));
+                    const contract = contracts.find(c => c.id === selectedContractId && c.companyId === (serviceBranch?.companyId || serviceLocationId || selectedCustomer));
                     const items = mode === "PMS_CONTRACT" && contract ? [pmsInvoiceItem(invoiceDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract))] : [];
                     setBillingMode(mode);
                     setLineItems(items);
@@ -3502,6 +3530,16 @@ export default function ServiceInvoicesClient({
               This cancels the invoice and creates an editable corrected draft. Only unpaid invoices can be cancelled, and the cancellation cannot be undone.
             </DialogDescription>
           </DialogHeader>
+          {(() => {
+            const center = companies.find(c => c.companyId === cancelTarget?.customerId);
+            const registered = center?.billingCompanyId ? companies.find(c => c.companyId === center.billingCompanyId) : null;
+            if (!center || !registered) return null;
+            return (
+              <p className="rounded-md bg-muted p-2 text-sm">
+                The corrected draft will be billed to <strong>{registered.companyName}</strong>, with <strong>{center.companyName}</strong> as the service location.
+              </p>
+            );
+          })()}
           <Label htmlFor="cancel-reason">Reason (required)</Label>
           <Textarea
             id="cancel-reason"
