@@ -130,6 +130,7 @@ export async function GET(
         items,
         discountSettings: discountData?.discountSettings,
         discountAmount: discountData?.discountAmount,
+        withholdingApplied: metadata.withholdingApplied as boolean | undefined,
         status: invRow[8] === "paid" ? "created" : String(invRow[8] ?? "created").trim(),
         paymentStatus: paymentStatusFor(String(invRow[8]), metadata),
         scannedFileLink: metadata.scannedFileLink,

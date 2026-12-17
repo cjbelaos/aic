@@ -292,7 +292,7 @@ export default function ServiceInvoicePrintDocument({
     return sum + (item.amount ?? (item.quantity || 0) * (item.unitPrice || 0));
   }, 0);
 
-  const totals = invoiceTotals({ items: rows.filter((item): item is ServiceInvoiceItem => Boolean(item)), discountAmount: si.discountAmount, invoiceKind: si.invoiceKind });
+  const totals = invoiceTotals({ items: rows.filter((item): item is ServiceInvoiceItem => Boolean(item)), discountAmount: si.discountAmount, invoiceKind: si.invoiceKind, withholdingApplied: si.withholdingApplied });
   const { vatableSales, vat, totalSalesVatInclusive, lessVat, amountNetOfVat, lessDiscount, addVat, lessWithholdingTax, totalAmountDue } = totals;
 
   /* ---------------------------------------------------------------------------

@@ -7,6 +7,8 @@ export interface InvoiceTrackingFields {
   assignedPicName?: string;
   discountSettings?: DiscountSettings;
   discountAmount?: number;
+  /** Withholding tax applied to this invoice. Absent on invoices saved before the option existed, which keep it. */
+  withholdingApplied?: boolean;
   paymentStatus?: InvoicePaymentStatus;
   scannedFileLink?: string;
   scannedStatus?: "scanned" | "not_scanned";
@@ -36,6 +38,8 @@ export interface CreateServiceInvoicePayload {
   billingMode?: "REGULAR" | "PMS_CONTRACT";
   manualCategories?: string[];
   discountSettings?: DiscountSettings;
+  /** Apply withholding tax (2% service, 1% sales). Defaults to off for new invoices. */
+  withholdingApplied?: boolean;
   /** Invoice number typed from the physical paper. Required, must be unique. */
   invoiceNo: string;
   date: string;

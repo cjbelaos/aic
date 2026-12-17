@@ -260,6 +260,7 @@ type ManualCompletionData = InvoiceTrackingData & {
   billingMode?: InvoiceBillingMode;
   billingHistory?: Array<{ fromContractId: string; toContractId: string; billingMode: InvoiceBillingMode; changedBy: string; changedAt: string }>;
   manualCategories?: string[];
+  withholdingApplied?: boolean;
   replacesInvoiceNo?: string;
   replacementInvoiceNo?: string;
   status?: "COMPLETED" | "REVERSED";
@@ -557,6 +558,7 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
           items: itemsByInvoice.get(invoiceNo) || [],
           discountSettings: discountData?.discountSettings,
           discountAmount: discountData?.discountAmount,
+          withholdingApplied: manualCompletion.withholdingApplied,
         };
       })
       .filter((d): d is NonNullable<typeof d> => d != null)
@@ -815,7 +817,7 @@ async function processServiceInvoice(
       references.poNo, // Q: PONumber
       references.trNo, // R: TRNumber
       references.salesOrderId || "", // S: direct SalesOrderId
-      JSON.stringify({ serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), discountData, billingMode: billing.billingMode, manualCategories: billing.manualCategories }), // T: metadata
+      JSON.stringify({ serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), discountData, withholdingApplied: payload.withholdingApplied === true, billingMode: billing.billingMode, manualCategories: billing.manualCategories }), // T: metadata
       payload.referenceMode || "SALES_ORDER", // U: ReferenceMode
     ];
     if (headerRow.length !== SERVICE_INVOICES_HEADERS.length) {
@@ -919,6 +921,7 @@ async function processServiceInvoice(
       items: payload.items,
       discountSettings: discountData.discountSettings,
       discountAmount: discountData.discountAmount,
+      withholdingApplied: payload.withholdingApplied === true,
       status: payload.status || "created",
 
       contractId: payload.contractId,
@@ -1005,6 +1008,7 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
       assignedTechnicianUserId: String(row[12] ?? "") || undefined,
       referenceMode: row[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER",
       discountSettings: invoiceDiscountSnapshot(metadata.discountData)?.discountSettings,
+      withholdingApplied: metadata.withholdingApplied !== false,
       poNo: String(row[16] ?? ""), trNo: String(row[17] ?? ""), salesOrderId: String(row[18] ?? "") || undefined,
     }, userId, true, copiedContext);
     replacementNo = replacement.invoiceNo;
@@ -1108,6 +1112,8 @@ async function updateServiceInvoice(
       : validateBilling({ date: payload.date ?? String(currentRow[1] ?? "").trim(), billingMode, contractId, customerId: serviceOwnerCompanyId(serviceContext) ?? payload.customerId ?? String(currentRow[2] ?? ""), salesOrderId: references.salesOrderId, drNumber: linkedDrNumber, manualCategories: payload.manualCategories ?? currentMetadata.manualCategories, items: discountItems }, contractId ? (await getContracts()).find(contract => contract.id === contractId) : undefined, oldStatus !== "draft" && contractId === String(currentRow[10] ?? ""));
     const billingHistory = [...(currentMetadata.billingHistory ?? [])];
     if (billing.contractId !== String(currentRow[10] ?? "")) billingHistory.push({ fromContractId: String(currentRow[10] ?? ""), toContractId: billing.contractId, billingMode: billing.billingMode, changedBy: userId, changedAt: updatedAt });
+    // Only drafts and created invoices can change it; invoices saved before the option existed keep withholding.
+    const withholdingApplied = ["draft", "created"].includes(newStatus) && payload.withholdingApplied !== undefined ? payload.withholdingApplied : currentMetadata.withholdingApplied as boolean | undefined;
     const previousDiscount = invoiceDiscountSnapshot(currentMetadata.discountData);
     if (!payload.items) hydrateInvoiceDiscount(discountItems, previousDiscount);
     let discountData = ["draft", "created"].includes(newStatus)
@@ -1181,7 +1187,7 @@ async function updateServiceInvoice(
       references.poNo, // Q: PONumber
       references.trNo, // R: TRNumber
       references.salesOrderId || "", // S: direct SalesOrderId
-      JSON.stringify({ ...currentMetadata, serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), billingMode: billing.billingMode, manualCategories: billing.manualCategories, billingHistory, discountData, paymentStatus: paymentStatusFor(oldStatus, currentMetadata), ...(newStatus === "void" ? { statusReason, statusHistory: [...(Array.isArray(currentMetadata.statusHistory) ? currentMetadata.statusHistory : []), { status: "void", reason: statusReason!, changedBy: userId, changedAt: updatedAt }] } : {}) }), // T: metadata
+      JSON.stringify({ ...currentMetadata, serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), billingMode: billing.billingMode, manualCategories: billing.manualCategories, billingHistory, discountData, withholdingApplied, paymentStatus: paymentStatusFor(oldStatus, currentMetadata), ...(newStatus === "void" ? { statusReason, statusHistory: [...(Array.isArray(currentMetadata.statusHistory) ? currentMetadata.statusHistory : []), { status: "void", reason: statusReason!, changedBy: userId, changedAt: updatedAt }] } : {}) }), // T: metadata
       payload.referenceMode ?? (currentRow[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER"), // U: ReferenceMode
     ];
 
@@ -1321,6 +1327,7 @@ async function updateServiceInvoice(
       items: discountItems,
       discountSettings: finalDiscount?.discountSettings,
       discountAmount: finalDiscount?.discountAmount,
+      withholdingApplied,
     };
   } catch (error) {
     console.error("Failed to update service invoice:", error);

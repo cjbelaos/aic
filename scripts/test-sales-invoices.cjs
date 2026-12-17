@@ -44,6 +44,15 @@ async function main() {
     assert.equal(discounted.vatableSales, 10000);
     assert.equal(discounted.lessWithholdingTax, kind === "service" ? 200 : 100);
   }
+  for (const kind of ["service", "sales"]) {
+    const off = invoiceTotals({ ...fixture, invoiceKind: kind, withholdingApplied: false });
+    assert.equal(off.lessWithholdingTax, 0, "Withholding off prints 0");
+    assert.equal(off.totalAmountDue, off.totalSalesVatInclusive, "Withholding off: Total Amount Due equals Total Sales");
+    const on = invoiceTotals({ ...fixture, invoiceKind: kind, withholdingApplied: true });
+    assert.equal(on.lessWithholdingTax, kind === "service" ? 250 : 125);
+    assert.equal(on.totalAmountDue, kind === "service" ? 13750 : 13875);
+    assert.equal(off.grandTotal, 14000, "Receivable total never depends on withholding");
+  }
   for (const value of [[], ["Service"], ["PMS"], ["Parts", "PMS"]]) assert.throws(() => filters.validateSalesInvoiceCategories(value));
   assert.deepEqual(filters.validateSalesInvoiceCategories(["Parts", "Project"]), ["Parts", "Project"]);
   const source = { category: "Parts", totals: { grandTotal: 504 }, order: { salesOrderId: "SO-1", salesOrderNo: "SO-001", customerId: "C1", version: 1, billingType: "SALES_INVOICE", discountSettings: { mode: "OVERALL", type: "PERCENT", value: 10, basis: "VAT_INCLUSIVE", scope: "FULL_LINE" } }, items: [{ salesOrderItemId: "L1", salesOrderId: "SO-1", lineStatus: "ACTIVE", priceSource: "MANUAL", quotationLineReference: "", description: "Supply", quantity: 5, unitPrice: 112, discountAmount: 56, taxMode: "VAT_INCLUSIVE", taxRate: 0.12 }] };
@@ -128,9 +137,18 @@ async function main() {
     await assert.rejects(sales.updateServiceInvoiceCategory("1002", [], "tester"));
     const serviceList = await service.getServiceInvoices();
     assert.equal(serviceList.length, 1);
-    assert.equal(invoiceTotals(serviceList[0]).lessWithholdingTax, 250);
-    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 125);
-    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 13875);
+    // New invoices start without withholding.
+    assert.equal(serviceList[0].withholdingApplied, false);
+    assert.equal(invoiceTotals(serviceList[0]).lessWithholdingTax, 0);
+    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 0);
+    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 14000);
+    // Invoices saved before the option existed carry no flag and keep withholding.
+    for (const row of [db.ServiceInvoices[1], db.SalesInvoices[1]]) { const meta = JSON.parse(row[19]); delete meta.withholdingApplied; row[19] = JSON.stringify(meta); }
+    const legacyService = await service.getServiceInvoices(), legacySales = await sales.getServiceInvoices();
+    assert.equal(legacyService[0].withholdingApplied, undefined);
+    assert.equal(invoiceTotals(legacyService[0]).lessWithholdingTax, 250);
+    assert.equal(invoiceTotals(legacySales.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 125);
+    assert.equal(invoiceTotals(legacySales.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 13875);
 
     db.DocumentHandover.push(
       ["service-1", "service_invoice", "1001", "Fixture Customer", "", "", "", "", "", "handed_over"],

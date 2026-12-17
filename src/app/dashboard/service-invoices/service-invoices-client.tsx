@@ -420,6 +420,8 @@ export default function ServiceInvoicesClient({
   const [discountSettings, setDiscountSettings] = useState(defaultDiscount());
   const [editDiscountSettings, setEditDiscountSettings] =
     useState(defaultDiscount());
+  const [withholdingApplied, setWithholdingApplied] = useState(false);
+  const [editWithholdingApplied, setEditWithholdingApplied] = useState(false);
   const [editDrLoading, setEditDrLoading] = useState(false);
   const [editServiceBranch, setEditServiceBranch] = useState<{ companyId: string; companyName: string } | null>(null);
   const [editBillingCustomer, setEditBillingCustomer] = useState("");
@@ -1524,6 +1526,7 @@ export default function ServiceInvoicesClient({
     setLineItems([]);
     loadedDr.current = ""; setServiceBranch(null);
     setDiscountSettings(defaultDiscount());
+    setWithholdingApplied(false);
     setLinkedDrNumber("");
     setLinkedSalesOrderId("");
     setReferenceMode(null);
@@ -1577,7 +1580,7 @@ export default function ServiceInvoicesClient({
     requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
     return true;
   };
-  const createFormKey = JSON.stringify([invoiceNo, selectedCustomer, serviceLocationId, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
+  const createFormKey = JSON.stringify([withholdingApplied, invoiceNo, selectedCustomer, serviceLocationId, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
   useEffect(() => {
     if (!modalOpen) { createBaselineStage.current = 0; return; }
     // openCreateModal sets every field in one batch, so the first commit with the dialog open is the clean form.
@@ -1690,6 +1693,7 @@ export default function ServiceInvoicesClient({
         customerId: selectedCustomer,
         preparedBy,
         discountSettings,
+        withholdingApplied,
         items: lineItems.map((li) => ({
           productId: li.productId,
           description: li.description,
@@ -1741,6 +1745,7 @@ export default function ServiceInvoicesClient({
         customerId: selectedCustomer,
         preparedBy: preparedBy || "",
         discountSettings,
+        withholdingApplied,
         items: lineItems.map((li) => ({
           productId: li.productId,
           description: li.description,
@@ -1807,6 +1812,7 @@ export default function ServiceInvoicesClient({
       setEditContractId(editTarget.contractId || "");
       setEditInvoiceNo("");
       setEditDiscountSettings(editTarget.discountSettings ?? defaultDiscount());
+      setEditWithholdingApplied(editTarget.withholdingApplied !== false);
       setEditLineItems(
         editTarget.items.map((item) => ({
           productId: item.productId,
@@ -1912,6 +1918,7 @@ export default function ServiceInvoicesClient({
         date: editDate,
         status: editStatus,
         discountSettings: editDiscountSettings,
+        withholdingApplied: editWithholdingApplied,
         statusReason: editStatus === "void" ? voidReason : undefined,
         billingMode: editBillingMode,
         contractId: editBillingMode === "PMS_CONTRACT" ? editContractId : "",
@@ -2800,6 +2807,10 @@ export default function ServiceInvoicesClient({
                     }
                   />
                 </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox id="withholding-applied" checked={withholdingApplied} onCheckedChange={(checked) => setWithholdingApplied(checked === true)} />
+                  <Label htmlFor="withholding-applied" className="font-normal">Apply withholding tax ({invoiceKind === "sales" ? "1%" : "2%"})</Label>
+                </div>
 
               </div>
             </FormSection>
@@ -3301,7 +3312,10 @@ export default function ServiceInvoicesClient({
                   }
                 />
               </div>
-
+              <div className="flex items-center gap-2">
+                <Checkbox id="edit-withholding-applied" checked={editWithholdingApplied} onCheckedChange={(checked) => setEditWithholdingApplied(checked === true)} />
+                <Label htmlFor="edit-withholding-applied" className="font-normal">Apply withholding tax ({invoiceKind === "sales" ? "1%" : "2%"})</Label>
+              </div>
             </div>
             </FormSection>
             <FormSection title="References and delivery">
