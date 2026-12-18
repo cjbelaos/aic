@@ -1,5 +1,6 @@
-import { isPostgresBackend } from "@/lib/db/postgres";
-import { getDatabaseSpreadsheetId, getSheetsClient } from "@/lib/googleSheets";
+import { dbQuery, inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
+import { sheetRowsForRange } from "@/lib/db/sheetRows";
+import { getDatabaseSpreadsheetId, getSheetsClient, inMirrorWindow } from "@/lib/googleSheets";
 import { getServiceInvoices } from "@/lib/serviceInvoiceSheets";
 import { getCompanies } from "@/lib/companySheets";
 import { readSalesOrderItemsAll } from "@/lib/salesOrders/repository";
@@ -39,6 +40,24 @@ async function recordMeta(sheets: Awaited<ReturnType<typeof getSheetsClient>>, s
   }
 }
 
+const META_KIND = "service_invoice";
+
+/** PostgreSQL: what the mirror last wrote per invoice lives in aic.mirror_tracker_meta, not in the invoice row. */
+async function readMetaPg(): Promise<Map<string, TrackerSyncMeta>> {
+  const rows = await dbQuery<{ key: string; meta: TrackerSyncMeta }>("select key, meta from aic.mirror_tracker_meta where kind = $1", [META_KIND]);
+  return new Map(rows.map(row => [row.key, row.meta]));
+}
+async function recordMetaPg(updates: Map<number, TrackerSyncMeta>, dbRows: unknown[][]) {
+  if (!updates.size) return;
+  await inTransaction("system:mirror", async () => {
+    for (const [row, meta] of updates) {
+      const invoiceNo = String(dbRows[row - 1]?.[0] ?? "").trim();
+      if (!invoiceNo) continue;
+      await txQuery("insert into aic.mirror_tracker_meta (kind, key, meta) values ($1, $2, $3::jsonb) on conflict (kind, key) do update set meta = excluded.meta", [META_KIND, invoiceNo, JSON.stringify(meta)]);
+    }
+  });
+}
+
 /** Syncs in this server process run one at a time, so two of them never race for the same tracker row. */
 let queue: Promise<unknown> = Promise.resolve();
 function runExclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -49,23 +68,28 @@ function runExclusive<T>(work: () => Promise<T>): Promise<T> {
 
 /** Sync every in-scope invoice (or only the given numbers) to the accounting tracker. Throws only when the tracker or app data cannot be read. */
 export function syncServiceInvoicesToTracker(only?: string[]): Promise<TrackerSyncReport> {
-  // Not ported: staging must not write the accounting tracker (invoices design, 3 Dec 2026).
-  if (isPostgresBackend()) return Promise.resolve({ results: [], customersAdded: [] });
+  // On PostgreSQL only the Sheets mirror writes the accounting tracker (saves never do).
+  if (isPostgresBackend() && !inMirrorWindow()) return Promise.resolve({ results: [], customersAdded: [] });
   return runExclusive(() => syncNow(only));
 }
 
 async function syncNow(only?: string[]): Promise<TrackerSyncReport> {
   const sheets = await getSheetsClient();
-  const databaseId = await getDatabaseSpreadsheetId();
+  const postgres = isPostgresBackend();
+  const databaseId = postgres ? "" : await getDatabaseSpreadsheetId();
+  const pgMeta = postgres ? await readMetaPg() : new Map<string, TrackerSyncMeta>();
   const wanted = only ? new Set(only.map(normalizeInvoiceNo)) : undefined;
-  const dbRows = (await sheets.spreadsheets.values.get({ spreadsheetId: databaseId, range: INVOICES_RANGE })).data.values ?? [];
+  // PostgreSQL: the same rows, read from the database (row 1 stands in for the header; row numbers are only labels).
+  const dbRows: unknown[][] = postgres
+    ? [[], ...(await sheetRowsForRange("ServiceInvoices!A2:T"))]
+    : (await sheets.spreadsheets.values.get({ spreadsheetId: databaseId, range: INVOICES_RANGE })).data.values ?? [];
   // Row number and raw status per invoice; getServiceInvoices omits deleted invoices.
   const stored = new Map<string, { row: number; status: string; meta?: TrackerSyncMeta }>();
   dbRows.forEach((row, index) => {
     const invoiceNo = String(row[0] ?? "").trim();
     const status = String(row[8] ?? "created").trim() || "created";
     if (index === 0 || !isInScope(invoiceNo, status) || (wanted && !wanted.has(normalizeInvoiceNo(invoiceNo)))) return;
-    stored.set(invoiceNo, { row: index + 1, status, meta: trackerMeta(row[META_COLUMN]) });
+    stored.set(invoiceNo, { row: index + 1, status, meta: postgres ? pgMeta.get(invoiceNo) ?? trackerMeta(row[META_COLUMN]) : trackerMeta(row[META_COLUMN]) });
   });
   const report: TrackerSyncReport = { results: [], customersAdded: [] };
   if (!stored.size) return report;
@@ -75,7 +99,8 @@ async function syncNow(only?: string[]): Promise<TrackerSyncReport> {
   try { loaded = await Promise.all([readTrackerSnapshot(sheets), getServiceInvoices(), readSalesOrderItemsAll(), getCompanies()]); }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await recordMeta(sheets, databaseId, new Map([...stored.values()].map(entry => [entry.row, { ...entry.meta, status: "failed", syncedAt: now(), error: message } as TrackerSyncMeta])));
+    const failed = new Map([...stored.values()].map(entry => [entry.row, { ...entry.meta, status: "failed", syncedAt: now(), error: message } as TrackerSyncMeta]));
+    if (postgres) await recordMetaPg(failed, dbRows); else await recordMeta(sheets, databaseId, failed);
     throw error;
   }
   const [snapshot, summaries, salesOrderItems, companies] = loaded;
@@ -152,7 +177,7 @@ async function syncNow(only?: string[]): Promise<TrackerSyncReport> {
       metaUpdates.set(write.dbRow, { ...stored.get(write.row.invoiceNo)?.meta, status: "failed", syncedAt: now(), error: message });
     }
   }
-  await recordMeta(sheets, databaseId, metaUpdates);
+  if (postgres) await recordMetaPg(metaUpdates, dbRows); else await recordMeta(sheets, databaseId, metaUpdates);
   return report;
 }
 

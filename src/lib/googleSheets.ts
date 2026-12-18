@@ -286,6 +286,11 @@ export function withMirrorWrites<T>(run: () => Promise<T>): Promise<T> {
   return mirrorWindow.run(true, run);
 }
 
+/** True inside withMirrorWrites: the Sheets mirror is running, so tracker writers that stay off on PostgreSQL may run. */
+export function inMirrorWindow(): boolean {
+  return mirrorWindow.getStore() === true;
+}
+
 function mirrorMayWrite(spreadsheetId: string | undefined): boolean {
   if (!mirrorWindow.getStore() || !spreadsheetId) return false;
   return (process.env.MIRROR_SPREADSHEET_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean).includes(spreadsheetId);

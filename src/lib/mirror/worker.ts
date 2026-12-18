@@ -3,6 +3,7 @@ import { mirrorTab, mirrorTabs } from "@/lib/mirror/registry";
 import { renderRows } from "@/lib/mirror/render";
 import { planBatch } from "@/lib/mirror/plan";
 import { sheetsIO, type SheetIO } from "@/lib/mirror/io";
+import type { TrackerChanges } from "@/lib/mirror/trackers";
 
 /**
  * One cycle of the Sheets mirror (plan 2026-12-18-sheets-mirror Task 5). Per tab: take the changed keys,
@@ -12,9 +13,29 @@ import { sheetsIO, type SheetIO } from "@/lib/mirror/io";
  */
 export interface TabReport { updated: number; appended: number; deleted: number; deferred: number; error?: string; waiting?: boolean }
 export interface CycleReport { tabs: Record<string, TabReport>; /** Another cycle was already running. */ skipped?: boolean }
-export interface CycleOptions { tabs?: string[]; maxRows?: number; io?: SheetIO; /** Ignore the retry delay (Run now). */ force?: boolean }
+export interface CycleOptions {
+  tabs?: string[]; maxRows?: number; io?: SheetIO;
+  /** Ignore the retry delay (Run now). */ force?: boolean;
+  /** Replaces the tracker writers (tests). */ trackers?: (changed: TrackerChanges) => Promise<unknown>;
+}
 
 const ACTOR = "system:mirror";
+
+/**
+ * Tabs whose changes also change a tracker row, and how to find the document each key belongs to.
+ * The queue is kept in aic.mirror_dirty under the names "Tracker:<kind>", so a tracker failure retries like a tab's.
+ */
+const TRACKER_SOURCES: Record<string, { kind: keyof TrackerChanges; lookup?: { table: string; keyColumn: string; documentColumn: string } }> = {
+  ServiceInvoices: { kind: "serviceInvoices" },
+  ServiceInvoiceItems: { kind: "serviceInvoices", lookup: { table: "aic.service_invoice_items", keyColumn: "id", documentColumn: "invoice_no" } },
+  SalesOrders: { kind: "salesOrders" },
+  SalesOrderItems: { kind: "salesOrders", lookup: { table: "aic.sales_order_items", keyColumn: "sales_order_item_id", documentColumn: "sales_order_id" } },
+  SalesOrderFulfillments: { kind: "salesOrders", lookup: { table: "aic.sales_order_fulfillments", keyColumn: "fulfillment_id", documentColumn: "sales_order_id" } },
+  SalesOrderDocuments: { kind: "salesOrders", lookup: { table: "aic.sales_order_documents", keyColumn: "document_id", documentColumn: "sales_order_id" } },
+  SalesOrderDocumentLinks: { kind: "salesOrders", lookup: { table: "aic.sales_order_document_links", keyColumn: "link_id", documentColumn: "sales_order_id" } },
+  ProformaInvoices: { kind: "proformas" },
+};
+const TRACKER_TABS: Record<keyof TrackerChanges, string> = { serviceInvoices: "Tracker:ServiceInvoices", salesOrders: "Tracker:SalesOrders", proformas: "Tracker:ProformaInvoices" };
 export const DEFAULT_MAX_ROWS = 500;
 const errorText = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 500);
 const isRateLimit = (error: unknown) => {
@@ -33,16 +54,49 @@ async function cycle(options: CycleOptions): Promise<CycleReport> {
   const pending = await dbQuery<{ tab: string }>("select distinct tab from aic.mirror_dirty order by tab");
   const wanted = pending.map((r) => r.tab).filter((tab) => known.has(tab) && (!options.tabs || options.tabs.includes(tab)));
   const report: CycleReport = { tabs: {} };
+  let rateLimited = false;
   for (const tab of wanted) {
     try {
       report.tabs[tab] = await syncTab(tab, io, options);
     } catch (error) {
       report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: await pendingCount(tab), error: errorText(error) };
       await recordFailure(tab, error);
-      if (isRateLimit(error)) break; // Google is busy: leave the other tabs for the next cycle
+      if (isRateLimit(error)) { rateLimited = true; break; } // Google is busy: leave the other tabs for the next cycle
     }
   }
+  if (!rateLimited) await syncTrackers(options, report);
   return report;
+}
+
+/** Runs the tracker writers for the documents the table step just wrote (and any left from an earlier failure). */
+async function syncTrackers(options: CycleOptions, report: CycleReport) {
+  const maxRows = options.maxRows ?? DEFAULT_MAX_ROWS;
+  for (const kind of Object.keys(TRACKER_TABS) as (keyof TrackerChanges)[]) {
+    const tab = TRACKER_TABS[kind];
+    if (options.tabs && !options.tabs.includes(tab)) continue;
+    const taken = await dbQuery<{ key: string; changed_at: string }>(
+      "select key, changed_at::text as changed_at from aic.mirror_dirty where tab = $1 order by changed_at, key limit $2", [tab, maxRows]);
+    if (!taken.length) continue;
+    const [state] = await dbQuery<{ wait: boolean; last_error: string | null }>("select next_attempt_at > now() as wait, last_error from aic.mirror_state where tab = $1", [tab]);
+    if (state?.wait && !options.force) { report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: taken.length, error: state.last_error ?? undefined, waiting: true }; continue; }
+    try {
+      const run = options.trackers ?? (await import("@/lib/mirror/trackers")).mirrorTrackers;
+      await run({ serviceInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
+      await inTransaction(ACTOR, async () => {
+        await txQuery(
+          "delete from aic.mirror_dirty d using unnest($2::text[], $3::timestamptz[]) as t(k, c) where d.tab = $1 and d.key = t.k and d.changed_at = t.c",
+          [tab, taken.map((r) => r.key), taken.map((r) => r.changed_at)]);
+        await txQuery(
+          `insert into aic.mirror_state (tab, last_sync_at, last_error, attempts, next_attempt_at) values ($1, now(), null, 0, null)
+           on conflict (tab) do update set last_sync_at = now(), last_error = null, attempts = 0, next_attempt_at = null`, [tab]);
+      });
+      report.tabs[tab] = { updated: taken.length, appended: 0, deleted: 0, deferred: await pendingCount(tab) };
+    } catch (error) {
+      report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: await pendingCount(tab), error: errorText(error) };
+      await recordFailure(tab, error);
+      if (isRateLimit(error)) return;
+    }
+  }
 }
 
 const pendingCount = async (tab: string) =>
@@ -111,6 +165,17 @@ async function syncTab(tab: string, io: SheetIO, options: CycleOptions): Promise
       await txQuery(
         "delete from aic.mirror_dirty d using unnest($2::text[], $3::timestamptz[]) as t(k, c) where d.tab = $1 and d.key = t.k and d.changed_at = t.c",
         [tab, handled.map((r) => r.key), handled.map((r) => r.changed_at)]);
+    }
+    const source = TRACKER_SOURCES[tab];
+    if (source && handled.length) {
+      const keys = source.lookup
+        ? (await txQuery<{ d: string }>(`select distinct ${source.lookup.documentColumn}::text as d from ${source.lookup.table} where ${source.lookup.keyColumn}::text = any($1::text[])`, [handled.map((r) => r.key)])).map((r) => r.d)
+        : handled.map((r) => r.key);
+      if (keys.length) {
+        await txQuery(
+          "insert into aic.mirror_dirty (tab, key) select $1, k from unnest($2::text[]) as k on conflict (tab, key) do update set changed_at = now()",
+          [TRACKER_TABS[source.kind], keys]);
+      }
     }
     await txQuery(
       `insert into aic.mirror_state (tab, last_sync_at, last_error, attempts, next_attempt_at) values ($1, now(), null, 0, null)

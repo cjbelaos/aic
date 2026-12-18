@@ -22,22 +22,30 @@ const ACTOR = 'test:mirror-worker';
 const q = (sql, params) => db.dbQuery(sql, params);
 const write = (sql, params) => db.inTransaction(ACTOR, () => db.txQuery(sql, params));
 
-const fake = createFakeSheets(plan, { headers: { [TAB]: SHEET_COLUMNS[TAB].headers } });
+const PFI = 'ProformaInvoices';
+const fake = createFakeSheets(plan, { headers: { [TAB]: SHEET_COLUMNS[TAB].headers, [PFI]: SHEET_COLUMNS[PFI].headers } });
 const cycle = (extra = {}) => runMirrorCycle({ tabs: [TAB], io: fake.io, ...extra });
 const sheetKeys = () => fake.rows(ID, TAB).slice(1).map((r) => r[0]);
 
 /** Makes the fake sheet and the row map agree with the database as a finished seed would, with no pending keys. */
-async function reset() {
+async function reset(tab = TAB) {
+  if (tab === PFI) {
+    await write('delete from aic.proforma_invoices where id like $1', [`${P}%`]);
+    await write("delete from aic.mirror_dirty where tab like 'Tracker:%'");
+    await write("delete from aic.mirror_state where tab like 'Tracker:%'");
+  }
   await write('delete from aic.miscellaneous where code like $1', [`${P}%`]);
-  await write('delete from aic.mirror_dirty where tab = $1', [TAB]);
-  await write('delete from aic.mirror_rows where tab = $1', [TAB]);
-  await write('delete from aic.mirror_state where tab = $1', [TAB]);
-  const all = await renderAll(TAB);
-  fake.seed(ID, TAB, [SHEET_COLUMNS[TAB].headers, ...all.map((r) => r.values)]);
-  if (all.length) await write('insert into aic.mirror_rows (tab, key, row_number) select $1, k, r from unnest($2::text[], $3::int[]) as t(k, r)', [TAB, all.map((r) => r.key), all.map((_, i) => i + 2)]);
+  await write('delete from aic.mirror_dirty where tab = $1', [tab]);
+  await write('delete from aic.mirror_rows where tab = $1', [tab]);
+  await write('delete from aic.mirror_state where tab = $1', [tab]);
+  const all = await renderAll(tab);
+  fake.seed(ID, tab, [SHEET_COLUMNS[tab].headers, ...all.map((r) => r.values)]);
+  if (all.length) await write('insert into aic.mirror_rows (tab, key, row_number) select $1, k, r from unnest($2::text[], $3::int[]) as t(k, r)', [tab, all.map((r) => r.key), all.map((_, i) => i + 2)]);
   fake.clearBatches();
 }
 async function cleanup() {
+  await write('delete from aic.proforma_invoices where id like $1', [`${P}%`]);
+  for (const t of ['aic.mirror_dirty', 'aic.mirror_rows', 'aic.mirror_state']) await write(`delete from ${t} where tab = $1 or tab like 'Tracker:%'`, [PFI]);
   await write('delete from aic.miscellaneous where code like $1', [`${P}%`]);
   await write('delete from aic.mirror_dirty where tab = $1', [TAB]);
   await write('delete from aic.mirror_rows where tab = $1', [TAB]);
@@ -164,6 +172,31 @@ const rowMap = async () => new Map((await q('select key, row_number from aic.mir
       assert.equal(ran.length, 1);
       assert.equal(ran[0].tabs[TAB].appended, 1);
       assert.equal(fake.batches.length, 1);
+    }],
+    ['a saved proforma queues its tracker, and the tracker writer runs for it once', async () => {
+      await reset(PFI);
+      const calls = [];
+      await write("insert into aic.proforma_invoices (id) values ($1)", [`${P}pfi`]);
+      const report = await runMirrorCycle({ tabs: [PFI, 'Tracker:ProformaInvoices'], io: fake.io, trackers: async (changed) => { calls.push(changed); } });
+      assert.equal(report.tabs[PFI].appended, 1);
+      assert.deepEqual(calls, [{ serviceInvoices: [], salesOrders: [], proformas: [`${P}pfi`] }]);
+      assert.equal(Number((await q("select count(*) as n from aic.mirror_dirty where tab like 'Tracker:%' or tab = $1", [PFI]))[0].n), 0);
+    }],
+    ['a tracker failure keeps its documents queued and delays the retry', async () => {
+      await reset(PFI);
+      await write("insert into aic.proforma_invoices (id) values ($1)", [`${P}pfi`]);
+      const only = ['Tracker:ProformaInvoices'];
+      await runMirrorCycle({ tabs: [PFI], io: fake.io });
+      const bad = await runMirrorCycle({ tabs: only, io: fake.io, trackers: async () => { throw new Error('tracker down'); } });
+      assert.match(bad.tabs[only[0]].error, /tracker down/);
+      const [state] = await q('select attempts, next_attempt_at > now() as later from aic.mirror_state where tab = $1', only);
+      assert.deepEqual([state.attempts, state.later], [1, true]);
+      const waiting = await runMirrorCycle({ tabs: only, io: fake.io, trackers: async () => { throw new Error('must not run'); } });
+      assert.equal(waiting.tabs[only[0]].waiting, true);
+      const calls = [];
+      await runMirrorCycle({ tabs: only, io: fake.io, force: true, trackers: async (c) => { calls.push(c); } });
+      assert.equal(calls.length, 1);
+      assert.equal(Number((await q('select count(*) as n from aic.mirror_dirty where tab = $1', only))[0].n), 0);
     }],
     ['a save made while the batch is being written stays dirty', async () => {
       await reset();

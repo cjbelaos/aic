@@ -36,17 +36,25 @@ export interface TrackerSnapshot {
 export interface PlannedRow { invoiceNo: string; rowNumber: number; appended: boolean; cells: TrackerCell[]; fillLookups?: boolean }
 export type PlanOutcome = { kind: "write"; row: PlannedRow; changed: boolean } | { kind: "needs_review"; reason: string };
 
+/** On PostgreSQL a tracker file comes only from its environment variable, never from a live ID written in the code. */
+export function configuredId(name: string, live: string): string {
+  const value = process.env[name]?.trim();
+  if (value) return value;
+  if (process.env.DATA_BACKEND === "postgres") throw new Error(`${name} is not set; the mirror will not fall back to a live file.`);
+  return live;
+}
+
 const isBlank = (value: unknown) => value == null || value === "";
 const isFormula = (value: unknown) => typeof value === "string" && value.startsWith("=");
 
 export async function readTrackerSnapshot(sheets: sheets_v4.Sheets): Promise<TrackerSnapshot> {
-  const spreadsheetId = process.env.SERVICE_INVOICE_TRACKER_SPREADSHEET_ID || TRACKER_SPREADSHEET_ID;
+  const spreadsheetId = configuredId("SERVICE_INVOICE_TRACKER_SPREADSHEET_ID", TRACKER_SPREADSHEET_ID);
   const sheetId = Number(process.env.SERVICE_INVOICE_TRACKER_SHEET_ID || TRACKER_SHEET_ID);
   const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title,gridProperties(rowCount))" });
   const tab = metadata.data.sheets?.find(sheet => sheet.properties?.sheetId === sheetId);
   if (!tab?.properties?.title) throw new Error("Service Invoice tracker tab was not found.");
   const title = `'${tab.properties.title.replace(/'/g, "''")}'`;
-  const directorySpreadsheetId = process.env.SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID || DIRECTORY_SPREADSHEET_ID;
+  const directorySpreadsheetId = configuredId("SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID", DIRECTORY_SPREADSHEET_ID);
   // Tracker rows need FORMULA render (to spot formulas). The directory is read from its source, which
   // is current even while the tracker's IMPORTRANGE copy is still refreshing.
   const [response, directory] = await Promise.all([

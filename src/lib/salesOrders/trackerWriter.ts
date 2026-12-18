@@ -3,7 +3,7 @@ import { isPostgresBackend } from "@/lib/db/postgres";
 // directly by the Next.js server; this module reconciles its Tracker rows
 // through the same authenticated Sheets API client.
 
-import { getSheetsClient } from "@/lib/googleSheets";
+import { getSheetsClient, inMirrorWindow } from "@/lib/googleSheets";
 import type { SalesOrder, SalesOrderItem } from "@/types/salesOrder";
 import { payloadHash } from "./crypto-hash.ts";
 
@@ -160,8 +160,8 @@ async function resolveTrackerLayout() {
  * unrelated workflow data.
  */
 export async function syncSalesOrderToTracker(order: SalesOrder, items: SalesOrderItem[], documentLinks: { customerPO?: string; quotation?: string } = {}): Promise<void> {
-  // Not ported yet: staging must not write the Sales Order Tracker (invoices design, 3 Dec 2026).
-  if (isPostgresBackend()) return;
+  // On PostgreSQL only the Sheets mirror writes the Sales Order Tracker (saves never do).
+  if (isPostgresBackend() && !inMirrorWindow()) return;
   // Historical DRAFTs were never Tracker records. New orders are confirmed on creation.
   if (!order.salesOrderNo || order.orderStatus === "DRAFT") return;
   const { destination, sheets, sheet, quotedTitle } = await resolveTrackerLayout();

@@ -76,6 +76,7 @@
     "test:mirror-worker": "node --env-file=.env.local scripts/test-mirror-worker.cjs",
     "test:mirror-io": "node scripts/test-mirror-io.cjs",
     "test:mirror-reconcile": "node --env-file=.env.local scripts/test-mirror-reconcile.cjs",
+    "test:mirror-trackers": "node --env-file=.env.local scripts/test-mirror-trackers.cjs",
     "test:db-transaction": "node --env-file=.env.local scripts/test-db-transaction.cjs",
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",
     "test:db-outbox-sequences": "node --env-file=.env.local scripts/test-db-outbox-sequences.cjs",
