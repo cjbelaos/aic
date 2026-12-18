@@ -369,7 +369,19 @@ async function proformas() {
   console.log(JSON.stringify(tally));
 }
 
-const phases = { preflight, dry, explain, types, seed, write, extras, staged, proforma, proformas };
+/** force <tab...>: reconcile the named tabs of the COPY with force (deletes extra rows beyond the usual limit). */
+async function force() {
+  const tabs = process.argv.slice(3);
+  header(`force reconcile of ${tabs.join(', ')} (the copy)`);
+  for (const tab of tabs) {
+    assert.ok(registry.mirrorTabs().some((t) => t.tab === tab), `${tab} is not a mirrored tab`);
+    const r = await reconcile.reconcileTab(tab, sheetsIO(), { force: true });
+    console.log(`${tab}: ${JSON.stringify({ compared: r.compared, missing: r.missing, changed: r.changed, extra: r.extra, fixed: r.fixed, error: r.error?.slice(0, 100) })}`);
+    await sleep(PACE);
+  }
+}
+
+const phases = { preflight, dry, explain, types, seed, write, extras, staged, proforma, proformas, force };
 (async () => {
   const phase = process.argv[2];
   if (!phases[phase]) { console.error(`Usage: rehearse.cjs <${Object.keys(phases).join('|')}>`); process.exitCode = 2; return; }
