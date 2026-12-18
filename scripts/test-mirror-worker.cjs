@@ -257,6 +257,18 @@ const rowMap = async () => new Map((await q('select key, row_number from aic.mir
       assert.deepEqual((await q('select key from aic.mirror_dirty where tab = $1', [T])).map((r) => r.key), ['zz-b']);
       assert.ok(r2.tabs[T]);
     }],
+    // Rehearsal finding: 9 of 25 proformas have a hand-typed tracker row. They are refused by design; that must not look like a failure.
+    ['a document the tracker writer leaves alone on purpose is cleared, counted, and sets no error or retry delay', async () => {
+      await reset(PFI);
+      const T = 'Tracker:ProformaInvoices';
+      await write("insert into aic.mirror_dirty (tab, key) values ($1, 'zz-a'), ($1, 'zz-b')", [T]);
+      const trackers = async (c) => ({ leftAlone: c.proformas.filter((k) => k === 'zz-b').map((key) => ({ key, reason: 'row edited by hand' })) });
+      const report = await runMirrorCycle({ tabs: [T], io: fake.io, trackers, force: true });
+      assert.deepEqual([report.tabs[T].updated, report.tabs[T].leftAlone, report.tabs[T].error], [1, 1, undefined]);
+      assert.equal((await q('select count(*) as n from aic.mirror_dirty where tab = $1', [T]))[0].n, '0');
+      const [state] = await q('select attempts, next_attempt_at from aic.mirror_state where tab = $1', [T]);
+      assert.deepEqual([state?.attempts ?? 0, state?.next_attempt_at ?? null], [0, null]);
+    }],
     ['a save made while the batch is being written stays dirty', async () => {
       await reset();
       await write("insert into aic.miscellaneous (code, description) values ($1, 'x')", [`${P}r1`]);

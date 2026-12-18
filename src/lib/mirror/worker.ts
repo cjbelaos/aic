@@ -13,14 +13,14 @@ import type { TrackerChanges, TrackerFailure } from "@/lib/mirror/trackers";
  * all in one transaction. A failure keeps every key and delays the next attempt; the app's saves are
  * never involved (no database lock is held while Google is being called).
  */
-export interface TabReport { updated: number; appended: number; deleted: number; deferred: number; error?: string; waiting?: boolean }
+export interface TabReport { updated: number; appended: number; deleted: number; deferred: number; error?: string; waiting?: boolean; /** Tracker documents refused on purpose because a person changed their row; cleared from the queue. */ leftAlone?: number }
 export interface CycleReport { tabs: Record<string, TabReport>; /** Another cycle was already running. */ skipped?: boolean; /** The time budget ran out; the rest waits for the next cycle. */ partial?: boolean }
 export interface CycleOptions {
   tabs?: string[]; maxRows?: number; io?: SheetIO;
   /** Ignore the retry delay (Run now). */ force?: boolean;
   /** Stop starting new tabs after this many ms (default 200,000, under the 300 s the job may run). */ budgetMs?: number;
   /** Tracker documents taken per cycle (default 25: each costs several Sheets calls). */ trackerBatch?: number;
-  /** Replaces the tracker writers (tests). */ trackers?: (changed: TrackerChanges) => Promise<{ failed?: Pick<TrackerFailure, "key" | "error">[] } | void>;
+  /** Replaces the tracker writers (tests). */ trackers?: (changed: TrackerChanges) => Promise<{ failed?: Pick<TrackerFailure, "key" | "error">[]; leftAlone?: { key: string }[] } | void>;
 }
 
 const ACTOR = "system:mirror";
@@ -96,15 +96,17 @@ async function syncTrackers(options: CycleOptions, report: CycleReport) {
     const [state] = await dbQuery<{ wait: boolean; last_error: string | null }>("select next_attempt_at > now() as wait, last_error from aic.mirror_state where tab = $1", [tab]);
     if (state?.wait && !options.force) { report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: await pendingCount(tab), error: state.last_error ?? undefined, waiting: true }; continue; }
     let failed: { key: string; error: string }[];
+    let leftAlone = 0;
     try {
       const run = options.trackers ?? (await import("@/lib/mirror/trackers")).mirrorTrackers;
       const result = await run({ serviceInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
       failed = (result && result.failed ? result.failed : []).map((f) => ({ key: f.key, error: f.error }));
+      leftAlone = result && result.leftAlone ? result.leftAlone.length : 0;
     } catch (error) {
       failed = taken.map((r) => ({ key: r.key, error: errorText(error) }));
     }
     const bad = new Set(failed.map((f) => f.key));
-    const done = taken.filter((r) => !bad.has(r.key));
+    const done = taken.filter((r) => !bad.has(r.key)); // includes the documents left alone: they are finished, not failed
     const message = failed.length ? errorText(new Error(`${failed.length} document(s) not written, for example ${failed[0].key}: ${failed[0].error}`)) : null;
     await inTransaction(ACTOR, async () => {
       if (done.length) {
@@ -123,7 +125,7 @@ async function syncTrackers(options: CycleOptions, report: CycleReport) {
       }
     });
     if (failed.length && !done.length) await recordFailure(tab, new Error(message ?? "failed"));
-    report.tabs[tab] = { updated: done.length, appended: 0, deleted: 0, deferred: await pendingCount(tab), ...(message ? { error: message } : {}) };
+    report.tabs[tab] = { updated: done.length - leftAlone, appended: 0, deleted: 0, deferred: await pendingCount(tab), ...(leftAlone ? { leftAlone } : {}), ...(message ? { error: message } : {}) };
     if (failed.some((f) => isRateLimit({ message: f.error }))) return; // Google is busy: stop here
   }
 }

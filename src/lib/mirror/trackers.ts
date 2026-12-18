@@ -14,12 +14,16 @@ import { prepareProformaTrackerWrite } from "@/lib/proforma/tracker";
  */
 export interface TrackerChanges { serviceInvoices: string[]; salesOrders: string[]; proformas: string[] }
 export interface TrackerFailure { kind: keyof TrackerChanges; key: string; error: string }
-export interface TrackerMirrorResult { serviceInvoices: TrackerSyncReport | null; salesOrders: number; proformas: number; failed: TrackerFailure[] }
+/** A document the tracker writer refused on purpose (a row typed or changed by hand): not a failure, so it is not retried. */
+export interface TrackerLeftAlone { kind: keyof TrackerChanges; key: string; reason: string }
+export interface TrackerMirrorResult { serviceInvoices: TrackerSyncReport | null; salesOrders: number; proformas: number; failed: TrackerFailure[]; leftAlone: TrackerLeftAlone[] }
+/** The message prepareProformaTrackerWrite throws for a row it must not overwrite. */
+const LEFT_ALONE = /already in use or was changed on the source tracker/;
 const messageOf = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 300);
 const PROFORMA_META = "proforma";
 
 export async function mirrorTrackers(changed: TrackerChanges): Promise<TrackerMirrorResult> {
-  const result: TrackerMirrorResult = { serviceInvoices: null, salesOrders: 0, proformas: 0, failed: [] };
+  const result: TrackerMirrorResult = { serviceInvoices: null, salesOrders: 0, proformas: 0, failed: [], leftAlone: [] };
 
   if (changed.serviceInvoices.length) {
     try {
@@ -59,7 +63,9 @@ export async function mirrorTrackers(changed: TrackerChanges): Promise<TrackerMi
           [PROFORMA_META, invoice.id, JSON.stringify({ values: write.values, syncedAt: new Date().toISOString() })]));
         result.proformas++;
       } catch (error) {
-        result.failed.push({ kind: "proformas", key: invoice.id, error: messageOf(error) });
+        // A hand-typed row stays as it is (9 of the 25 proformas, found in the rehearsal); retrying it would only keep the queue in backoff.
+        if (LEFT_ALONE.test(messageOf(error))) result.leftAlone.push({ kind: "proformas", key: invoice.id, reason: messageOf(error) });
+        else result.failed.push({ kind: "proformas", key: invoice.id, error: messageOf(error) });
       }
     }
   }

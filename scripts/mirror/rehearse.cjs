@@ -194,7 +194,182 @@ async function types() {
   console.log(summary.join('\n'));
 }
 
-const phases = { preflight, dry, explain, types };
+/** seed: fills the row map from the copy (database workbook only). Writes to the staging database, not to Sheets. */
+async function seed() {
+  header('seed row map from the copy');
+  const io = sheetsIO();
+  let first = true, matched = 0, unmatched = 0;
+  const odd = [];
+  for (const { tab } of registry.mirrorTabs()) {
+    if (!first) await sleep(PACE);
+    first = false;
+    const r = await reconcile.seedRowMap(tab, io);
+    matched += r.matched; unmatched += r.unmatched;
+    if (r.unmatched) odd.push(`${tab}: matched ${r.matched}, unmatched ${r.unmatched}`);
+  }
+  console.log(odd.join('\n') || 'every record matched');
+  console.log(JSON.stringify({ matched, unmatched }));
+}
+
+/** write: reconcile every tab (this writes to the COPY), then a second dry pass must show nothing left except known extras. */
+async function write() {
+  header('reconcile: writes the differences to the copy');
+  const first = await reconcile.reconcileAll(sheetsIO(), PACE);
+  const totals = { tabs: 0, fixedTabs: 0, missing: 0, changed: 0, extra: 0, moved: 0, errors: 0 };
+  for (const [tab, r] of Object.entries(first)) {
+    totals.tabs++; if (r.fixed) totals.fixedTabs++;
+    totals.missing += r.missing; totals.changed += r.changed; totals.extra += r.extra; totals.moved += r.moved; if (r.error) totals.errors++;
+    if (!r.fixed || r.missing || r.changed || r.extra || r.moved || r.error) console.log(`${tab}: ${JSON.stringify({ compared: r.compared, missing: r.missing, changed: r.changed, extra: r.extra, moved: r.moved, fixed: r.fixed, error: r.error?.slice(0, 120) })}`);
+  }
+  console.log('first pass', JSON.stringify(totals));
+  header('second pass (dry): what is still different');
+  const second = await reconcile.reconcileAll(sheetsIO(), PACE, { dryRun: true });
+  const left = Object.entries(second).filter(([, r]) => r.missing || r.changed || r.extra || r.moved || r.error);
+  for (const [tab, r] of left) console.log(`${tab}: ${JSON.stringify({ missing: r.missing, changed: r.changed, extra: r.extra, moved: r.moved, error: r.error?.slice(0, 120) })}`);
+  console.log(left.length ? `${left.length} tab(s) still differ` : 'zero differences');
+}
+
+/** extras <tab>: the rows on the copy that match no database record (read only): row numbers, key and date-like cells. */
+async function extras() {
+  const tab = process.argv[3];
+  header(`extra rows in ${tab}`);
+  const def = SHEET_COLUMNS[tab];
+  const sheet = await sheetsIO().readTab(COPIES.database, tab);
+  const rendered = await renderAll(tab);
+  const placed = new Map((await db.dbQuery('select key, row_number from aic.mirror_rows where tab = $1', [tab])).map((r) => [r.key, Number(r.row_number)]));
+  const { extraRows } = reconcile.matchSheet(tab, sheet, rendered, placed);
+  console.log(`${extraRows.length} extra rows; sheet has ${sheet.length - 1} rows, database ${rendered.length}`);
+  const keyCol = Math.max(0, reconcile.keyIndexOf(tab));
+  const show = def.headers.map((h, i) => ({ h, i })).filter(({ h }) => /^(date|created|updated|status|drnumber|deliveryreceiptid|itemno|movement|type|reason)/i.test(h)).slice(0, 5);
+  console.log(`key=${def.headers[keyCol]}; columns shown: ${show.map((c) => c.h).join(', ')}`);
+  const refs = {};
+  for (const row of extraRows) {
+    const cells = sheet[row - 1] ?? [];
+    const sig = show.map((c) => String(cells[c.i] ?? '').slice(0, 25)).join(' | ');
+    refs[row] = `${String(cells[keyCol] ?? '').slice(0, 30)} :: ${sig}`;
+  }
+  const rows = extraRows.slice().sort((a, b) => a - b);
+  console.log(`rows ${rows[0]}..${rows.at(-1)}${rows.length > 1 && rows.at(-1) - rows[0] + 1 === rows.length ? ' (one contiguous block)' : ''}`);
+  for (const row of rows.slice(0, 6)) console.log(`  row ${row}: ${refs[row]}`);
+  if (rows.length > 6) console.log(`  ... last row ${rows.at(-1)}: ${refs[rows.at(-1)]}`);
+}
+
+/**
+ * staged: creates, edits and deletes test records (Vehicles, keys zz-rehearsal-*), runs mirror cycles against the copy and checks
+ * the Sheet (values AND cell types), then queues one real service invoice, sales order and proforma (without editing them) so the
+ * three tracker writers run against the tracker copies. Test records are removed in a finally.
+ */
+async function staged() {
+  header('staged changes');
+  const worker = h.load('src/lib/mirror/worker.ts');
+  const client = await gs.getSheetsClient();
+  const TAB = 'Vehicles', P = 'zz-rehearsal-';
+  const headers = SHEET_COLUMNS[TAB].headers;
+  const col = (name) => headers.indexOf(name);
+  const read = async () => (await client.spreadsheets.values.get({ spreadsheetId: COPIES.database, range: `'${TAB}'`, valueRenderOption: 'UNFORMATTED_VALUE' })).data.values ?? [];
+  const find = async (key) => { const g = await read(); const i = g.findIndex((r, n) => n > 0 && r[0] === key); return i < 0 ? null : { row: i + 1, cells: g[i] }; };
+  const write = (sql, params) => db.inTransaction('rehearsal', () => db.txQuery(sql, params));
+  const queued = async () => (await db.dbQuery('select tab, count(*)::int as n from aic.mirror_dirty group by tab order by tab')).map((r) => `${r.tab}=${r.n}`).join(', ') || 'empty';
+  const ok = (cond, label) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${label}`); if (!cond) process.exitCode = 1; };
+  const cleanup = async () => { await write('delete from aic.vehicles where vehicle_id like $1', [`${P}%`]); };
+
+  // the import queue is cleared on purpose: a re-import queues every record (see the cutover notes)
+  console.log('queue before:', await queued());
+  await write('delete from aic.mirror_dirty');
+  try {
+    await cleanup(); await worker.runMirrorCycle({ tabs: [TAB], force: true });
+    const base = (await read()).length;
+
+    // 1. three records: appended, with typed cells
+    for (const n of [1, 2, 3]) {
+      await write('insert into aic.vehicles (vehicle_id, make_model, license_plate, year, current_mileage, last_pms_date, status) values ($1, $2, $3, $4, $5, $6, $7)',
+        [`${P}${n}`, `Test model ${n}`, `ZZ ${n}00`, 2020 + n, 1000.5 * n, `2026-12-0${n}`, 'Active']);
+    }
+    let report = await worker.runMirrorCycle({ tabs: [TAB], force: true });
+    ok(report.tabs[TAB]?.appended === 3, `three records appended (${JSON.stringify(report.tabs[TAB])})`);
+    const one = await find(`${P}1`);
+    ok(one && typeof one.cells[col('Year')] === 'number' && typeof one.cells[col('Current Mileage')] === 'number', 'Year and Current Mileage are stored as numbers');
+    ok(one && typeof one.cells[col('Last PMS Date')] === 'number', `Last PMS Date is stored as a date (serial number), got ${typeof one?.cells[col('Last PMS Date')]}`);
+
+    // 2. edit one, delete the first: rows below move up
+    await write('update aic.vehicles set current_mileage = $2 where vehicle_id = $1', [`${P}2`, 4242.25]);
+    await write('delete from aic.vehicles where vehicle_id = $1', [`${P}1`]);
+    report = await worker.runMirrorCycle({ tabs: [TAB], force: true });
+    ok(report.tabs[TAB]?.updated === 1 && report.tabs[TAB]?.deleted === 1, `one update and one delete (${JSON.stringify(report.tabs[TAB])})`);
+    ok((await find(`${P}1`)) === null, 'the deleted record is gone from the Sheet');
+    const two = await find(`${P}2`), three = await find(`${P}3`);
+    ok(two && two.cells[col('Current Mileage')] === 4242.25, 'the edit reached the Sheet as a number');
+    ok(two && three && three.row === two.row + 1 && two.row === base + 1, `rows moved up after the delete (rows ${two?.row}, ${three?.row}; sheet had ${base} rows)`);
+    const reconciled = await reconcile.reconcileTab(TAB, sheetsIO(), { dryRun: true });
+    ok(!reconciled.missing && !reconciled.extra && !reconciled.changed && !reconciled.moved, `a dry reconcile of the tab shows zero differences (${JSON.stringify({ m: reconciled.missing, e: reconciled.extra, c: reconciled.changed, mv: reconciled.moved })})`);
+    const mapped = await db.dbQuery('select key, row_number from aic.mirror_rows where tab = $1 and key like $2 order by row_number', [TAB, `${P}%`]);
+    ok(mapped.length === 2 && mapped[0].key === `${P}2` && mapped[0].row_number === two.row, 'the row map agrees with the Sheet');
+
+    // 3. the trackers: touch one real document of each kind (staging database only), run the cycle
+    const si = (await db.dbQuery('select invoice_no as k from aic.service_invoices order by created_at desc nulls last limit 1'))[0]?.k;
+    const so = (await db.dbQuery('select sales_order_id as k from aic.sales_orders order by created_at desc nulls last limit 1'))[0]?.k;
+    const pf = (await db.dbQuery('select id as k from aic.proforma_invoices order by created_at desc nulls last limit 1'))[0]?.k;
+    // queue the three documents the way the trigger does, without editing the records (an edit would re-stamp them in the audit columns)
+    for (const [tab, key] of [['ServiceInvoices', si], ['SalesOrders', so], ['ProformaInvoices', pf], ['Tracker:ServiceInvoices', si], ['Tracker:SalesOrders', so], ['Tracker:ProformaInvoices', pf]]) {
+      await write('insert into aic.mirror_dirty (tab, key, changed_at) values ($1, $2, clock_timestamp()) on conflict (tab, key) do update set changed_at = clock_timestamp()', [tab, String(key)]);
+    }
+    console.log('queue after queueing the documents:', await queued());
+    const trackerTabs = ['Tracker:ServiceInvoices', 'Tracker:SalesOrders', 'Tracker:ProformaInvoices'];
+    report = await worker.runMirrorCycle({ tabs: [...trackerTabs, 'ServiceInvoices', 'SalesOrders', 'ProformaInvoices'], force: true });
+    for (const [tab, r] of Object.entries(report.tabs)) console.log(`${tab}: ${JSON.stringify({ updated: r.updated, appended: r.appended, deleted: r.deleted, deferred: r.deferred, error: r.error?.slice(0, 200) })}`);
+    const left = await queued();
+    console.log('queue after the cycle:', left);
+    ok(!/Tracker:/.test(left) && !report.partial, 'the tracker queues were cleared');
+  } finally {
+    await cleanup();
+    const report = await worker.runMirrorCycle({ tabs: [TAB], force: true });
+    const gone = (await read()).filter((r) => String(r[0]).startsWith(P)).length === 0;
+    ok(gone, `test records removed from the database and the Sheet (${JSON.stringify(report.tabs[TAB])})`);
+  }
+}
+
+/** proforma <PFI number>: per column, does the tracker copy's row equal what the database projects? (read only; shows no values except lengths) */
+async function proforma() {
+  const number = process.argv[3];
+  header(`proforma ${number}`);
+  const { readProformas } = h.load('src/lib/proforma/repository.ts');
+  const { readProformaSource } = h.load('src/lib/proforma/tracker.ts');
+  const invoice = (await readProformas()).find((p) => p.sourceInvoiceNo === number);
+  if (!invoice) return console.log('not in the database');
+  const { rows } = await readProformaSource();
+  const matches = rows.filter((row) => row[2] === number);
+  console.log(`rows on the tracker copy with this number: ${matches.length}`);
+  if (!matches.length) return;
+  const date = Math.round((Date.parse(`${invoice.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
+  const values = [invoice.trNo || invoice.salesOrderNo, date, invoice.sourceInvoiceNo, invoice.companyName, '', '', invoice.items.map((i) => i.productName).join('\n'), invoice.totalAmount];
+  for (const i of [0, 1, 2, 3, 6, 7]) {
+    const a = String(matches[0][i] ?? ''), b = String(values[i] ?? '');
+    console.log(`col ${i}: ${a === b ? 'same' : 'DIFFERENT'} (tracker ${typeof matches[0][i]} len ${a.length}, database ${typeof values[i]} len ${b.length})`);
+  }
+  console.log(`importIssue=${JSON.stringify(invoice.importIssue)} status=${invoice.status}`);
+}
+
+/** proformas: for every proforma, would the mirror be allowed to write its tracker row? Counts only. */
+async function proformas() {
+  header('proforma tracker rows against the database (read only)');
+  const { readProformas } = h.load('src/lib/proforma/repository.ts');
+  const { readProformaSource } = h.load('src/lib/proforma/tracker.ts');
+  const all = await readProformas();
+  const { rows } = await readProformaSource();
+  const tally = { invoices: all.length, notOnTracker: 0, identical: 0, blockedColumns: {} };
+  for (const invoice of all) {
+    if (!invoice.invoiceNo || !invoice.sourceInvoiceNo || invoice.importIssue.includes('LEGACY')) continue;
+    const match = rows.find((row) => row[2] === invoice.sourceInvoiceNo);
+    if (!match) { tally.notOnTracker++; continue; }
+    const date = Math.round((Date.parse(`${invoice.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
+    const values = [invoice.trNo || invoice.salesOrderNo, date, invoice.sourceInvoiceNo, invoice.companyName, '', '', invoice.items.map((i) => i.productName).join('\n'), invoice.totalAmount];
+    const differing = [0, 1, 2, 3, 6, 7].filter((i) => String(match[i] ?? '') !== String(values[i]));
+    if (!differing.length) tally.identical++; else for (const i of differing) tally.blockedColumns[i] = (tally.blockedColumns[i] ?? 0) + 1;
+  }
+  console.log(JSON.stringify(tally));
+}
+
+const phases = { preflight, dry, explain, types, seed, write, extras, staged, proforma, proformas };
 (async () => {
   const phase = process.argv[2];
   if (!phases[phase]) { console.error(`Usage: rehearse.cjs <${Object.keys(phases).join('|')}>`); process.exitCode = 2; return; }
