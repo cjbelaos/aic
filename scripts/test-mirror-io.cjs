@@ -38,6 +38,34 @@ run('mirror-io', [
     assert.deepEqual(deletes, [{ sheetId: 7, dimension: 'ROWS', startIndex: 3, endIndex: 4 }, { sheetId: 7, dimension: 'ROWS', startIndex: 1, endIndex: 2 }]);
     assert.equal(windows > 0, true);
   }],
+  // Rehearsal finding: the live workbook holds numbers, booleans and dates as real values; text-only writes would turn them into text.
+  ['numbers and booleans are written as such, a date as a date, text exactly as given', async () => {
+    const { client, calls } = fakeClient({ tabs: [{ sheetId: 7, title: 'Contracts', rowCount: 9 }, { sheetId: 8, title: 'SupplierProducts', rowCount: 9 }] });
+    const io = sheetsIO(async () => client);
+    const contract = ['C1', '1', '=x', 'T', 'PO', '2026-12-01', '', 'Active', '1500.5', 'abc', '', '', '', '', '', '', ''];
+    await io.applyBatch('S', 'Contracts', { updates: [{ row: 2, values: contract }], appends: [], lastRow: 3, deletes: [], protectedColumns: [] });
+    const writes = calls.filter((c) => c.name === 'values.batchUpdate').map((c) => c.params.requestBody);
+    assert.deepEqual(writes.map((w) => w.valueInputOption), ['RAW', 'USER_ENTERED']);
+    const raw = writes[0].data;
+    assert.deepEqual(raw.map((d) => d.range), ["'Contracts'!A2:E2", "'Contracts'!H2:Q2"]);
+    assert.deepEqual(raw[0].values[0], ['C1', '1', '=x', 'T', 'PO']); // text stays text, even "1" and "=x"
+    assert.deepEqual(raw[1].values[0].slice(0, 3), ['Active', 1500.5, 'abc']); // MonthlyServiceFee is a number
+    assert.deepEqual(writes[1].data, [{ range: "'Contracts'!F2:G2", values: [['2026-12-01', '']] }]); // StartDate and EndDate: a date goes in as entered, so Sheets reads it as a date
+
+    calls.length = 0;
+    const supplier = ['s1', 'p', 's', 'c', 'n', 'd', '12.5', 'TRUE', 'Active', '2026-01-01T00:00:00.000Z', '', '', ''];
+    await io.applyBatch('S', 'SupplierProducts', { updates: [{ row: 2, values: supplier }], appends: [], lastRow: 3, deletes: [], protectedColumns: [] });
+    const only = calls.filter((c) => c.name === 'values.batchUpdate');
+    assert.equal(only.length, 1);
+    assert.deepEqual(only[0].params.requestBody.data[0].values[0].slice(6, 10), [12.5, true, 'Active', '2026-01-01T00:00:00.000Z']);
+  }],
+  ['a number that is not safe to store as a number stays text', async () => {
+    const { client, calls } = fakeClient({ tabs: [{ sheetId: 7, title: 'Contracts', rowCount: 9 }] });
+    const row = Array(17).fill('');
+    row[8] = '12345678901234567890'; // more digits than a double keeps
+    await sheetsIO(async () => client).applyBatch('S', 'Contracts', { updates: [{ row: 2, values: row }], appends: [], lastRow: 3, deletes: [], protectedColumns: [] });
+    assert.equal(calls.find((c) => c.name === 'values.batchUpdate').params.requestBody.data.at(-1).values[0][1], '12345678901234567890' /* first write call is RAW */);
+  }],
   ['a protected column is skipped: its cells are never in a written range', async () => {
     const { client, calls } = fakeClient();
     await sheetsIO(async () => client).applyBatch('S', 'Miscellaneous', {

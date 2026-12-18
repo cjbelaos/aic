@@ -12,7 +12,7 @@ const h = createHarness();
 const db = h.load('src/lib/db/postgres.ts');
 const plan = h.load('src/lib/mirror/plan.ts');
 const { renderAll } = h.load('src/lib/mirror/render.ts');
-const { reconcileTab, reconcileAll, seedRowMap } = h.load('src/lib/mirror/reconcile.ts');
+const { reconcileTab, reconcileAll, seedRowMap, sameRow } = h.load('src/lib/mirror/reconcile.ts');
 const { SHEET_COLUMNS } = h.load('src/lib/db/sheetColumns.generated.ts');
 
 const ID = 'fake-database';
@@ -149,6 +149,19 @@ async function fresh(tab) {
       const r = await reconcileTab('MOA', fake.io);
       assert.deepEqual(counts(r), ZEROS);
       assert.equal(fake.rows(ID, 'MOA').length, before);
+    }],
+    // Rehearsal finding: Sheets shows a number to about 10 digits, the database keeps the whole value.
+    ['a number the Sheet shows rounded is the same cell; a different number is not, and text is compared exactly', async () => {
+      const iLat = SHEET_COLUMNS.Companies.headers.indexOf('Latitude');
+      const a = Array(iLat + 1).fill(''), b = Array(iLat + 1).fill('');
+      a[iLat] = '14.58339167'; b[iLat] = '14.583391670000001';
+      assert.equal(sameRow('Companies', a, b), true);
+      b[iLat] = '14.5834';
+      assert.equal(sameRow('Companies', a, b), false);
+      b[iLat] = ''; // empty against a number is a difference
+      assert.equal(sameRow('Companies', a, b), false);
+      a[0] = 'x'; b[0] = 'x '; b[iLat] = '14.58339167';
+      assert.equal(sameRow('Companies', a, b), false); // text cells are exact
     }],
   ]).finally(async () => {
     await write('delete from aic.miscellaneous where code like $1', [`${P}%`]);

@@ -3,7 +3,7 @@ import { SHEET_COLUMNS } from "@/lib/db/sheetColumns.generated";
 import { mirrorTab, mirrorTabs } from "@/lib/mirror/registry";
 import { renderAll } from "@/lib/mirror/render";
 import type { BatchPlan } from "@/lib/mirror/plan";
-import { sheetsIO, type SheetIO } from "@/lib/mirror/io";
+import { columnKind, sheetsIO, type SheetIO } from "@/lib/mirror/io";
 
 /**
  * Reconcile (plan 2026-12-18-sheets-mirror Task 6): read a tab once, compare it with what the database
@@ -32,7 +32,20 @@ function cleanCells(cells: string[] | undefined, width: number, skip: Set<number
   while (out.length && out[out.length - 1] === "") out.pop();
   return out;
 }
-const sameCells = (a: string[], b: string[]) => a.length === b.length && a.every((cell, i) => cell === b[i]);
+/** Sheets shows a number to about 10 digits while the database keeps all of it (rehearsal: Latitude 14.58339167 against 14.583391670000001). */
+const NUMBER_TOLERANCE = 1e-9;
+function sameCell(a: string, b: string, numeric: boolean): boolean {
+  if (a === b) return true;
+  if (!numeric || a === "" || b === "") return false;
+  const x = Number(a), y = Number(b);
+  return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= NUMBER_TOLERANCE * Math.max(1, Math.abs(x), Math.abs(y));
+}
+/** Whether two rows (trailing empty cells ignored) hold the same cells; number columns compare as numbers within the display precision, everything else exactly. */
+export function sameRow(tab: string, a: string[], b: string[]): boolean {
+  const trim = (cells: string[]) => { const out = [...cells]; while (out.length && out[out.length - 1] === "") out.pop(); return out; };
+  const left = trim(a), right = trim(b);
+  return left.length === right.length && left.every((cell, i) => sameCell(cell, right[i], columnKind(tab, i) === "number"));
+}
 
 interface Match {
   /** key -> sheet row (2-based), the first row that holds the record. */
@@ -131,7 +144,7 @@ async function reconcileOne(tab: string, io: SheetIO, options: ReconcileOptions 
     const row = rows.get(record.key);
     if (row === undefined) { result.missing++; appends.push(record.values); appendKeys.push(record.key); continue; }
     if (placed.has(record.key) && placed.get(record.key) !== row) result.moved++;
-    if (!sameCells(cleanCells(sheet[row - 1], width, skip), cleanCells(record.values, width, skip))) {
+    if (!sameRow(tab, cleanCells(sheet[row - 1], width, skip), cleanCells(record.values, width, skip))) {
       result.changed++;
       updates.push({ row, values: record.values.filter((_, i) => !skip.has(i)) });
     }

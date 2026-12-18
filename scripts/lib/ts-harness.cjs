@@ -19,8 +19,9 @@ const refuseGoogle = (what) => new Proxy({}, {
 });
 const GOOGLE_REFUSED = { '@/lib/googleSheets': refuseGoogle('googleSheets'), googleapis: { google: refuseGoogle('googleapis') } };
 
-function createHarness(overrides = {}) {
-  const mocks = { ...GOOGLE_REFUSED, ...overrides };
+function createHarness(overrides = {}, { allowGoogle = false } = {}) {
+  // allowGoogle is for the mirror rehearsal only, which talks to copies of the workbooks (scripts/mirror/rehearse.cjs).
+  const mocks = { ...(allowGoogle ? {} : GOOGLE_REFUSED), ...overrides };
   const cache = new Map();
   const resolveTs = (base) => [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
   function load(file) {

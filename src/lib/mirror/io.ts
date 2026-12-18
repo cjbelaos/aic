@@ -20,6 +20,26 @@ function columnLetters(index: number): string {
 const rangeFor = (title: string, row: number, startCol: number, width: number) =>
   `${quote(title)}!${columnLetters(startCol)}${row}:${columnLetters(startCol + width - 1)}${row}`;
 
+/**
+ * How a cell is stored in the live workbook: the Sheets-era app wrote numbers, booleans and dates as real values
+ * (rehearsal 19 Dec 2026), so text-only writes would turn them into text and break formulas, sorting and dashboards.
+ * "date" cells go in as entered (USER_ENTERED) so Sheets reads them as dates; the others are RAW and typed.
+ */
+export type CellKind = "text" | "number" | "boolean" | "date";
+const KIND_OF_TYPE: Record<string, CellKind> = { integer: "number", numeric: "number", boolean: "boolean", date: "date" };
+export function columnKind(title: string, col: number): CellKind {
+  const def = SHEET_COLUMNS[title];
+  const header = def?.headers[col];
+  return (header !== undefined && KIND_OF_TYPE[def.targets[header]?.type ?? ""]) || "text";
+}
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+/** The value to send for a RAW cell. Anything that is not exactly a number or a boolean stays text. */
+export function typedCell(text: string, kind: CellKind): string | number | boolean {
+  if (kind === "number" && PLAIN_NUMBER.test(text) && text.replace(/[-.]/g, "").replace(/^0+/, "").length <= 15) return Number(text);
+  if (kind === "boolean" && (text === "TRUE" || text === "FALSE")) return text === "TRUE";
+  return text;
+}
+
 export function sheetsIO(getClient: () => Promise<sheets_v4.Sheets> = getSheetsClient): SheetIO {
   return {
     async readTab(spreadsheetId, title) {
@@ -65,16 +85,29 @@ export function sheetsIO(getClient: () => Promise<sheets_v4.Sheets> = getSheetsC
         await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ appendDimension: { sheetId, dimension: "ROWS", length: needRows - rowCount } }] } });
       }
 
-      // RAW: the text goes in exactly as given (a value starting with = + - or @ is not read as a formula).
-      const data: { range: string; values: string[][] }[] = [];
-      for (const update of plan.updates) {
-        for (const run of updateRuns(update.values, plan.protectedColumns)) data.push({ range: rangeFor(title, update.row, run.startCol, run.values.length), values: [run.values] });
-      }
-      plan.appends.forEach((values, i) => {
-        const kept = values.filter((_, col) => !plan.protectedColumns.includes(col));
-        for (const run of updateRuns(kept, plan.protectedColumns)) data.push({ range: rangeFor(title, plan.lastRow + 1 + i, run.startCol, run.values.length), values: [run.values] });
-      });
-      if (data.length) await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data } });
+      // Text goes in RAW, exactly as given (a value starting with = + - or @ is not read as a formula). Numbers and booleans
+      // go in RAW as real values; dates go in USER_ENTERED so Sheets reads them as dates (see CellKind).
+      const raw: { range: string; values: (string | number | boolean)[][] }[] = [];
+      const entered: { range: string; values: string[][] }[] = [];
+      const put = (row: number, values: string[]) => {
+        for (const run of updateRuns(values, plan.protectedColumns)) {
+          // split the run where the cell kind switches between "date" and the rest
+          let from = 0;
+          for (let i = 1; i <= run.values.length; i++) {
+            const dateAt = (k: number) => columnKind(title, run.startCol + k) === "date";
+            if (i < run.values.length && dateAt(i) === dateAt(from)) continue;
+            const part = run.values.slice(from, i);
+            const startCol = run.startCol + from;
+            if (dateAt(from)) entered.push({ range: rangeFor(title, row, startCol, part.length), values: [part] });
+            else raw.push({ range: rangeFor(title, row, startCol, part.length), values: [part.map((cell, k) => typedCell(cell, columnKind(title, startCol + k)))] });
+            from = i;
+          }
+        }
+      };
+      for (const update of plan.updates) put(update.row, update.values);
+      plan.appends.forEach((values, i) => put(plan.lastRow + 1 + i, values.filter((_, col) => !plan.protectedColumns.includes(col))));
+      if (raw.length) await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "RAW", data: raw } });
+      if (entered.length) await sheets.spreadsheets.values.batchUpdate({ spreadsheetId, requestBody: { valueInputOption: "USER_ENTERED", data: entered } });
 
       if (plan.deletes.length) {
         const requests = plan.deletes.map((row) => ({ deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: row - 1, endIndex: row } } }));
