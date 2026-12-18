@@ -7044,9 +7044,9 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
     ],
     "columns": {
       "Customer Name": "coalesce(customer_name::text, '')",
-      "Date of Agreement": "coalesce(date_of_agreement::text, '')",
-      "Binding Date": "coalesce(binding_date::text, '')",
-      "Expiring Date": "coalesce(expiring_date::text, '')",
+      "Date of Agreement": "coalesce(to_char(date_of_agreement, 'MM/DD/YYYY'), import_raw->>'Date of Agreement', '')",
+      "Binding Date": "coalesce(to_char(binding_date, 'MM/DD/YYYY'), import_raw->>'Binding Date', '')",
+      "Expiring Date": "coalesce(to_char(expiring_date, 'MM/DD/YYYY'), import_raw->>'Expiring Date', '')",
       "Status": "coalesce(status::text, '')",
       "Frequency": "coalesce(frequency::text, '')",
       "Basis": "coalesce(basis::text, '')",

@@ -49,7 +49,8 @@ for (const t of TABLES) {
       sql = fmt === "iso"
         ? `coalesce(to_char(${name} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '')`
         : `coalesce(to_char(${name} at time zone '${fmt === "manila" ? "Asia/Manila" : "UTC"}', 'YYYY-MM-DD HH24:MI:SS'), '')`;
-    } else if (c.type === "j") sql = `coalesce(${name}::text, '')`;
+    } else if (t.tab === "MOA" && c.type === "d") sql = `coalesce(to_char(${name}, 'MM/DD/YYYY'), import_raw->>${sqlString(rawKey)}, '')`; // the legacy MOA tab holds date serials shown as mm/dd/yyyy
+    else if (c.type === "j") sql = `coalesce(${name}::text, '')`;
     else sql = `coalesce(${name}::text, '')`;
     columns[key] = sql;
   }

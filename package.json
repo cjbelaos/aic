@@ -71,6 +71,7 @@
     "test:product-rename-postgres": "node --env-file=.env.local scripts/test-product-rename-postgres.cjs",
     "test:zero-sheets": "node --env-file=.env.local scripts/test-pages-zero-sheets.cjs",
     "test:mirror-capture": "node --env-file=.env.local scripts/test-mirror-capture.cjs",
+    "test:mirror-render": "node --env-file=.env.local scripts/test-mirror-render.cjs",
     "test:db-transaction": "node --env-file=.env.local scripts/test-db-transaction.cjs",
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",
     "test:db-outbox-sequences": "node --env-file=.env.local scripts/test-db-outbox-sequences.cjs",
