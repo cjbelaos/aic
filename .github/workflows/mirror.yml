@@ -1,0 +1,29 @@
+# Calls the Sheets mirror every 10 minutes (Vercel Hobby only allows a daily cron).
+# Needs: repository secret CRON_SECRET (same value as on Vercel) and repository variable MIRROR_URL
+# (the app's base URL, for example https://aic.example.com, no trailing slash).
+# Leave MIRROR_URL unset until cutover: the job then does nothing.
+name: Sheets mirror
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sheets-mirror
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    if: ${{ vars.MIRROR_URL != '' }}
+    steps:
+      - name: Call the mirror
+        env:
+          MIRROR_URL: ${{ vars.MIRROR_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 330 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${MIRROR_URL}/api/jobs/mirror"
