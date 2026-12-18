@@ -39,7 +39,9 @@ export function sheetsIO(getClient: () => Promise<sheets_v4.Sheets> = getSheetsC
       let sheet = meta.data.sheets?.map((s) => s.properties).find((p) => p?.title === title);
       const needRows = plan.lastRow + plan.appends.length;
 
+      let justCreated = false;
       if (!sheet) {
+        justCreated = true;
         // A tab the app creates on first use (for example ProductRenames): the mirror creates it with the live headers.
         const headers = SHEET_COLUMNS[title]?.headers;
         if (!headers) throw new Error(`The tab "${title}" does not exist in the spreadsheet and is not a known mirror tab.`);
@@ -49,6 +51,14 @@ export function sheetsIO(getClient: () => Promise<sheets_v4.Sheets> = getSheetsC
       }
       const sheetId = sheet?.sheetId;
       if (sheetId === undefined || sheetId === null) throw new Error(`Could not find the id of the tab "${title}".`);
+
+      // Appends go to the row after the last one the row map knows. If anything is already there (a row someone
+      // typed, or an earlier write whose bookkeeping was lost), stop: writing would overwrite it (final review I1).
+      if (plan.appends.length && !justCreated) {
+        const below = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${quote(title)}!A${plan.lastRow + 1}:A`, valueRenderOption: "FORMATTED_VALUE" }).catch(() => null);
+        const occupied = (below?.data.values ?? []).some((row) => row.some((cell) => String(cell ?? "") !== ""));
+        if (occupied) throw new Error(`The tab "${title}" has rows below row ${plan.lastRow} that are not in the row map; reconcile it before appending.`);
+      }
 
       const rowCount = sheet?.gridProperties?.rowCount ?? 0;
       if (needRows > rowCount) {

@@ -177,7 +177,7 @@ const rowMap = async () => new Map((await q('select key, row_number from aic.mir
       await reset(PFI);
       const calls = [];
       await write("insert into aic.proforma_invoices (id) values ($1)", [`${P}pfi`]);
-      const report = await runMirrorCycle({ tabs: [PFI, 'Tracker:ProformaInvoices'], io: fake.io, trackers: async (changed) => { calls.push(changed); } });
+      const report = await runMirrorCycle({ tabs: [PFI, 'Tracker:ProformaInvoices'], io: fake.io, trackers: async (changed) => { calls.push(changed); return { failed: [] }; } });
       assert.equal(report.tabs[PFI].appended, 1);
       assert.deepEqual(calls, [{ serviceInvoices: [], salesOrders: [], proformas: [`${P}pfi`] }]);
       assert.equal(Number((await q("select count(*) as n from aic.mirror_dirty where tab like 'Tracker:%' or tab = $1", [PFI]))[0].n), 0);
@@ -194,9 +194,68 @@ const rowMap = async () => new Map((await q('select key, row_number from aic.mir
       const waiting = await runMirrorCycle({ tabs: only, io: fake.io, trackers: async () => { throw new Error('must not run'); } });
       assert.equal(waiting.tabs[only[0]].waiting, true);
       const calls = [];
-      await runMirrorCycle({ tabs: only, io: fake.io, force: true, trackers: async (c) => { calls.push(c); } });
+      await runMirrorCycle({ tabs: only, io: fake.io, force: true, trackers: async (c) => { calls.push(c); return { failed: [] }; } });
       assert.equal(calls.length, 1);
       assert.equal(Number((await q('select count(*) as n from aic.mirror_dirty where tab = $1', only))[0].n), 0);
+    }],
+    // Final review C1: a retry after Google may already have applied a batch must not trust the row map.
+    ['after a failed or interrupted attempt the next cycle checks the Sheet, and refuses to delete a row that now holds another record', async () => {
+      await reset();
+      await write("insert into aic.miscellaneous (code, description) values ($1, 'a'), ($2, 'b')", [`${P}x`, `${P}y`]);
+      await cycle();
+      const rows = await rowMap();
+      // Google applied "delete x" but the bookkeeping never ran: the Sheet no longer has x, mirror_rows still points at its row
+      const grid = fake.rows(ID, TAB); grid.splice(rows.get(`${P}x`) - 1, 1); fake.seed(ID, TAB, grid);
+      await write("update aic.mirror_state set last_error = 'interrupted', attempts = 1, next_attempt_at = null where tab = $1", [TAB]);
+      await write('delete from aic.miscellaneous where code = $1', [`${P}x`]);
+      const before = JSON.stringify(fake.rows(ID, TAB));
+      fake.clearBatches();
+      const report = await cycle({ force: true });
+      assert.match(report.tabs[TAB].error, /differs from the row map|reconcile/i);
+      assert.equal(fake.batches.length, 0);
+      assert.equal(JSON.stringify(fake.rows(ID, TAB)), before);
+      assert.equal(await pending() > 0, true);
+    }],
+    ['after a failed attempt a consistent Sheet is written normally and the error clears', async () => {
+      await reset();
+      await write("insert into aic.miscellaneous (code, description) values ($1, 'a')", [`${P}x`]);
+      await write("insert into aic.mirror_state (tab, last_error, attempts) values ($1, 'interrupted', 1) on conflict (tab) do update set last_error = 'interrupted', attempts = 1, next_attempt_at = null", [TAB]);
+      const report = await cycle({ force: true });
+      assert.equal(report.tabs[TAB].error, undefined);
+      assert.equal(report.tabs[TAB].appended, 1);
+      assert.equal((await q('select last_error from aic.mirror_state where tab = $1', [TAB]))[0].last_error, null);
+    }],
+    ['a batch is marked in flight in the database before Google is called', async () => {
+      await reset();
+      await write("insert into aic.miscellaneous (code, description) values ($1, 'a')", [`${P}x`]);
+      let seen = null;
+      fake.onNextApply(async () => { seen = (await q('select last_error from aic.mirror_state where tab = $1', [TAB]))[0]?.last_error; });
+      await cycle();
+      assert.match(String(seen), /in flight/i);
+      assert.equal((await q('select last_error from aic.mirror_state where tab = $1', [TAB]))[0].last_error, null);
+    }],
+    ['a cycle stops starting tabs after its time budget', async () => {
+      await reset();
+      await write("insert into aic.miscellaneous (code, description) values ($1, 'a')", [`${P}x`]);
+      const report = await cycle({ budgetMs: -1 });
+      assert.equal(report.partial, true);
+      assert.deepEqual(report.tabs, {});
+      assert.equal(await pending(), 1);
+    }],
+    ['a tracker document that fails stays queued while the others are cleared; a small batch is taken each cycle', async () => {
+      await reset(PFI);
+      const T = 'Tracker:ProformaInvoices';
+      await write("insert into aic.mirror_dirty (tab, key) values ($1, 'zz-a'), ($1, 'zz-b'), ($1, 'zz-c')", [T]);
+      const seen = [];
+      const trackers = async (c) => { seen.push(c.proformas); return { failed: c.proformas.filter((k) => k === 'zz-b').map((key) => ({ key, error: 'row edited by hand' })) }; };
+      const r1 = await runMirrorCycle({ tabs: [T], io: fake.io, trackers, trackerBatch: 2 });
+      assert.deepEqual(seen[0], ['zz-a', 'zz-b']);
+      assert.deepEqual((await q('select key from aic.mirror_dirty where tab = $1 order by key', [T])).map((r) => r.key), ['zz-b', 'zz-c']);
+      assert.match(r1.tabs[T].error, /zz-b|hand/);
+      const r2 = await runMirrorCycle({ tabs: [T], io: fake.io, trackers, trackerBatch: 2, force: true });
+      assert.deepEqual(seen[1], ['zz-c', 'zz-b']); // the failed one went to the back of the queue
+      assert.deepEqual((await q('select key from aic.mirror_dirty where tab = $1', [T])).map((r) => r.key), ['zz-b']);
+      assert.ok(r2.tabs[T]);
     }],
     ['a save made while the batch is being written stays dirty', async () => {
       await reset();

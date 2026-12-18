@@ -12,7 +12,7 @@ const h = createHarness();
 const db = h.load('src/lib/db/postgres.ts');
 const plan = h.load('src/lib/mirror/plan.ts');
 const { renderAll } = h.load('src/lib/mirror/render.ts');
-const { reconcileTab, seedRowMap } = h.load('src/lib/mirror/reconcile.ts');
+const { reconcileTab, reconcileAll, seedRowMap } = h.load('src/lib/mirror/reconcile.ts');
 const { SHEET_COLUMNS } = h.load('src/lib/db/sheetColumns.generated.ts');
 
 const ID = 'fake-database';
@@ -103,6 +103,45 @@ async function fresh(tab) {
       assert.ok(out.slice(1).every((row) => row[4] === 'FORMULA'));
       assert.notEqual(out[2][7], 'Notes edited by hand');
       assert.deepEqual(counts(await reconcileTab('MOA', fake.io)), ZEROS);
+    }],
+    // Final review I2: a check that writes nothing, and a stop on mass deletes.
+    ['a dry run reports the differences and changes neither the Sheet nor the row map', async () => {
+      await fresh('Miscellaneous');
+      const grid = fake.rows(ID, 'Miscellaneous');
+      grid[2][1] = 'EDITED BY HAND';
+      grid.push(['zz-mirror-reconcile-extra', 'not in the database']);
+      fake.seed(ID, 'Miscellaneous', grid);
+      const mapBefore = JSON.stringify(await db.dbQuery("select key, row_number from aic.mirror_rows where tab = 'Miscellaneous' order by key"));
+      const r = await reconcileTab('Miscellaneous', fake.io, { dryRun: true });
+      assert.deepEqual([r.changed, r.extra, r.fixed, r.dryRun], [1, 1, false, true]);
+      assert.equal(fake.batches.length, 0);
+      assert.equal(JSON.stringify(fake.rows(ID, 'Miscellaneous')), JSON.stringify(grid));
+      assert.equal(JSON.stringify(await db.dbQuery("select key, row_number from aic.mirror_rows where tab = 'Miscellaneous' order by key")), mapBefore);
+    }],
+    ['more than 50 extra rows are not deleted unless forced; the other repairs still happen', async () => {
+      await fresh('Miscellaneous');
+      const grid = fake.rows(ID, 'Miscellaneous');
+      grid[2][1] = 'EDITED BY HAND';
+      for (let i = 0; i < 60; i++) grid.push([`zz-mirror-reconcile-x${i}`, 'junk']);
+      fake.seed(ID, 'Miscellaneous', grid);
+      const r = await reconcileTab('Miscellaneous', fake.io);
+      assert.match(r.error, /60 extra rows/);
+      assert.equal(r.fixed, false);
+      assert.equal(fake.rows(ID, 'Miscellaneous').length, grid.length); // nothing deleted
+      assert.notEqual(fake.rows(ID, 'Miscellaneous')[2][1], 'EDITED BY HAND'); // the changed cell was repaired
+      const forced = await reconcileTab('Miscellaneous', fake.io, { force: true });
+      assert.equal(forced.fixed, true);
+      assert.ok(!fake.rows(ID, 'Miscellaneous').some((row) => String(row[0]).startsWith('zz-mirror-reconcile-x')));
+    }],
+    ['a successful reconcile clears an earlier failure so the tab syncs again', async () => {
+      await fresh('Miscellaneous');
+      await write("insert into aic.mirror_state (tab, last_error, attempts, next_attempt_at) values ('Miscellaneous', 'interrupted', 3, now() + interval '30 minutes') on conflict (tab) do update set last_error = 'interrupted', attempts = 3, next_attempt_at = now() + interval '30 minutes'");
+      await reconcileTab('Miscellaneous', fake.io);
+      const [s] = await db.dbQuery("select last_error, attempts, next_attempt_at from aic.mirror_state where tab = 'Miscellaneous'");
+      assert.deepEqual([s.last_error, s.attempts, s.next_attempt_at], [null, 0, null]);
+    }],
+    ['reconcile all stops starting tabs after its time budget', async () => {
+      assert.deepEqual(await reconcileAll(fake.io, 0, { budgetMs: -1 }), {});
     }],
     ['a tab with no key column is matched by content, then by position', async () => {
       await fresh('MOA');

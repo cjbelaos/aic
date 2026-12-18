@@ -1,8 +1,3 @@
 {
-  "crons": [
-    {
-      "path": "/api/jobs/mirror",
-      "schedule": "*/10 * * * *"
-    }
-  ]
+  "crons": []
 }

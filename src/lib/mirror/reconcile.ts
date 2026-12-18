@@ -10,7 +10,20 @@ import { sheetsIO, type SheetIO } from "@/lib/mirror/io";
  * should show, and correct the Sheet with one batch. The Sheet decides where a record sits (matched by its
  * key, or by its content for tabs with no key column); the database decides what the cells say.
  */
-export interface ReconcileResult { compared: number; missing: number; extra: number; changed: number; moved: number; fixed: boolean; error?: string }
+export interface ReconcileResult { compared: number; missing: number; extra: number; changed: number; moved: number; fixed: boolean; /** A check only: nothing was written. */ dryRun?: boolean; error?: string }
+export interface ReconcileOptions {
+  /** Report the differences; write nothing. */ dryRun?: boolean;
+  /** Allow deleting a large number of extra rows. */ force?: boolean;
+}
+/** More extra rows than this (or 10% of the records) are not deleted without `force`: a wrong tab or a moved header would look like this. */
+const extraLimit = (records: number) => Math.min(50, Math.max(5, Math.floor(records / 10)));
+
+/** Which header holds the record key on the Sheet, or -1 for a tab without one. */
+export function keyIndexOf(tab: string): number {
+  const def = SHEET_COLUMNS[tab];
+  const { keyColumn } = mirrorTab(tab);
+  return def.pk ? def.headers.findIndex((h) => def.targets[h]?.column === keyColumn) : -1;
+}
 
 const ACTOR = "system:mirror";
 function cleanCells(cells: string[] | undefined, width: number, skip: Set<number>): string[] {
@@ -31,10 +44,10 @@ interface Match {
 /** Matches the Sheet's rows to the database records. `placed` is the row map the mirror already holds. */
 export function matchSheet(tab: string, sheetRows: string[][], rendered: { key: string; values: string[] }[], placed: Map<string, number>): Match {
   const def = SHEET_COLUMNS[tab];
-  const { keyColumn, protectedColumns } = mirrorTab(tab);
+  const { protectedColumns } = mirrorTab(tab);
   const skip = new Set(protectedColumns);
   const width = def.headers.length;
-  const keyIndex = def.pk ? def.headers.findIndex((h) => def.targets[h]?.column === keyColumn) : -1;
+  const keyIndex = keyIndexOf(tab);
   const rows = new Map<string, number>();
   const extraRows: number[] = [];
   const data = sheetRows.slice(1); // row 2 onward
@@ -101,7 +114,7 @@ export async function seedRowMap(tab: string, io: SheetIO = sheetsIO()): Promise
   return { matched: rows.size, unmatched: rendered.length - rows.size };
 }
 
-async function reconcileOne(tab: string, io: SheetIO): Promise<ReconcileResult> {
+async function reconcileOne(tab: string, io: SheetIO, options: ReconcileOptions = {}): Promise<ReconcileResult> {
   const { protectedColumns } = mirrorTab(tab);
   const skip = new Set(protectedColumns);
   const width = SHEET_COLUMNS[tab].headers.length;
@@ -123,7 +136,11 @@ async function reconcileOne(tab: string, io: SheetIO): Promise<ReconcileResult> 
       updates.push({ row, values: record.values.filter((_, i) => !skip.has(i)) });
     }
   }
-  const deletes = [...extraRows].sort((a, b) => b - a);
+  if (options.dryRun) return { ...result, dryRun: true };
+
+  // Too many rows to delete is a sign something is wrong (wrong tab, moved header): repair the rest, keep those rows.
+  const tooMany = extraRows.length > extraLimit(rendered.length) && !options.force;
+  const deletes = tooMany ? [] : [...extraRows].sort((a, b) => b - a);
   const lastRow = Math.max(1, sheet.length);
   if (updates.length || appends.length || deletes.length) {
     await io.applyBatch(spreadsheetOf(tab), tab, { updates, appends, lastRow, deletes, protectedColumns });
@@ -134,15 +151,19 @@ async function reconcileOne(tab: string, io: SheetIO): Promise<ReconcileResult> 
   for (const [key, row] of rows) positions.set(key, shift(row));
   appendKeys.forEach((key, i) => positions.set(key, shift(lastRow + 1 + i)));
   await replaceRowMap(tab, positions);
-  result.fixed = true;
+  if (tooMany) {
+    result.error = `${extraRows.length} extra rows are on the Sheet and were not deleted (limit ${extraLimit(rendered.length)}); check them, then reconcile again with "force".`;
+    result.fixed = false;
+  } else result.fixed = true;
+  // A finished reconcile leaves the Sheet and the row map agreeing, so an earlier failure or interrupted write no longer matters.
   await inTransaction(ACTOR, () => txQuery(
-    `insert into aic.mirror_state (tab, last_reconcile_at, last_reconcile) values ($1, now(), $2::jsonb)
-     on conflict (tab) do update set last_reconcile_at = now(), last_reconcile = $2::jsonb`, [tab, JSON.stringify(result)]));
+    `insert into aic.mirror_state (tab, last_reconcile_at, last_reconcile, last_error, attempts, next_attempt_at) values ($1, now(), $2::jsonb, null, 0, null)
+     on conflict (tab) do update set last_reconcile_at = now(), last_reconcile = $2::jsonb, last_error = null, attempts = 0, next_attempt_at = null`, [tab, JSON.stringify(result)]));
   return result;
 }
 
-export async function reconcileTab(tab: string, io: SheetIO = sheetsIO()): Promise<ReconcileResult> {
-  const held = await tryExclusive("aic:mirror", () => reconcileOne(tab, io));
+export async function reconcileTab(tab: string, io: SheetIO = sheetsIO(), options: ReconcileOptions = {}): Promise<ReconcileResult> {
+  const held = await tryExclusive("aic:mirror", () => reconcileOne(tab, io, options));
   if (!held) throw new Error("A mirror cycle is running; try again in a minute.");
   return held.result;
 }
@@ -152,7 +173,7 @@ export async function reconcileAll(
   io: SheetIO = sheetsIO(),
   paceMs = 0,
   /** staleHours: only tabs not reconciled for that long. budgetMs: stop starting new tabs after this long; the rest wait for the next call. */
-  options: { staleHours?: number; budgetMs?: number } = {},
+  options: { staleHours?: number; budgetMs?: number } & ReconcileOptions = {},
 ): Promise<Record<string, ReconcileResult>> {
   const held = await tryExclusive("aic:mirror", async () => {
     const out: Record<string, ReconcileResult> = {};
@@ -165,11 +186,11 @@ export async function reconcileAll(
       if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
       if (paceMs && Object.keys(out).length) await new Promise((resolve) => setTimeout(resolve, paceMs));
       try {
-        out[tab] = await reconcileOne(tab, io);
+        out[tab] = await reconcileOne(tab, io, { dryRun: options.dryRun, force: options.force });
       } catch (error) {
         const message = String((error as Error)?.message ?? error).slice(0, 500);
         out[tab] = { compared: 0, missing: 0, extra: 0, changed: 0, moved: 0, fixed: false, error: message };
-        await inTransaction(ACTOR, () => txQuery(
+        if (!options.dryRun) await inTransaction(ACTOR, () => txQuery(
           `insert into aic.mirror_state (tab, last_reconcile_at, last_reconcile) values ($1, now(), $2::jsonb)
            on conflict (tab) do update set last_reconcile_at = now(), last_reconcile = $2::jsonb`, [tab, JSON.stringify(out[tab])]));
       }

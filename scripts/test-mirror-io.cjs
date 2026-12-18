@@ -4,13 +4,13 @@
 const assert = require('node:assert/strict');
 const { createHarness, run } = require('./lib/ts-harness.cjs');
 
-function fakeClient({ tabs = [{ sheetId: 7, title: 'Miscellaneous', rowCount: 5 }] } = {}) {
+function fakeClient({ tabs = [{ sheetId: 7, title: 'Miscellaneous', rowCount: 5 }], below = [] } = {}) {
   const calls = [];
   const rec = (name, data = {}) => async (params) => { calls.push({ name, params }); return { data }; };
   const client = { spreadsheets: {
     get: rec('get', { sheets: tabs.map((t) => ({ properties: { sheetId: t.sheetId, title: t.title, gridProperties: { rowCount: t.rowCount } } })) }),
     batchUpdate: rec('batchUpdate', { replies: [{ addSheet: { properties: { sheetId: 99, title: 'New', gridProperties: { rowCount: 2 } } } }] }),
-    values: { get: rec('values.get', { values: [['a', 1]] }), update: rec('values.update'), batchUpdate: rec('values.batchUpdate') },
+    values: { get: async (p) => { calls.push({ name: 'values.get', params: p }); return { data: { values: p.range.includes('!A') && p.range.endsWith(':A') ? below : [['a', 1]] } }; }, update: rec('values.update'), batchUpdate: rec('values.batchUpdate') },
   } };
   return { client, calls };
 }
@@ -25,16 +25,16 @@ run('mirror-io', [
       updates: [{ row: 3, values: ['k', 'v'] }], appends: [['n1', 'x'], ['n2', '=1+1']], lastRow: 5, deletes: [4, 2], protectedColumns: [],
     });
     const names = calls.map((c) => c.name);
-    assert.deepEqual(names, ['get', 'batchUpdate', 'values.batchUpdate', 'batchUpdate']); // grow the grid, write, delete
-    assert.deepEqual(calls[1].params.requestBody.requests[0].appendDimension, { sheetId: 7, dimension: 'ROWS', length: 2 });
-    const write = calls[2].params.requestBody;
+    assert.deepEqual(names, ['get', 'values.get', 'batchUpdate', 'values.batchUpdate', 'batchUpdate']); // look below the last row, grow the grid, write, delete
+    assert.deepEqual(calls[2].params.requestBody.requests[0].appendDimension, { sheetId: 7, dimension: 'ROWS', length: 2 });
+    const write = calls[3].params.requestBody;
     assert.equal(write.valueInputOption, 'RAW');
     assert.deepEqual(write.data, [
       { range: "'Miscellaneous'!A3:B3", values: [['k', 'v']] },
       { range: "'Miscellaneous'!A6:B6", values: [['n1', 'x']] },
       { range: "'Miscellaneous'!A7:B7", values: [['n2', '=1+1']] },
     ]);
-    const deletes = calls[3].params.requestBody.requests.map((r) => r.deleteDimension.range);
+    const deletes = calls[4].params.requestBody.requests.map((r) => r.deleteDimension.range);
     assert.deepEqual(deletes, [{ sheetId: 7, dimension: 'ROWS', startIndex: 3, endIndex: 4 }, { sheetId: 7, dimension: 'ROWS', startIndex: 1, endIndex: 2 }]);
     assert.equal(windows > 0, true);
   }],
@@ -52,6 +52,12 @@ run('mirror-io', [
     const header = calls.find((c) => c.name === 'values.update');
     assert.equal(header.params.valueInputOption, 'RAW');
     assert.equal(header.params.requestBody.values[0][0], 'RenameId');
+  }],
+  // Final review I1: appends must never land on rows the row map does not know.
+  ['an append is refused when the rows below the last row are not empty', async () => {
+    const { client, calls } = fakeClient({ below: [['stray'], ['x']] });
+    await assert.rejects(sheetsIO(async () => client).applyBatch('S', 'Miscellaneous', { updates: [], appends: [['n1', 'x']], lastRow: 5, deletes: [], protectedColumns: [] }), /below row 5|not in the row map/i);
+    assert.equal(calls.some((c) => c.name === 'values.batchUpdate'), false);
   }],
   ['an empty plan sends no write', async () => {
     const { client, calls } = fakeClient();

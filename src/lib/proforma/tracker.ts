@@ -28,8 +28,8 @@ export async function highestTrackerSequence(): Promise<number> {
   return rows.reduce((highest, row) => isClaimed(row) ? Math.max(highest, Number(/^PFI-(\d+)$/.exec(String(row[2]))?.[1] ?? 0)) : highest, 0);
 }
 /** Update an existing PFI placeholder first. Payment/collection cells are never written. */
-export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, previous?: ProformaInvoice, options: { overwrite?: boolean } = {}) {
-  if (!invoice.invoiceNo || !invoice.sourceInvoiceNo || invoice.importIssue.includes("LEGACY")) return { apply: async () => invoice.sourceRow, rollback: async () => {} };
+export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, previous?: ProformaInvoice, options: { lastWritten?: unknown[] } = {}) {
+  if (!invoice.invoiceNo || !invoice.sourceInvoiceNo || invoice.importIssue.includes("LEGACY")) return { values: [] as Array<string | number>, apply: async () => invoice.sourceRow, rollback: async () => {} };
   const { sheets, spreadsheetId, title, rows, offset, sheetId } = await readProformaSource();
   const matches = rows.map((row, i) => ({ row, number: i + 1 })).filter(({ row }) => row[2] === invoice.sourceInvoiceNo);
   if (matches.length > 1) throw new Error(`Source tracker has duplicate ${invoice.sourceInvoiceNo}; resolve before saving.`);
@@ -37,14 +37,15 @@ export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, prev
   const dateSerial = Math.round((Date.parse(`${invoice.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
   if (!Number.isFinite(dateSerial)) throw new Error("The proforma date is invalid.");
   const values = [invoice.trNo || invoice.salesOrderNo, dateSerial, invoice.sourceInvoiceNo, invoice.companyName, "", "", invoice.items.map(item => item.productName).join("\n"), invoice.totalAmount];
-  // The Sheets mirror owns the row: the database record decides what it says (options.overwrite).
-  if (target && isClaimed(target.row) && !options.overwrite) {
+  // The Sheets mirror may also rewrite a row it wrote itself (options.lastWritten): a row someone changed or filled in stays untouched.
+  if (target && isClaimed(target.row)) {
     // Retry only a row already claimed by this durable app record, or an exact projection.
     const sameProjection = [0, 1, 2, 3, 6, 7].every(index => String(target.row[index] ?? "") === String(values[index]));
     const priorDate = previous ? Math.round((Date.parse(`${previous.date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000) : 0;
     const priorValues = previous ? [previous.trNo || previous.salesOrderNo, priorDate, previous.sourceInvoiceNo, previous.companyName, "", "", previous.items.map(item => item.productName).join("\n"), previous.totalAmount] : [];
     const matchesPrevious = previous?.invoiceNo === invoice.invoiceNo && [0, 1, 2, 3, 6, 7].every(index => String(target.row[index] ?? "") === String(priorValues[index]));
-    if (!sameProjection && !matchesPrevious) throw new Error(`${invoice.sourceInvoiceNo} is already in use or was changed on the source tracker. It was not overwritten.`);
+    const mirrorWrote = options.lastWritten ? [0, 1, 2, 3, 6, 7].every(index => String(target.row[index] ?? "") === String(options.lastWritten![index] ?? "")) : false;
+    if (!sameProjection && !matchesPrevious && !mirrorWrote) throw new Error(`${invoice.sourceInvoiceNo} is already in use or was changed on the source tracker. It was not overwritten.`);
   }
   const rowNumber = target?.number ?? Math.max(2, rows.reduce((last, row, i) => row.some(value => value !== "" && value != null) ? i + 2 : last, 2));
   const rowRange = (row: number, column: number, width = 1) => ({
@@ -100,6 +101,7 @@ export async function prepareProformaTrackerWrite(invoice: ProformaInvoice, prev
   rollbackRequests.push({ repeatCell: { range: rowRange(rowNumber, 1), cell: { userEnteredFormat: { numberFormat: cells[1]?.userEnteredFormat?.numberFormat ?? undefined } }, fields: "userEnteredFormat.numberFormat" } });
   if (!cells[3]?.dataValidation && validation) rollbackRequests.push({ setDataValidation: { range: rowRange(rowNumber, 3) } });
   return {
+    values: values as Array<string | number>,
     async apply() {
       try { await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } }); }
       catch (error) {

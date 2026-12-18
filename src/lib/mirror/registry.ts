@@ -18,6 +18,8 @@ export interface MirrorTab {
   spreadsheetEnv: string;
   /** 0-based sheet columns that hold formulas; the mirror never writes them. */
   protectedColumns: number[];
+  /** Set when a change to this table also changes a tracker row: the queue and the column naming the document. */
+  trackerQueue?: { queue: string; parentColumn: string };
 }
 
 /**
@@ -41,6 +43,23 @@ const OVERRIDES: Record<string, Partial<Pick<MirrorTab, "workbook" | "spreadshee
   MOA: { protectedColumns: [4] }, // column E "Status"
 };
 
+/** Tabs whose rows feed a tracker (the document is queued at save time by the trigger, even for a deleted child row). */
+export const TRACKER_QUEUES = {
+  serviceInvoices: "Tracker:ServiceInvoices",
+  salesOrders: "Tracker:SalesOrders",
+  proformas: "Tracker:ProformaInvoices",
+} as const;
+const TRACKER_FEEDS: Record<string, { queue: string; parentColumn: string }> = {
+  ServiceInvoices: { queue: TRACKER_QUEUES.serviceInvoices, parentColumn: "invoice_no" },
+  ServiceInvoiceItems: { queue: TRACKER_QUEUES.serviceInvoices, parentColumn: "invoice_no" },
+  SalesOrders: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
+  SalesOrderItems: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
+  SalesOrderFulfillments: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
+  SalesOrderDocuments: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
+  SalesOrderDocumentLinks: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
+  ProformaInvoices: { queue: TRACKER_QUEUES.proformas, parentColumn: "id" },
+};
+
 const WORKBOOK_ENV: Record<MirrorWorkbook, string> = {
   database: "GOOGLE_SHEET_ID_DATABASE",
   clientDirectory: "SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID",
@@ -59,6 +78,7 @@ function build(tab: string): MirrorTab {
     workbook,
     spreadsheetEnv: override.spreadsheetEnv ?? WORKBOOK_ENV[workbook],
     protectedColumns: override.protectedColumns ?? [],
+    ...(TRACKER_FEEDS[tab] ? { trackerQueue: TRACKER_FEEDS[tab] } : {}),
   };
 }
 

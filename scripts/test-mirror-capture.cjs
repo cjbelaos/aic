@@ -51,6 +51,19 @@ run('mirror-capture', [
     const tab = registry.mirrorTab('ServiceInvoiceItems');
     assert.equal(tab.keyColumn, 'id');
   }],
+  // Final review I7 / C2: a tracker's document is queued at save time, by the child rows too, even when a child is deleted alone.
+  ['a saved proforma queues its tracker document', () => scratch(async () => {
+    await db.txQuery("insert into aic.proforma_invoices (id) values ($1)", [`${P}pfi`]);
+    const rows = await db.txQuery("select key from aic.mirror_dirty where tab = 'Tracker:ProformaInvoices' and key = $1", [`${P}pfi`]);
+    assert.equal(rows.length, 1);
+  })],
+  ['deleting a service invoice item on its own queues the invoice for the tracker', () => scratch(async () => {
+    const [item] = await db.txQuery('select id, invoice_no from aic.service_invoice_items limit 1');
+    await db.txQuery("delete from aic.mirror_dirty where tab like 'Tracker:%'");
+    await db.txQuery('delete from aic.service_invoice_items where id = $1', [item.id]);
+    const rows = await db.txQuery("select key from aic.mirror_dirty where tab = 'Tracker:ServiceInvoices' and key = $1", [item.invoice_no]);
+    assert.equal(rows.length, 1);
+  })],
   ['every mirrored table has an aic.mirror_mark trigger', async () => {
     const rows = await db.dbQuery(`select c.relname as t from pg_trigger g join pg_class c on c.oid = g.tgrelid
       join pg_namespace n on n.oid = c.relnamespace join pg_proc p on p.oid = g.tgfoid

@@ -3,7 +3,9 @@ import { mirrorTab, mirrorTabs } from "@/lib/mirror/registry";
 import { renderRows } from "@/lib/mirror/render";
 import { planBatch } from "@/lib/mirror/plan";
 import { sheetsIO, type SheetIO } from "@/lib/mirror/io";
-import type { TrackerChanges } from "@/lib/mirror/trackers";
+import { keyIndexOf } from "@/lib/mirror/reconcile";
+import { TRACKER_QUEUES } from "@/lib/mirror/registry";
+import type { TrackerChanges, TrackerFailure } from "@/lib/mirror/trackers";
 
 /**
  * One cycle of the Sheets mirror (plan 2026-12-18-sheets-mirror Task 5). Per tab: take the changed keys,
@@ -12,11 +14,13 @@ import type { TrackerChanges } from "@/lib/mirror/trackers";
  * never involved (no database lock is held while Google is being called).
  */
 export interface TabReport { updated: number; appended: number; deleted: number; deferred: number; error?: string; waiting?: boolean }
-export interface CycleReport { tabs: Record<string, TabReport>; /** Another cycle was already running. */ skipped?: boolean }
+export interface CycleReport { tabs: Record<string, TabReport>; /** Another cycle was already running. */ skipped?: boolean; /** The time budget ran out; the rest waits for the next cycle. */ partial?: boolean }
 export interface CycleOptions {
   tabs?: string[]; maxRows?: number; io?: SheetIO;
   /** Ignore the retry delay (Run now). */ force?: boolean;
-  /** Replaces the tracker writers (tests). */ trackers?: (changed: TrackerChanges) => Promise<unknown>;
+  /** Stop starting new tabs after this many ms (default 200,000, under the 300 s the job may run). */ budgetMs?: number;
+  /** Tracker documents taken per cycle (default 25: each costs several Sheets calls). */ trackerBatch?: number;
+  /** Replaces the tracker writers (tests). */ trackers?: (changed: TrackerChanges) => Promise<{ failed?: Pick<TrackerFailure, "key" | "error">[] } | void>;
 }
 
 const ACTOR = "system:mirror";
@@ -35,8 +39,12 @@ const TRACKER_SOURCES: Record<string, { kind: keyof TrackerChanges; lookup?: { t
   SalesOrderDocumentLinks: { kind: "salesOrders", lookup: { table: "aic.sales_order_document_links", keyColumn: "link_id", documentColumn: "sales_order_id" } },
   ProformaInvoices: { kind: "proformas" },
 };
-const TRACKER_TABS: Record<keyof TrackerChanges, string> = { serviceInvoices: "Tracker:ServiceInvoices", salesOrders: "Tracker:SalesOrders", proformas: "Tracker:ProformaInvoices" };
+const TRACKER_TABS: Record<keyof TrackerChanges, string> = { serviceInvoices: TRACKER_QUEUES.serviceInvoices, salesOrders: TRACKER_QUEUES.salesOrders, proformas: TRACKER_QUEUES.proformas };
 export const DEFAULT_MAX_ROWS = 500;
+export const DEFAULT_BUDGET_MS = 200_000;
+export const DEFAULT_TRACKER_BATCH = 25;
+/** What a tab's state says while a batch is being written. If a cycle dies mid-write this text stays, and the next one checks the Sheet first. */
+export const IN_FLIGHT = "A batch is in flight: it was being written to the Sheet and may not have finished.";
 const errorText = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 500);
 const isRateLimit = (error: unknown) => {
   const { code, status, message } = (error ?? {}) as { code?: unknown; status?: unknown; message?: unknown };
@@ -55,7 +63,10 @@ async function cycle(options: CycleOptions): Promise<CycleReport> {
   const wanted = pending.map((r) => r.tab).filter((tab) => known.has(tab) && (!options.tabs || options.tabs.includes(tab)));
   const report: CycleReport = { tabs: {} };
   let rateLimited = false;
+  const started = Date.now();
+  const budget = options.budgetMs ?? DEFAULT_BUDGET_MS;
   for (const tab of wanted) {
+    if (Date.now() - started > budget) { report.partial = true; break; }
     try {
       report.tabs[tab] = await syncTab(tab, io, options);
     } catch (error) {
@@ -64,39 +75,77 @@ async function cycle(options: CycleOptions): Promise<CycleReport> {
       if (isRateLimit(error)) { rateLimited = true; break; } // Google is busy: leave the other tabs for the next cycle
     }
   }
-  if (!rateLimited) await syncTrackers(options, report);
+  if (!rateLimited && !report.partial && Date.now() - started <= budget) await syncTrackers(options, report);
+  else if (!rateLimited) report.partial = true;
   return report;
 }
 
-/** Runs the tracker writers for the documents the table step just wrote (and any left from an earlier failure). */
+/**
+ * Runs the tracker writers for the documents the table step just wrote (and any left from an earlier failure).
+ * A small batch per cycle, each document cleared on its own: one that cannot be written goes to the back of the queue
+ * instead of blocking the rest (final review C2).
+ */
 async function syncTrackers(options: CycleOptions, report: CycleReport) {
-  const maxRows = options.maxRows ?? DEFAULT_MAX_ROWS;
+  const take = options.trackerBatch ?? DEFAULT_TRACKER_BATCH;
   for (const kind of Object.keys(TRACKER_TABS) as (keyof TrackerChanges)[]) {
     const tab = TRACKER_TABS[kind];
     if (options.tabs && !options.tabs.includes(tab)) continue;
     const taken = await dbQuery<{ key: string; changed_at: string }>(
-      "select key, changed_at::text as changed_at from aic.mirror_dirty where tab = $1 order by changed_at, key limit $2", [tab, maxRows]);
+      "select key, changed_at::text as changed_at from aic.mirror_dirty where tab = $1 order by changed_at, key limit $2", [tab, take]);
     if (!taken.length) continue;
     const [state] = await dbQuery<{ wait: boolean; last_error: string | null }>("select next_attempt_at > now() as wait, last_error from aic.mirror_state where tab = $1", [tab]);
-    if (state?.wait && !options.force) { report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: taken.length, error: state.last_error ?? undefined, waiting: true }; continue; }
+    if (state?.wait && !options.force) { report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: await pendingCount(tab), error: state.last_error ?? undefined, waiting: true }; continue; }
+    let failed: { key: string; error: string }[];
     try {
       const run = options.trackers ?? (await import("@/lib/mirror/trackers")).mirrorTrackers;
-      await run({ serviceInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
-      await inTransaction(ACTOR, async () => {
+      const result = await run({ serviceInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
+      failed = (result && result.failed ? result.failed : []).map((f) => ({ key: f.key, error: f.error }));
+    } catch (error) {
+      failed = taken.map((r) => ({ key: r.key, error: errorText(error) }));
+    }
+    const bad = new Set(failed.map((f) => f.key));
+    const done = taken.filter((r) => !bad.has(r.key));
+    const message = failed.length ? errorText(new Error(`${failed.length} document(s) not written, for example ${failed[0].key}: ${failed[0].error}`)) : null;
+    await inTransaction(ACTOR, async () => {
+      if (done.length) {
         await txQuery(
           "delete from aic.mirror_dirty d using unnest($2::text[], $3::timestamptz[]) as t(k, c) where d.tab = $1 and d.key = t.k and d.changed_at = t.c",
-          [tab, taken.map((r) => r.key), taken.map((r) => r.changed_at)]);
+          [tab, done.map((r) => r.key), done.map((r) => r.changed_at)]);
+      }
+      if (failed.length) {
+        // to the back of the queue, so the documents behind it get their turn
+        await txQuery("update aic.mirror_dirty set changed_at = clock_timestamp() where tab = $1 and key = any($2::text[])", [tab, failed.map((f) => f.key)]);
+      }
+      if (done.length) {
         await txQuery(
-          `insert into aic.mirror_state (tab, last_sync_at, last_error, attempts, next_attempt_at) values ($1, now(), null, 0, null)
-           on conflict (tab) do update set last_sync_at = now(), last_error = null, attempts = 0, next_attempt_at = null`, [tab]);
-      });
-      report.tabs[tab] = { updated: taken.length, appended: 0, deleted: 0, deferred: await pendingCount(tab) };
-    } catch (error) {
-      report.tabs[tab] = { updated: 0, appended: 0, deleted: 0, deferred: await pendingCount(tab), error: errorText(error) };
-      await recordFailure(tab, error);
-      if (isRateLimit(error)) return;
+          `insert into aic.mirror_state (tab, last_sync_at, last_error, attempts, next_attempt_at) values ($1, now(), $2, 0, null)
+           on conflict (tab) do update set last_sync_at = now(), last_error = $2, attempts = 0, next_attempt_at = null`, [tab, message]);
+      }
+    });
+    if (failed.length && !done.length) await recordFailure(tab, new Error(message ?? "failed"));
+    report.tabs[tab] = { updated: done.length, appended: 0, deleted: 0, deferred: await pendingCount(tab), ...(message ? { error: message } : {}) };
+    if (failed.some((f) => isRateLimit({ message: f.error }))) return; // Google is busy: stop here
+  }
+}
+
+async function verifyRows(tab: string, spreadsheetId: string, io: SheetIO, plan: { updates: { row: number }[]; deletes: number[] }, rowOf: Map<string, number>) {
+  const keyIndex = keyIndexOf(tab);
+  if (keyIndex < 0) throw new Error(`The last write to "${tab}" did not finish and this tab has no key column to check its rows by; the Sheet differs from the row map until you reconcile it.`);
+  const keyAt = new Map([...rowOf].map(([key, row]) => [row, key]));
+  const sheet = await io.readTab(spreadsheetId, tab);
+  for (const row of [...plan.updates.map((u) => u.row), ...plan.deletes]) {
+    const expected = keyAt.get(row);
+    const found = String(sheet[row - 1]?.[keyIndex] ?? "");
+    if (expected === undefined || found !== expected) {
+      throw new Error(`Row ${row} of "${tab}" does not hold ${expected ?? "the expected record"} (it holds "${found}"): the Sheet differs from the row map after an interrupted write. Reconcile this tab.`);
     }
   }
+}
+
+async function markInFlight(tab: string) {
+  await inTransaction(ACTOR, () => txQuery(
+    `insert into aic.mirror_state (tab, last_error) values ($1, $2)
+     on conflict (tab) do update set last_error = $2`, [tab, IN_FLIGHT]));
 }
 
 const pendingCount = async (tab: string) =>
@@ -144,7 +193,13 @@ async function syncTab(tab: string, io: SheetIO, options: CycleOptions): Promise
   }
 
   const { plan, rowAfter, deferredKeys } = planBatch({ rendered, dirtyKeys: keys, rowOf, lastRow, protectedColumns, maxRows });
-  if (plan.updates.length || plan.appends.length || plan.deletes.length) await io.applyBatch(spreadsheetId, tab, plan);
+  if (plan.updates.length || plan.appends.length || plan.deletes.length) {
+    // After a failed or interrupted attempt Google may already hold part of the batch, so the row map cannot be trusted
+    // blindly: every row we are about to change must still hold the record we think it does (final review C1).
+    if (state?.last_error && (plan.updates.length || plan.deletes.length)) await verifyRows(tab, spreadsheetId, io, plan, rowOf);
+    await markInFlight(tab);
+    await io.applyBatch(spreadsheetId, tab, plan);
+  }
 
   const handled = taken.filter((r) => !deferredKeys.includes(r.key));
   await inTransaction(ACTOR, async () => {
@@ -173,7 +228,7 @@ async function syncTab(tab: string, io: SheetIO, options: CycleOptions): Promise
         : handled.map((r) => r.key);
       if (keys.length) {
         await txQuery(
-          "insert into aic.mirror_dirty (tab, key) select $1, k from unnest($2::text[]) as k on conflict (tab, key) do update set changed_at = now()",
+          "insert into aic.mirror_dirty (tab, key) select $1, k from unnest($2::text[]) as k on conflict (tab, key) do update set changed_at = clock_timestamp()",
           [TRACKER_TABS[source.kind], keys]);
       }
     }

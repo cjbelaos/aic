@@ -13,8 +13,10 @@ function selectList(tab: string): string {
   return `${key}::text as k, ${cells.join(", ")}`;
 }
 
+/** Google refuses a cell over 50,000 characters, which would block the whole tab: cut long text the same way everywhere. */
+export const MAX_CELL_CHARS = 49000;
 function toValues(row: Record<string, unknown>, width: number): string[] {
-  return Array.from({ length: width }, (_, i) => String(row[`c${i}`] ?? ""));
+  return Array.from({ length: width }, (_, i) => String(row[`c${i}`] ?? "").slice(0, MAX_CELL_CHARS));
 }
 
 export async function renderRows(tab: string, keys: string[]): Promise<Map<string, string[]>> {

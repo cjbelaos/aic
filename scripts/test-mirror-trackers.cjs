@@ -64,7 +64,7 @@ let order, invoice, company;
     }],
     ['nothing changed means no call and no write', async () => {
       build();
-      assert.deepEqual(await mirrorTrackers(NONE), { serviceInvoices: null, salesOrders: 0, proformas: 0 });
+      assert.deepEqual(await mirrorTrackers(NONE), { serviceInvoices: null, salesOrders: 0, proformas: 0, failed: [] });
       assert.equal(fakes.writeCount(), 0);
     }],
     ['a changed service invoice lands in the accounting tracker with its formula columns intact', async () => {
@@ -109,21 +109,48 @@ let order, invoice, company;
       assert.equal(typeof row(2), 'number'); // the date serial
       assert.equal(row(5)?.f, '=TIN()'); // lookup formulas copied from the exemplar row
     }],
-    ['an unconfigured tracker ID is a clear error, never a live file', async () => {
+    ['an unconfigured tracker ID is a clear error on each document, never a live file', async () => {
       build();
       const saved = { ...process.env };
       delete process.env.SERVICE_INVOICE_TRACKER_SPREADSHEET_ID;
-      await assert.rejects(mirrorTrackers({ ...NONE, serviceInvoices: [invoice.no] }), /SERVICE_INVOICE_TRACKER_SPREADSHEET_ID is not set/);
+      const si = await mirrorTrackers({ ...NONE, serviceInvoices: [invoice.no] });
+      assert.deepEqual([si.failed[0].kind, si.failed[0].key], ['serviceInvoices', invoice.no]);
+      assert.match(si.failed[0].error, /SERVICE_INVOICE_TRACKER_SPREADSHEET_ID is not set/);
       delete process.env.SALES_ORDER_DESTINATION_SPREADSHEET_ID;
-      await assert.rejects(mirrorTrackers({ ...NONE, salesOrders: [order.id] }), /Sales Order Tracker is not configured/);
+      assert.match((await mirrorTrackers({ ...NONE, salesOrders: [order.id] })).failed[0].error, /Sales Order Tracker is not configured/);
       delete process.env.PROFORMA_TRACKER_SPREADSHEET_ID; delete process.env.PROFORMA_SOURCE_SPREADSHEET_ID;
-      await assert.rejects(mirrorTrackers({ ...NONE, proformas: [proforma.id] }), /PROFORMA_SOURCE_SPREADSHEET_ID is not set/);
+      assert.match((await mirrorTrackers({ ...NONE, proformas: [proforma.id] })).failed[0].error, /PROFORMA_SOURCE_SPREADSHEET_ID is not set/);
       Object.assign(process.env, saved);
       assert.equal(fakes.writeCount(), 0);
       await db.inTransaction('test:mirror-trackers', () => db.txQuery("delete from aic.mirror_tracker_meta where kind = 'service_invoice' and key = $1", [invoice.no]));
     }],
+    // Final review I3: a row a person filled in is never overwritten; only rows the mirror itself wrote (or exact matches) are.
+    ['a proforma row filled in by hand is left alone and reported', async () => {
+      build();
+      fakes.tab('fake-pfi', 'PFI Tracker').rows[5] = ['', 'HAND-TR', 46000, 'PFI-032', 'Hand Co'];
+      const r = await mirrorTrackers({ ...NONE, proformas: [proforma.id] });
+      assert.deepEqual([r.failed.length, r.failed[0]?.kind, r.proformas], [1, 'proformas', 0]);
+      assert.match(r.failed[0].error, /already in use|changed on the source tracker/);
+      assert.equal(fakes.cell('fake-pfi', 'PFI Tracker', 6, 4), 'Hand Co');
+    }],
+    ['a proforma row the mirror wrote is rewritten on change, but not after someone edits it', async () => {
+      build();
+      await db.inTransaction('test:mirror-trackers', () => db.txQuery("delete from aic.mirror_tracker_meta where kind = 'proforma'"));
+      assert.equal((await mirrorTrackers({ ...NONE, proformas: [proforma.id] })).proformas, 1);
+      const tab = fakes.tab('fake-pfi', 'PFI Tracker');
+      const total = tab.rows[5][8];
+      tab.rows[5][8] = 1; // someone typed over the total
+      const edited = await mirrorTrackers({ ...NONE, proformas: [proforma.id] });
+      assert.equal(edited.failed.length, 1);
+      assert.equal(tab.rows[5][8], 1);
+      // the database changed since the mirror's last write: the row still holds what the mirror wrote, so it is rewritten
+      await db.inTransaction('test:mirror-trackers', () => db.txQuery("update aic.mirror_tracker_meta set meta = jsonb_set(meta, '{values,7}', '1') where kind = 'proforma' and key = $1", [proforma.id]));
+      const rewritten = await mirrorTrackers({ ...NONE, proformas: [proforma.id] });
+      assert.deepEqual([rewritten.failed.length, rewritten.proformas], [0, 1]);
+      assert.equal(tab.rows[5][8], total);
+    }],
   ]).finally(async () => {
-    await db.inTransaction('test:mirror-trackers', () => db.txQuery("delete from aic.mirror_tracker_meta where kind = 'service_invoice'"));
+    await db.inTransaction('test:mirror-trackers', () => db.txQuery("delete from aic.mirror_tracker_meta where kind in ('service_invoice', 'proforma')"));
     await closePool();
   });
 })();

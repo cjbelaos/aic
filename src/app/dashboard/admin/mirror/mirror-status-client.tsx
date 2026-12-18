@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-interface ReconcileResult { compared: number; missing: number; extra: number; changed: number; moved: number; fixed: boolean; error?: string }
+interface ReconcileResult { compared: number; missing: number; extra: number; changed: number; moved: number; fixed: boolean; dryRun?: boolean; error?: string }
 interface TabStatus {
   tab: string; workbook: string; pending: number; lastSyncAt: string | null; lastError: string | null;
   attempts: number; nextAttemptAt: string | null; lastReconcileAt: string | null; lastReconcile: ReconcileResult | null;
@@ -53,13 +53,17 @@ export default function MirrorStatusClient() {
     return () => { cancelled = true; };
   }, [reload]);
 
-  async function act(action: "run" | "reconcile", tab?: string) {
+  async function act(action: "run" | "check" | "reconcile", tab?: string, force = false) {
     setBusy(`${action}:${tab ?? "all"}`);
     try {
-      const response = await fetch("/api/admin/mirror", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, tab }) });
-      const data = (await response.json()) as { error?: string };
+      const response = await fetch("/api/admin/mirror", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, tab, force }) });
+      const data = (await response.json()) as { error?: string } & Record<string, ReconcileResult>;
       if (!response.ok) throw new Error(data.error ?? "The mirror could not run.");
-      toast.success(action === "run" ? "Sync finished." : "Reconcile finished.");
+      if (action === "check") {
+        const results = Object.values(data).filter((r): r is ReconcileResult => typeof r === "object" && r !== null && "compared" in r);
+        const differing = results.filter((r) => r.missing + r.extra + r.changed > 0 || r.error).length;
+        toast.success(`Check finished: nothing was changed. ${differing} of ${results.length} tabs differ from the Sheet.`);
+      } else toast.success(action === "run" ? "Sync finished." : "Reconcile finished.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The mirror could not run.");
     } finally {
@@ -95,6 +99,9 @@ export default function MirrorStatusClient() {
           {(search || view !== "all") && <Button size="xs" variant="ghost" onClick={() => { setSearch(""); setView("all"); }}>Clear filters</Button>}
           <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => act("run")}>
             {busy === "run:all" ? <Loader2 className="animate-spin" /> : <RefreshCw />} Run now
+          </Button>
+          <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => act("check")}>
+            {busy === "check:all" ? <Loader2 className="animate-spin" /> : <ScanSearch />} Check all
           </Button>
           <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => act("reconcile")}>
             {busy === "reconcile:all" ? <Loader2 className="animate-spin" /> : <ScanSearch />} Reconcile all
@@ -140,9 +147,19 @@ export default function MirrorStatusClient() {
                   {busy === `run:${t.tab}` ? <Loader2 className="animate-spin" /> : "Run now"}
                 </Button>
                 {t.workbook !== "trackers" && (
-                  <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => act("reconcile", t.tab)}>
-                    {busy === `reconcile:${t.tab}` ? <Loader2 className="animate-spin" /> : "Reconcile"}
-                  </Button>
+                  <>
+                    <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => act("check", t.tab)}>
+                      {busy === `check:${t.tab}` ? <Loader2 className="animate-spin" /> : "Check"}
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => act("reconcile", t.tab)}>
+                      {busy === `reconcile:${t.tab}` ? <Loader2 className="animate-spin" /> : "Reconcile"}
+                    </Button>
+                    {t.lastReconcile?.error?.includes("not deleted") && (
+                      <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => { if (window.confirm(`Delete the ${t.lastReconcile?.extra} extra rows on ${t.tab}? They are not in the database.`)) void act("reconcile", t.tab, true); }}>
+                        Force
+                      </Button>
+                    )}
+                  </>
                 )}
               </TableCell>
             </TableRow>

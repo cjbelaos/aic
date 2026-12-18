@@ -89,6 +89,17 @@ run('mirror-render', [
     assert.deepEqual([...got.keys()], [first.key]);
     assert.deepEqual(got.get(first.key), first.values);
   }],
+  // Final review I4: a Sheets cell holds at most 50,000 characters; longer text must not block the tab's whole batch.
+  ['a cell longer than a Sheets cell is cut so one record cannot block its tab', async () => {
+    const code = 'zz-mirror-render-long';
+    const scratch = new Error('rollback');
+    await assert.rejects(db.inTransaction('test:mirror-render', async () => {
+      await db.txQuery('insert into aic.miscellaneous (code, description) values ($1, $2)', [code, 'y'.repeat(60000)]);
+      const cell = (await renderRows('Miscellaneous', [code])).get(code)[1];
+      assert.equal(cell.length, 49000);
+      throw scratch;
+    }), (e) => e === scratch);
+  }],
   ['a cell starting with = and a 2,000 character cell render unchanged', async () => {
     const code = 'zz-mirror-render-test';
     const long = 'x'.repeat(2000);

@@ -10,7 +10,8 @@ process.env.DATABASE_URL = 'postgres://unused:unused@127.0.0.1:1/unused'; // a g
 // Records every attempt, so a call whose error is swallowed is still caught.
 const calls = [];
 const record = (what) => new Proxy({}, {
-  get: (_t, name) => (name === '__esModule' || name === 'then' ? undefined : () => { calls.push(`${what}.${String(name)}`); throw new Error('Google used'); }),
+  // inMirrorWindow is a local flag, not a Google call: false outside the Sheets mirror.
+  get: (_t, name) => (name === '__esModule' || name === 'then' ? undefined : name === 'inMirrorWindow' ? () => false : () => { calls.push(`${what}.${String(name)}`); throw new Error('Google used'); }),
 });
 const { load } = createHarness({ '@/lib/googleSheets': record('googleSheets'), googleapis: { google: record('googleapis') } });
 
