@@ -66,6 +66,7 @@ export async function POST(request: Request) {
       ...recommender,
       commandId: input.commandId,
       billingType: input.billingType,
+      discountSettings: input.discountSettings,
       initialStatus: input.initialStatus,
       sourceQuotationNo: input.sourceQuotationNo,
       quotationSource: input.quotationSource,

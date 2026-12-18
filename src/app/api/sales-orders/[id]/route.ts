@@ -70,6 +70,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       ...recommender,
       commandId: input.commandId,
       billingType: input.billingType,
+      discountSettings: input.discountSettings,
+      discountChangeReason: input.discountChangeReason,
       expectedVersion: input.expectedVersion,
       receivedDate: input.receivedDate,
       requiredDate: input.requiredDate,
