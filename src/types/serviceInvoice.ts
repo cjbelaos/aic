@@ -7,6 +7,8 @@ export interface InvoiceTrackingFields {
   assignedPicName?: string;
   discountSettings?: DiscountSettings;
   discountAmount?: number;
+  /** Withholding tax applied to this invoice. Absent on invoices saved before the option existed, which keep it. */
+  withholdingApplied?: boolean;
   paymentStatus?: InvoicePaymentStatus;
   scannedFileLink?: string;
   scannedStatus?: "scanned" | "not_scanned";
@@ -36,6 +38,8 @@ export interface CreateServiceInvoicePayload {
   billingMode?: "REGULAR" | "PMS_CONTRACT";
   manualCategories?: string[];
   discountSettings?: DiscountSettings;
+  /** Apply withholding tax (2% service, 1% sales). Defaults to off for new invoices. */
+  withholdingApplied?: boolean;
   /** Invoice number typed from the physical paper. Required, must be unique. */
   invoiceNo: string;
   date: string;
@@ -48,6 +52,8 @@ export interface CreateServiceInvoicePayload {
   contractId?: string;
   /** Linked Delivery Receipt number. */
   drNumber?: number | null;
+  /** Service Invoices without a DR: the center (a company billed through the customer) where the work was done. */
+  serviceLocationId?: string;
   /** Optional direct Sales Order link for services that do not have a DR. */
   salesOrderId?: string | null;
   /** Customer PO Number. A linked Delivery Receipt is the source of truth. */
@@ -122,7 +128,10 @@ export interface ServiceInvoiceSummary extends InvoiceTrackingFields {
   status: string;
   driveFileLink?: string;
   createdBy?: string;
+  /** Full name of the `createdBy` user, resolved for the list. */
+  createdByName?: string;
   updatedBy?: string;
+  updatedByName?: string;
   updatedAt?: string;
   items: ServiceInvoiceItem[];
   contractId?: string;

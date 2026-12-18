@@ -32,7 +32,8 @@ import productService from "@/lib/services/product.service";
 import userService from "@/lib/services/user.service";
 import { manilaToday } from "@/lib/contractStatus";
 import { releaseRowCount } from "@/lib/contractReleases/lines";
-import { monthLabel } from "./format";
+import { releaseSummary } from "@/lib/contractReleases/summary";
+import { formatQty, monthLabel } from "./format";
 import type { AgreementLedger, CustomerLedger, ItemLedgerView } from "@/types/contract-release";
 import type {
   ContractLine,
@@ -160,23 +161,27 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
     update(key, { productCode: code, productId: p?.id || "", productName: p?.name || code, unit: p?.unit?.code || "PC" });
   };
 
-  const submit = async () => {
-    if (savingRef.current) return;
-    const driver = drivers.find((d) => d.value === deliveredBy);
-    if (DR_STOCK_DEDUCTION && !warehouseId) return void toast.error("Default warehouse is required.");
-    if (!driver) return void toast.error("Delivered by is required.");
-    if (!preparedBy.trim()) return void toast.error("Could not find your name for Prepared By. Sign in again.");
-    const lines = rows.filter((r) => r.productCode && total(r) > 0);
-    if (!lines.length) return void toast.error("Add at least one item with a quantity.");
-    if (lines.some((r) => !Number.isInteger(r.quantity) || !Number.isInteger(r.advance))) return void toast.error("Quantities must be whole numbers.");
-    const short = lines.find((r) => r.advance > 0 && r.quantity < r.owed);
-    if (short) return void toast.error(`Release all ${short.owed} owed of ${short.productName} before advancing.`);
-    const over = lines.find((r) => r.item && r.advance > advanceRoom(r.item, date));
-    if (over) return void toast.error(`You can advance at most ${advanceRoom(over.item!, date)} of ${over.productName}.`);
+  const driver = drivers.find((d) => d.value === deliveredBy);
+  const lines = rows.filter((r) => r.productCode && total(r) > 0);
+  const summary = releaseSummary(agreement.items, rows.filter((r) => r.productCode));
+  const short = lines.find((r) => r.advance > 0 && r.quantity < r.owed);
+  const over = lines.find((r) => r.item && r.advance > advanceRoom(r.item, date));
+  /** Why Release is unavailable, shown beside the button; "" when it can go. */
+  const blocker =
+    DR_STOCK_DEDUCTION && !warehouseId ? "Choose the default warehouse."
+    : !driver ? "Choose who delivers it (Delivered By)."
+    : !date ? "Choose the DR date."
+    : !preparedBy.trim() ? "Your name for Prepared By has not loaded. Sign in again if it stays blank."
+    : rows.some((r) => r.quantity < 0 || r.advance < 0) ? "Quantities cannot be negative."
+    : !lines.length ? "Add at least one item with a quantity."
+    : lines.some((r) => !Number.isInteger(r.quantity) || !Number.isInteger(r.advance)) ? "Quantities must be whole numbers."
+    : short ? `Release all ${short.owed} owed of ${short.productName} before advancing.`
+    : over ? `You can advance at most ${advanceRoom(over.item!, date)} of ${over.productName}.`
+    : DR_STOCK_DEDUCTION && !sourcesComplete(lines.map((r) => ({ quantity: total(r), sources: partsOf(r) }))) ? "Warehouse quantities must add up to each line's quantity."
+    : "";
 
-    if (DR_STOCK_DEDUCTION && !sourcesComplete(lines.map((r) => ({ quantity: total(r), sources: partsOf(r) })))) {
-      return void toast.error("Warehouse quantities must add up to each line's quantity.");
-    }
+  const submit = async () => {
+    if (savingRef.current || blocker || !driver) return;
     const approvalText = approvalPrompt(stock.check, stock.level, warehouseName, productName);
     if (approvalText && !window.confirm(approvalText)) return;
 
@@ -266,6 +271,7 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
             </Label>
             <SearchableSelect
               value={deliveredBy}
+              triggerProps={{ "aria-label": `Delivered by: ${driver?.label ?? "none selected"}` }}
               onValueChange={setDeliveredBy}
               options={drivers.map((d) => ({ value: d.value, label: d.label }))}
               placeholder="Select driver"
@@ -278,8 +284,8 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
               <Input id="release-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label>Prepared By</Label>
-              <Input value={preparedBy} disabled />
+              <Label htmlFor="release-prepared-by">Prepared By</Label>
+              <Input id="release-prepared-by" value={preparedBy} disabled />
             </div>
           </div>
           <div className="space-y-2">
@@ -323,12 +329,13 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
                     className="h-8 w-8 shrink-0"
                     onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
                     title="Remove"
+                    aria-label={`Remove ${r.productName || "extra item"}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
                 {r.contractItemId && r.quantity > r.owed && (
-                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                  <p className="text-xs text-warning">
                     More than owed ({r.owed}). The extra {r.quantity - r.owed} will not pay future periods; use Advance for that.
                   </p>
                 )}
@@ -385,8 +392,24 @@ export function ReleaseSheet({ customer, agreement, open, onOpenChange, onReleas
           <SkippedStockNotice check={stock.check} warehouseName={warehouseName} productName={productName} />
         </div>
 
-        <SheetFooter>
-          <Button onClick={submit} disabled={saving || Boolean(notCounted)}>
+        <SheetFooter className="sticky bottom-0 border-t bg-background">
+          {!notCounted && (
+            <div aria-live="polite" className="space-y-1 text-sm">
+              <p className="font-medium">
+                Releases {formatQty(summary.releasing)}
+                <span className="font-normal text-muted-foreground">
+                  {summary.remaining.length
+                    ? ` · ${formatQty(summary.remaining)} still owed on ${agreement.contractId} after this`
+                    : ` · nothing left owed on ${agreement.contractId} after this`}
+                </span>
+              </p>
+              {summary.skipped.length > 0 && (
+                <p className="text-xs text-warning">Left off this DR: {summary.skipped.join(", ")}</p>
+              )}
+              {blocker && <p id="release-blocker" className="text-xs text-muted-foreground">{blocker}</p>}
+            </div>
+          )}
+          <Button onClick={submit} disabled={saving || Boolean(notCounted) || Boolean(blocker)} aria-describedby={blocker ? "release-blocker" : undefined}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Release
           </Button>

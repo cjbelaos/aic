@@ -44,6 +44,8 @@ interface Props {
   onTrNoChange: (value: string) => void;
   /** Sales Order number of the current selection, shown as a hint. */
   selectedSalesOrderNo?: string;
+  /** What the selected order did and did not fill in. */
+  salesOrderNotes?: { emptyReason: string; skippedServices: string[]; heldWarnings: string[] } | null;
   noChargeReason: string;
   onNoChargeReasonChange: (value: string) => void;
   noChargeNote: string;
@@ -65,6 +67,7 @@ export function DeliveryReleaseReferenceField({
   trNo,
   onTrNoChange,
   selectedSalesOrderNo,
+  salesOrderNotes,
   noChargeReason,
   onNoChargeReasonChange,
   noChargeNote,
@@ -116,6 +119,18 @@ export function DeliveryReleaseReferenceField({
               ? `Linked order: ${selectedSalesOrderNo}`
               : "Optional. Historical releases may remain unlinked."}
           </p>
+          <div role="status" className="space-y-1 text-xs">
+            {salesOrderNotes?.emptyReason && <p className="font-medium">{salesOrderNotes.emptyReason}</p>}
+            {salesOrderNotes && salesOrderNotes.skippedServices.length > 0 && (
+              <div className="text-muted-foreground">
+                <p>Not added (services):</p>
+                <ul className="list-disc pl-4">
+                  {salesOrderNotes.skippedServices.map((line, index) => <li key={index}>{line}</li>)}
+                </ul>
+              </div>
+            )}
+            {salesOrderNotes?.heldWarnings.map((warning, index) => <p key={index} className="text-warning">{warning}</p>)}
+          </div>
         </>
       ) : mode === "TR_NUMBER" ? (
         <>

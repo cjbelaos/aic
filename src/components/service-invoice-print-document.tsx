@@ -250,6 +250,17 @@ function normalizeDescription(desc: string): string {
   return (desc || "").trim().toUpperCase();
 }
 
+/** Lines a description takes on the printed invoice, measured by the browser with the item column's own width and font. */
+export function printedLineCount(description: string): number {
+  const probe = document.createElement("div");
+  probe.style.cssText = `position:absolute;visibility:hidden;width:${COL_DESC}px;font:700 ${FONT_SIZE}px/${ITEM_LINE_HEIGHT}px ${FONT_FAMILY}`;
+  probe.textContent = normalizeDescription(description);
+  document.body.appendChild(probe);
+  const lines = Math.max(1, Math.round(probe.getBoundingClientRect().height / ITEM_LINE_HEIGHT));
+  probe.remove();
+  return lines;
+}
+
 interface ServiceInvoicePrintDocumentProps {
   si: ServiceInvoiceResponse;
   id?: string;
@@ -281,7 +292,7 @@ export default function ServiceInvoicePrintDocument({
     return sum + (item.amount ?? (item.quantity || 0) * (item.unitPrice || 0));
   }, 0);
 
-  const totals = invoiceTotals({ items: rows.filter((item): item is ServiceInvoiceItem => Boolean(item)), discountAmount: si.discountAmount, invoiceKind: si.invoiceKind });
+  const totals = invoiceTotals({ items: rows.filter((item): item is ServiceInvoiceItem => Boolean(item)), discountAmount: si.discountAmount, invoiceKind: si.invoiceKind, withholdingApplied: si.withholdingApplied });
   const { vatableSales, vat, totalSalesVatInclusive, lessVat, amountNetOfVat, lessDiscount, addVat, lessWithholdingTax, totalAmountDue } = totals;
 
   /* ---------------------------------------------------------------------------
@@ -361,7 +372,7 @@ export default function ServiceInvoicePrintDocument({
         position: "relative",
         boxSizing: "border-box",
       }}
-      className="relative bg-white text-black mx-auto"
+      className="print-scale text-sm relative bg-white text-black mx-auto"
     >
       {totals.discount > 0 && <div style={{ position: "absolute", left: MARGIN_LEFT, top: 882, width: 240, fontSize: 12, fontWeight: 700, lineHeight: "14px" }}>
         <div>Subtotal: PHP {formatNumber(subtotalAmount)}</div>

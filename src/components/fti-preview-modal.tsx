@@ -171,7 +171,7 @@ export default function FTIPreviewModal({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="text-amber-500 border-amber-600/40 hover:bg-amber-950/30 h-9"
+                      className="text-amber-500 border-amber-600/40 hover:bg-tint-amber h-9"
                       onClick={() => approvalActions?.onRequestChange(comment)}
                       disabled={approvalActions?.actionInProgress}
                     >

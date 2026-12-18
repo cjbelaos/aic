@@ -114,7 +114,7 @@ export function StockLineHint({ check, productId, warehouseId, warehouseName, pr
     );
   }
   return (
-    <p className={line.result === "needs_approval" ? "text-xs text-amber-600 dark:text-amber-400" : "text-xs text-muted-foreground"}>
+    <p className={line.result === "needs_approval" ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
       {line.onHand} on hand · {line.safetyStock} safety · {line.available} available
       {line.result !== "needs_approval" ? "" : safetyMode === "warn" ? ` · uses ${line.safetyUsed} of ${line.safetyStock} safety stock` : ` · needs approval (uses ${line.safetyUsed} of ${line.safetyStock} safety stock)`}
     </p>
@@ -131,7 +131,7 @@ export function SkippedStockNotice({ check, warehouseName, productName, document
   const skipped = check?.skipped ?? [];
   if (!skipped.length) return null;
   return (
-    <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+    <div role="status" className="rounded-md border border-warning/40 bg-tint-amber px-3 py-2 text-xs text-warning dark:border-warning/40 dark:bg-tint-amber dark:text-warning">
       <p className="font-medium">
         {skipped.length} item{skipped.length === 1 ? "" : "s"} won&apos;t be deducted from stock — {documentLabel} date is before the stock count date.
       </p>

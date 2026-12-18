@@ -10,3 +10,8 @@ export function monthLabel(ym: string): string {
 export function shortMonth(date: string): string {
   return MONTHS[Number(date.slice(5, 7)) - 1] ?? date;
 }
+
+/** "26 SK · 2 PC"; "0" when there is nothing. */
+export function formatQty(list: { unit: string; qty: number }[]): string {
+  return list.map((q) => (q.unit ? `${q.qty} ${q.unit}` : String(q.qty))).join(" · ") || "0";
+}

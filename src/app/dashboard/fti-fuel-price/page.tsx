@@ -86,7 +86,7 @@ export default function FTIFuelPricePage() {
         <CardContent className="space-y-4">
           <div className="space-y-2"><Label htmlFor="fuel-price">Fuel Price (₱/L)</Label><Input id="fuel-price" type="number" min="0" step="0.01" value={fuelPrice} onChange={(event) => setFuelPrice(event.target.value)} placeholder="0.00" /></div>
           <Button onClick={save} disabled={saving}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Save shared price</Button>
-          {pdfJobs.pending > 0 && <p role="status" className="text-sm text-amber-600">{pdfJobs.pending} PDF updates pending{pdfJobs.failed ? `; ${pdfJobs.failed} will retry after an upload failure` : ""}. Updated FTI amounts are already saved.</p>}
+          {pdfJobs.pending > 0 && <p role="status" className="text-sm text-warning">{pdfJobs.pending} PDF updates pending{pdfJobs.failed ? `; ${pdfJobs.failed} will retry after an upload failure` : ""}. Updated FTI amounts are already saved.</p>}
           {retryError && <p role="alert" className="text-sm text-destructive">{retryError} Automatic retries will continue.</p>}
         </CardContent>
       </Card>

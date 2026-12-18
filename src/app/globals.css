@@ -18,6 +18,19 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  --color-tint-blue: var(--tint-blue);
+  --color-tint-blue-foreground: var(--tint-blue-fg);
+  --color-tint-sky: var(--tint-sky);
+  --color-tint-sky-foreground: var(--tint-sky-fg);
+  --color-tint-green: var(--tint-green);
+  --color-tint-green-foreground: var(--tint-green-fg);
+  --color-tint-slate: var(--tint-slate);
+  --color-tint-slate-foreground: var(--tint-slate-fg);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-tint-amber: var(--tint-amber);
+  --color-tint-amber-foreground: var(--tint-amber-fg);
+  --shadow-card: var(--card-shadow);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -48,13 +61,112 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Brand: blue drop + green leaf of the company logo. Neutrals carry a faint blue
+   so cards, borders and text sit in the same family as the logo. */
 :root {
+  --background: oklch(0.982 0.005 250);
+  --foreground: oklch(0.24 0.045 262);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.24 0.045 262);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.24 0.045 262);
+  --primary: oklch(0.46 0.15 259);
+  --primary-foreground: oklch(0.99 0.003 250);
+  --secondary: oklch(0.955 0.012 250);
+  --secondary-foreground: oklch(0.3 0.06 260);
+  --muted: oklch(0.962 0.008 250);
+  --muted-foreground: oklch(0.5 0.03 255);
+  --accent: oklch(0.95 0.025 250);
+  --accent-foreground: oklch(0.3 0.09 260);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.925 0.01 250);
+  --input: oklch(0.65 0.02 255);
+  --ring: oklch(0.55 0.13 259);
+  --chart-1: oklch(0.46 0.15 259);
+  --chart-2: oklch(0.72 0.11 225);
+  --chart-3: oklch(0.62 0.15 140);
+  --chart-4: oklch(0.3 0.09 262);
+  --chart-5: oklch(0.8 0.14 125);
+  --radius: 0.75rem;
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.28 0.05 262);
+  --sidebar-primary: oklch(0.46 0.15 259);
+  --sidebar-primary-foreground: oklch(0.99 0.003 250);
+  --sidebar-accent: oklch(0.925 0.045 250);
+  --sidebar-accent-foreground: oklch(0.3 0.12 260);
+  --sidebar-border: oklch(0.935 0.008 250);
+  --sidebar-ring: oklch(0.55 0.13 259);
+  /* Pastel stat tiles and status tints. */
+  --tint-blue: oklch(0.945 0.035 250);
+  --tint-sky: oklch(0.95 0.035 220);
+  --tint-green: oklch(0.95 0.055 140);
+  --tint-slate: oklch(0.94 0.014 255);
+  --tint-blue-fg: oklch(0.36 0.12 260);
+  --tint-sky-fg: oklch(0.38 0.08 225);
+  --tint-green-fg: oklch(0.38 0.1 140);
+  --tint-slate-fg: oklch(0.38 0.035 255);
+  --success: oklch(0.5 0.14 140);
+  --warning: oklch(0.5 0.12 65);
+  --tint-amber: oklch(0.955 0.05 85);
+  --tint-amber-fg: oklch(0.42 0.1 65);
+  --card-shadow: 0 1px 2px oklch(0.3 0.06 260 / 0.05), 0 4px 14px oklch(0.3 0.06 260 / 0.04);
+}
+
+.dark {
+  --background: oklch(0.19 0.012 255);
+  --foreground: oklch(0.96 0.008 250);
+  --card: oklch(0.235 0.014 255);
+  --card-foreground: oklch(0.96 0.008 250);
+  --popover: oklch(0.255 0.015 255);
+  --popover-foreground: oklch(0.96 0.008 250);
+  --primary: oklch(0.72 0.12 250);
+  --primary-foreground: oklch(0.2 0.05 262);
+  --secondary: oklch(0.285 0.015 255);
+  --secondary-foreground: oklch(0.96 0.008 250);
+  --muted: oklch(0.285 0.015 255);
+  --muted-foreground: oklch(0.72 0.02 252);
+  --accent: oklch(0.3 0.03 255);
+  --accent-foreground: oklch(0.96 0.008 250);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 35%);
+  --ring: oklch(0.65 0.1 250);
+  --chart-1: oklch(0.72 0.12 250);
+  --chart-2: oklch(0.78 0.1 225);
+  --chart-3: oklch(0.74 0.14 140);
+  --chart-4: oklch(0.6 0.12 262);
+  --chart-5: oklch(0.84 0.13 125);
+  --sidebar: oklch(0.215 0.013 255);
+  --sidebar-foreground: oklch(0.94 0.008 250);
+  --sidebar-primary: oklch(0.72 0.12 250);
+  --sidebar-primary-foreground: oklch(0.2 0.05 262);
+  --sidebar-accent: oklch(0.3 0.03 255);
+  --sidebar-accent-foreground: oklch(0.96 0.008 250);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.65 0.1 250);
+  --tint-blue: oklch(0.32 0.05 252);
+  --tint-sky: oklch(0.33 0.045 225);
+  --tint-green: oklch(0.32 0.05 142);
+  --tint-slate: oklch(0.3 0.015 255);
+  --tint-blue-fg: oklch(0.86 0.06 250);
+  --tint-sky-fg: oklch(0.87 0.06 225);
+  --tint-green-fg: oklch(0.86 0.09 140);
+  --tint-slate-fg: oklch(0.85 0.02 255);
+  --success: oklch(0.74 0.14 140);
+  --warning: oklch(0.82 0.13 80);
+  --tint-amber: oklch(0.33 0.05 80);
+  --tint-amber-fg: oklch(0.88 0.1 85);
+  --card-shadow: 0 1px 2px oklch(0 0 0 / 0.3);
+}
+
+/* Documents drawn from these roots keep the original neutral tokens, so the
+   preview, print and PDF output do not change with the app theme. */
+:is(.print-scale, .liquidation-document),
+.dark :is(.print-scale, .liquidation-document) {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
@@ -63,58 +175,30 @@
   --muted-foreground: oklch(0.556 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --success: oklch(0.55 0.14 140);
+  --card-shadow: 0 1px 2px oklch(0 0 0 / 0.05);
 }
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+@media print {
+  :root, .dark {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --radius: 0.625rem;
+  }
 }
 
 @layer base {
@@ -127,27 +211,63 @@
   html {
     @apply font-sans;
   }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 22%, transparent);
+  }
 }
 
-.logo-loader-ring {
-  background: conic-gradient(
-    from 0deg,
-    #1e3a8a,
-    #38bdf8,
-    #84cc16,
-    transparent 72%
-  );
-  animation: logo-loader-spin 1.05s linear infinite;
-  -webkit-mask: radial-gradient(transparent 62%, #000 63%);
-  mask: radial-gradient(transparent 62%, #000 63%);
+/* Loader: the logo drop fills with purified water (reverse-osmosis idea). Faded logo underneath, full-colour
+   logo revealed by a rising water line, bubbles rising through it; line and bubbles are masked to the logo
+   silhouette. One 2.8s cycle drives everything. Appears after 150ms so fast loads never flash. */
+.logo-loader { animation: logo-loader-in 200ms ease-out 150ms both; }
+.logo-loader-base { opacity: 0.22; filter: grayscale(1); }
+:is(.dark) .logo-loader-base { opacity: 0.32; filter: grayscale(1) brightness(1.6); }
+.logo-loader-fill { animation: logo-loader-fill 2.8s cubic-bezier(0.45, 0, 0.35, 1) infinite; }
+.logo-loader-fx {
+  position: absolute; inset: 0; overflow: hidden;
+  -webkit-mask: url(/logo-loader.png) center / contain no-repeat;
+  mask: url(/logo-loader.png) center / contain no-repeat;
+  animation: logo-loader-fade 2.8s linear infinite;
 }
-
-@keyframes logo-loader-spin {
-  to { transform: rotate(360deg); }
+.logo-loader-fx::after {
+  content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px;
+  background: rgb(255 255 255 / 0.95); box-shadow: 0 0 3px 1px rgb(255 255 255 / 0.6);
+  animation: logo-loader-line 2.8s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+}
+.logo-loader-bubble {
+  position: absolute; bottom: 4%; width: 12%; aspect-ratio: 1; border-radius: 999px;
+  background: rgb(255 255 255 / 0.55); border: 1px solid rgb(255 255 255 / 0.9);
+  opacity: 0; animation: logo-loader-bubble 2.8s ease-in infinite;
+}
+@keyframes logo-loader-fill {
+  0% { clip-path: inset(100% 0 0 0); opacity: 1; }
+  70% { clip-path: inset(0 0 0 0); opacity: 1; }
+  88% { clip-path: inset(0 0 0 0); opacity: 1; }
+  100% { clip-path: inset(0 0 0 0); opacity: 0; }
+}
+@keyframes logo-loader-fade {
+  0%, 70% { opacity: 1; }
+  88%, 100% { opacity: 0; }
+}
+@keyframes logo-loader-line {
+  0% { transform: translateY(calc(var(--s) * 1px)); }
+  70%, 100% { transform: translateY(0); }
+}
+@keyframes logo-loader-bubble {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  8% { opacity: 0.9; }
+  60% { transform: translateY(-420%) scale(1); opacity: 0.9; }
+  70%, 100% { transform: translateY(-420%) scale(1); opacity: 0; }
+}
+@keyframes logo-loader-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .logo-loader-ring { animation: none; }
+  .logo-loader-fill, .logo-loader-fx, .logo-loader-fx::after, .logo-loader-bubble { animation: none; }
+  .logo-loader-fx { display: none; }
+  .logo-loader { animation: logo-loader-in 1ms linear 150ms both; }
 }
 
 @media print {
@@ -235,60 +355,100 @@
 .liquidation-table tr, .liquidation-summary, .liquidation-signatures { break-inside: avoid; }
 
 /* Login page
- * BRAND COLORS: the first 4 values come from the logo; change them and the
- * whole login page follows. The rest are the light/dark surfaces built on them.
+ * The form side uses the app's own tokens and components. Only the photo panel carries brand
+ * colours from the logo (navy drop, leaf green), used for the scrim over the building photo.
+ * It also keeps the default type scale: login is a first impression, not a dense register.
  */
 .login-shell {
-  --brand-deep: #12285f;   /* navy of the drop */
+  --brand-deep: #0d2150;   /* darkened navy of the drop, for the photo scrim */
   --brand-main: #1f56a8;   /* mid blue of the drop */
   --brand-accent: #5f9f2f; /* green of the leaf */
-  --brand-soft: #f3f6fa;   /* page background */
-
-  --login-panel: var(--brand-deep);
-  --login-surface: var(--brand-soft);
-  --login-field: #ffffff;
-  --login-border: #cfd8e3;
-  --login-text: #0f1b33;
-  --login-muted: #52607a;
-  --login-heading: var(--brand-deep);
-  --login-focus: var(--brand-main);
-  --login-button: var(--brand-main);
-  --login-button-hover: var(--brand-deep);
 }
-.dark .login-shell {
-  --login-panel: #0b1a3f;
-  --login-surface: #0c1322;
-  --login-field: #111b2e;
-  --login-border: #26344d;
-  --login-text: #e6ecf5;
-  --login-muted: #93a1b8;
-  --login-heading: #f1f5fb;
-  --login-focus: #6c9be0;
-  --login-button: #2a64bd;
-  --login-button-hover: #3672cf;
+@media screen and (min-width: 768px) {
+  .login-shell {
+    --spacing: 0.25rem;
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 1.875rem;
+    --text-4xl: 2.25rem;
+    font-size: 1rem;
+  }
 }
-.login-shell ::selection { background: color-mix(in oklab, var(--brand-main) 22%, transparent); color: inherit; }
-.login-shell input { caret-color: var(--login-focus); }
+.login-shell input { caret-color: var(--primary); }
 /* Keep Chrome's autofill from painting the fields pale yellow/blue. */
 .login-shell input:-webkit-autofill,
 .login-shell input:-webkit-autofill:hover,
 .login-shell input:-webkit-autofill:focus {
-  -webkit-text-fill-color: var(--login-text);
-  box-shadow: 0 0 0 1000px var(--login-field) inset;
+  -webkit-text-fill-color: var(--foreground);
+  box-shadow: 0 0 0 1000px var(--card) inset;
   transition: background-color 9999s;
 }
+/* Slow settle on the building photo: the one motion moment on this page. */
+@keyframes login-photo-settle {
+  from { transform: scale(1.06); }
+  to { transform: scale(1); }
+}
+.login-photo { animation: login-photo-settle 2400ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) { .login-photo { animation: none; } }
 
 @keyframes login-rise {
-  from { opacity: 0.2; transform: translateY(14px); filter: blur(6px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-@keyframes login-glow {
-  from { opacity: 0; transform: scale(0.92); }
+  from { opacity: 0.2; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
 }
 .login-rise { animation: login-rise 700ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .login-rise-late { animation: login-rise 700ms 90ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-.login-glow { animation: login-glow 1400ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 @media (prefers-reduced-motion: reduce) {
-  .login-rise, .login-rise-late, .login-glow { animation: none; }
+  .login-rise, .login-rise-late { animation: none; }
+}
+
+/* Compact desktop scale for the whole app (11px body, 10px smallest; nothing below 10px on desktop).
+   Changed from 9px/8px after the typography critique: invoice numbers and amounts are read against paper.
+   Change these numbers to make the app larger or smaller. Phones keep the default sizes. */
+@media screen and (min-width: 768px) {
+  :root {
+    --spacing: 0.1875rem;
+    --text-xs: 10px;
+    --text-sm: 11px;
+    --text-base: 11px;
+    --text-lg: 13px;
+    --text-xl: 16px;
+    --text-2xl: 19px;
+    --text-3xl: 23px;
+    --text-4xl: 27px;
+  }
+  body { font-size: var(--text-sm); }
+}
+
+/* Printed and PDF documents keep the default sizes. Add print-scale to any new print root,
+   and give it an explicit text size: otherwise it inherits the compact page text. */
+@media screen and (min-width: 768px) {
+  :is(.print-scale, .liquidation-document) {
+    --spacing: 0.25rem;
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 1.875rem;
+    --text-4xl: 2.25rem;
+  }
+}
+
+/* Document registers: fixed column widths and two compact lines per row. */
+@media screen and (min-width: 768px) {
+  .dr-register { margin-block: 0; }
+  .compact-register td button[data-size], .compact-register td button[aria-haspopup="menu"] { height: 24px; }
+  .compact-register td button[aria-haspopup="menu"] { width: 24px; }
+  .compact-register td .serial-tags { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .compact-register td .serial-tags > * { flex-shrink: 0; }
+  .compact-register td .serial-tags > :first-child { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .compact-register table { table-layout: fixed; }
+  .compact-register th { white-space: normal; }
+  .compact-register :is(th, td) { padding: 2px 6px; }
+  .compact-register td { white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
 }

@@ -79,7 +79,7 @@ export default function UserApproversPage() {
 
   const sameDeptUsers = useMemo(() => {
     if (form.departmentId === 0) return [];
-    return users.filter((u) => u.departmentId === form.departmentId);
+    return users.filter((u) => u.active && u.departmentId === form.departmentId);
   }, [users, form.departmentId]);
 
   // Executive positions (General Manager, CFO, COO, CEO) may approve for ANY
@@ -106,7 +106,7 @@ export default function UserApproversPage() {
       }
     }
     for (const u of users) {
-      if (executiveUserIds.has(u.userId) && !seen.has(u.userId)) {
+      if (u.active && executiveUserIds.has(u.userId) && !seen.has(u.userId)) {
         seen.add(u.userId);
         list.push(u);
       }
@@ -131,7 +131,7 @@ export default function UserApproversPage() {
         cell: ({ row }) => {
           const u = userMap.get(row.original.requesterUserId);
           return (
-            <span className="font-medium text-gray-900 dark:text-gray-100">
+            <span className="font-medium text-foreground dark:text-foreground">
               {u ? u.fullName || u.username : row.original.requesterUserId}
             </span>
           );
@@ -160,7 +160,7 @@ export default function UserApproversPage() {
         cell: ({ row }) => {
           const u = userMap.get(row.original.approverUserId);
           return (
-            <span className="font-medium text-blue-600">
+            <span className="font-medium text-primary">
               {u ? u.fullName || u.username : row.original.approverUserId}
             </span>
           );
@@ -357,7 +357,7 @@ export default function UserApproversPage() {
                       <SelectValue placeholder="Select requester" />
                     </SelectTrigger>
                     <SelectContent>
-                      {users.map((u) => (
+                      {users.filter((u) => u.active).map((u) => (
                         <SelectItem key={u.userId} value={u.userId}>
                           {u.fullName || u.username}
                         </SelectItem>
@@ -478,7 +478,7 @@ export default function UserApproversPage() {
                 <Button
                   onClick={handleSave}
                   disabled={saving}
-                  className="bg-blue-600 text-white hover:bg-blue-700"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Add Mapping

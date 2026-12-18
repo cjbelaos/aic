@@ -300,7 +300,7 @@ export default function LiquidationPreviewModal({
                   <div className="flex flex-wrap items-start justify-end gap-2 pt-5">
                     <Button
                       variant="default"
-                      className="bg-green-600 hover:bg-green-700"
+                      className="bg-success hover:bg-success/90"
                       onClick={() => approvalActions?.onApprove(comment)}
                       disabled={approvalActions?.actionInProgress || Boolean(approvalBlock)}
                     >
@@ -313,7 +313,7 @@ export default function LiquidationPreviewModal({
                     </Button>
                     <Button
                       variant="outline"
-                      className="text-amber-600 border-amber-300 hover:bg-amber-50"
+                      className="text-warning border-warning/40 hover:bg-tint-amber"
                       onClick={() => approvalActions?.onRequestChange(comment)}
                       disabled={approvalActions?.actionInProgress}
                     >
@@ -337,7 +337,7 @@ export default function LiquidationPreviewModal({
                       Reject
                     </Button>
                     {approvalBlock && (
-                      <p className="w-full text-right text-xs text-amber-700">Approve is unavailable. {approvalBlock}</p>
+                      <p className="w-full text-right text-xs text-warning">Approve is unavailable. {approvalBlock}</p>
                     )}
                   </div>
                 </div>

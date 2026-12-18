@@ -15,6 +15,8 @@ const allowed = [
   ["GET", "/api/service-invoices"], ["GET", "/api/service-invoices/1801"],
   ["GET", "/api/sales-invoices"], ["GET", "/api/sales-invoices/55"],
   ["POST", "/api/auth/login"], ["POST", "/api/auth/logout"],
+  ["GET", "/dashboard/account"], ["GET", "/api/account"], ["PATCH", "/api/account"],
+  ["POST", "/api/account/password"], ["POST", "/api/account/avatar"], ["DELETE", "/api/account/avatar"],
 ];
 const blocked = [
   ["POST", "/api/service-invoices"], ["PUT", "/api/service-invoices/1801"],
@@ -25,6 +27,7 @@ const blocked = [
   ["POST", "/api/users"], ["GET", "/api/users/some-id"], ["POST", "/api/companies"],
   ["DELETE", "/api/companies/x.png"], ["POST", "/api/collections/history"],
   ["GET", "/api/purchase-orders"], ["GET", "/api/a-route-added-later"],
+  ["DELETE", "/api/account"], ["PUT", "/api/account"], ["GET", "/api/account/password"],
   ["GET", "/dashboard"], ["GET", "/dashboard/users"], ["POST", "/dashboard/service-invoices"],
 ];
 for (const [m, p] of allowed) assert.equal(ok(m, p), true, `${m} ${p} should be allowed`);
@@ -46,7 +49,7 @@ async function resolveReferences(options) {
     get: async ({ range }) => ({ data: { values: /!A2:A$/.test(range) ? [["4089"]] : [row] } }),
     batchUpdate: async () => { writes += 1; return {}; },
   } } };
-  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" };
+  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet", withSharedReads: (run) => run() };
   const { resolveDeliveryReceiptReferences } = load("src/lib/deliverySheets.ts", {
     "@/lib/googleSheets": googleSheets,
     "@/lib/recordRow": load("src/lib/recordRow.ts", { "@/lib/googleSheets": googleSheets }),
@@ -68,11 +71,11 @@ async function persistPassedByDetailRoute(file, roleId) {
       return { data: { values: [row] } };
     },
   } } };
-  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" };
+  const googleSheets = { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet", withSharedReads: (run) => run() };
   const { GET } = load(file, {
     "@/lib/recordRow": load("src/lib/recordRow.ts", { "@/lib/googleSheets": googleSheets }),
     "@/lib/auth/session": { requireAuthenticatedSession: async () => ({ userId: "u1", roleId }), isAdminUser: () => false, isViewOnlyUser: (user) => user.roleId === 3 },
-    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet" },
+    "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "sheet", withSharedReads: (run) => run() },
     "@/lib/serviceInvoiceSheets": { resolvePreparedByPosition: async () => "" },
     "@/lib/salesInvoiceSheets": { resolvePreparedByPosition: async () => "" },
     // Stop the handler right after the call under test.
@@ -99,8 +102,9 @@ function assertSiblingRoutesBlocked() {
   }
 }
 
-// Tooltips of the tracker badges in the invoice register's "Scanned copy" column.
-function trackerHints(viewOnly) {
+// Tracker badge explanations in the register's "Payment and scan" column. The
+// stubs render popover content inline, so its buttons are visible here.
+function invoiceColumns(viewOnly) {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
   let columns;
@@ -111,19 +115,36 @@ function trackerHints(viewOnly) {
   const mocks = { "next/navigation": { useRouter: () => ({}), useSearchParams: () => new URLSearchParams() } };
   for (const [, id] of fs.readFileSync(file, "utf8").matchAll(/from "((?:@\/|\.)[^"]+)"/g)) mocks[id] = stubs;
   mocks["@/lib/serviceInvoiceFilters"] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key.endsWith("_CATEGORIES") ? [] : Stub) });
+  const presentation = "@/lib/serviceInvoiceDiscounts";
+  if (mocks[presentation]) mocks[presentation] = new Proxy({}, { get: (_, key) => (key === "__esModule" ? true : key === "invoiceTotals" ? () => ({ grandTotal: 0 }) : Stub) });
   const Client = load(file, mocks, { jsx: ts.JsxEmit.ReactJSX }).default;
   renderToStaticMarkup(React.createElement(Client, { isAdmin: !viewOnly, viewOnly }));
-  const cell = columns.find((column) => column.accessorKey === "scannedStatus").cell;
+  return columns;
+}
+
+// Every row action that changes data, for an open invoice with a Sales Order.
+function rowActions(viewOnly) {
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const cell = invoiceColumns(viewOnly).find((column) => column.id === "actions").cell;
+  return renderToStaticMarkup(cell({ row: { original: { invoiceNo: "1801", status: "created", salesOrderId: "SO", driveFileLink: "x" } } }));
+}
+
+function trackerHints(viewOnly) {
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const cell = invoiceColumns(viewOnly).find((column) => column.accessorKey === "paymentStatus").cell;
   return ["failed", "needs_review"].map((trackerSyncStatus) => renderToStaticMarkup(cell({ row: { original: { trackerSyncStatus } } })));
 }
 
 async function main() {
   assertSiblingRoutesBlocked();
+  const changes = /Upload scanned|Service Report|service complet|End invoice|Edit /;
+  assert.doesNotMatch(rowActions(true), changes, "view-only users get no row action that changes data");
+  assert.match(rowActions(false), changes);
   for (const hint of trackerHints(true)) {
-    assert.match(hint, /title="[^"]*tracker/);
+    assert.match(hint, /tracker/i);
     assert.doesNotMatch(hint, /Sync to tracker/, "view-only users have no Sync to tracker button");
   }
-  for (const hint of trackerHints(false)) assert.match(hint, /use Sync to tracker/i);
+  for (const hint of trackerHints(false)) assert.match(hint, /Sync to tracker/, "admins can sync from the badge");
   assert.equal(await resolveReferences(undefined), 1, "staff still sync the Delivery Receipt");
   assert.equal(await resolveReferences({ persist: false }), 0, "persist: false must not write");
   for (const file of ["src/app/api/service-invoices/[invoiceNo]/route.ts", "src/app/api/sales-invoices/[invoiceNo]/route.ts"]) {

@@ -14,7 +14,8 @@ export async function GET() {
     );
   }
 
-  const fullName = session.fullName?.trim() || (await getUserById(session.userId))?.fullName || "";
+  const user = await getUserById(session.userId).catch(() => null);
+  const fullName = session.fullName?.trim() || user?.fullName || "";
 
   return NextResponse.json({
     isSuccess: true,
@@ -22,6 +23,7 @@ export async function GET() {
       userId: session.userId,
       userName: session.username,
       fullName,
+      avatar: user?.avatar ?? null,
       userRoleId: session.userRoleId,
       departmentId: session.departmentId,
       positionId: session.positionId,

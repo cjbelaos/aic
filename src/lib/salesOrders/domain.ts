@@ -63,6 +63,17 @@ export function deriveOrderCategory(items: readonly Pick<SalesOrderItem, "orderC
   return unique.sort((a, b) => a === "Parts" ? -1 : b === "Parts" ? 1 : a.localeCompare(b)).join(" / ");
 }
 
+/** Each order's category by Sales Order id, from all orders' items. */
+export function orderCategoryMap(items: readonly Pick<SalesOrderItem, "salesOrderId" | "orderCategory" | "lineStatus">[]): Map<string, string> {
+  const byOrder = new Map<string, (typeof items)[number][]>();
+  for (const item of items) {
+    const group = byOrder.get(item.salesOrderId) ?? [];
+    group.push(item);
+    byOrder.set(item.salesOrderId, group);
+  }
+  return new Map([...byOrder].map(([id, group]) => [id, deriveOrderCategory(group)]));
+}
+
 export function deriveFulfillmentStatus(items: readonly Pick<SalesOrderItem, "lineStatus" | "quantity" | "cancelledQty" | "fulfilledQty">[]): FulfillmentStatus {
   const active = items.filter((item) => item.lineStatus === "ACTIVE" && item.quantity !== null && item.quantity > 0);
   if (active.length === 0) return "NOT_APPLICABLE";

@@ -16,12 +16,17 @@ import {
   readInvoiceItemRows,
 } from "@/lib/serviceInvoiceSheets";
 import { findRecordRow } from "@/lib/recordRow";
+import { withSharedReads } from "@/lib/googleSheets";
 import { getCustomers } from "@/lib/companySheets";
+import { billedPartyDetails } from "@/lib/deliveryPrintForm";
 import { resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { getOrderDetail } from "@/lib/salesOrders/service";
 import { getUserById } from "@/lib/userSheets";
 
 const SERVICE_INVOICES_SHEET = "ServiceInvoices";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET(
   _request: Request,
@@ -41,7 +46,7 @@ export async function GET(
     }
 
     // 1. Find invoice header row
-    const invRow = await findRecordRow(SERVICE_INVOICES_SHEET, "Z", (id) => id === normalized);
+    const invRow = await withSharedReads(() => findRecordRow(SERVICE_INVOICES_SHEET, "Z", (id) => id === normalized));
     if (!invRow) {
       return NextResponse.json(
         { error: `Invoice "${normalized}" not found.` },
@@ -53,19 +58,19 @@ export async function GET(
     const storedPreparedBy = String(invRow[3] ?? "").trim();
     const createdBy = String(invRow[4] ?? "").trim();
     const preparedBy = createdBy
-      ? (await getUserById(createdBy))?.fullName?.trim() || storedPreparedBy
+      ? (await withSharedReads(() => getUserById(createdBy)))?.fullName?.trim() || storedPreparedBy
       : storedPreparedBy;
-    const preparedByPosition = await resolvePreparedByPosition(createdBy);
+    const preparedByPosition = await withSharedReads(() => resolvePreparedByPosition(createdBy));
     const linkedDrNumber = parseInt(String(invRow[11] ?? ""), 10);
     const directSalesOrderId = String(invRow[18] ?? "").trim();
     const references = Number.isFinite(linkedDrNumber)
       ? await resolveDeliveryReceiptReferences(linkedDrNumber, { persist: !isViewOnlyUser(session) })
       : directSalesOrderId && invRow[20] !== "TR_NUMBER"
-        ? await getOrderDetail(directSalesOrderId).then((detail) => ({ poNo: detail.order.customerPONo || "", trNo: detail.order.salesOrderNo || "" }))
+        ? await withSharedReads(() => getOrderDetail(directSalesOrderId)).then((detail) => ({ poNo: detail.order.customerPONo || "", trNo: detail.order.salesOrderNo || "" }))
         : { poNo: String(invRow[16] ?? "").trim(), trNo: String(invRow[17] ?? "").trim() };
 
     // 2. Fetch items
-    const allItemRows = await readInvoiceItemRows();
+    const allItemRows = await withSharedReads(() => readInvoiceItemRows());
     const items = allItemRows
       .filter(
         (row) => String(row[0] ?? "").trim() === normalized,
@@ -80,20 +85,18 @@ export async function GET(
       }));
 
     // 3. Fetch customer details
-    const customers = await getCustomers();
+    const customers = await withSharedReads(() => getCustomers());
     const company = customers.find(
       (c) => c.companyId === customerId || c.id === customerId,
     );
     const companyName = company?.companyName || customerId;
-    const address = company?.address || "";
-    const tin = company?.tin || "";
-
     const metadata = parseInvoiceMetadata(invRow[19]);
+    const { address, tin } = billedPartyDetails(company, customers, metadata.serviceContext);
     const sourceId = ("salesOrderId" in references ? references.salesOrderId : undefined) || directSalesOrderId;
     let discountData = invoiceDiscountSnapshot(metadata.discountData);
     hydrateInvoiceDiscount(items, discountData);
     if (["draft", "created"].includes(String(invRow[8])) && sourceId) {
-      const source = await getOrderDetail(String(sourceId));
+      const source = await withSharedReads(() => getOrderDetail(String(sourceId)));
       if (discountData?.sourceVersion !== source.order.version) discountData = resolveInvoiceDiscount(items, undefined, source);
       hydrateInvoiceDiscount(items, discountData);
     }
@@ -113,6 +116,7 @@ export async function GET(
         items,
         discountSettings: discountData?.discountSettings,
         discountAmount: discountData?.discountAmount,
+        withholdingApplied: metadata.withholdingApplied as boolean | undefined,
         status: invRow[8] === "paid" ? "created" : String(invRow[8] ?? "created").trim(),
         paymentStatus: paymentStatusFor(String(invRow[8]), metadata),
         scannedFileLink: metadata.scannedFileLink,

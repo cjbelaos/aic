@@ -1,7 +1,7 @@
 import { recordServiceInvoiceScan } from "@/lib/salesInvoiceSheets";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
-import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, trashLeftoverScans, SALES_INVOICE_SCAN_KEY, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
       date: String(invoiceRow[1] ?? ""),
       number: invoiceNo,
       customer: customerName,
-      extension: scanExtension(file.name, file.type),
+      extension: file.type === "application/pdf" ? ".pdf" : scanExtension(file.name, file.type),
     });
 
     // 2. Upload the scanned file to Drive.
@@ -103,12 +103,13 @@ export async function POST(req: NextRequest) {
         name: fileName,
         parents: [scanFolderId],
         mimeType: file.type || "application/octet-stream",
+        appProperties: { [SALES_INVOICE_SCAN_KEY]: invoiceNo },
       },
       media: {
         mimeType: file.type || "application/octet-stream",
         body: Readable.from(buffer),
       },
-      fields: "id, webViewLink",
+      fields: "id, webViewLink, createdTime",
     });
 
     const fileId = uploadedFile.data.id || "";
@@ -137,6 +138,9 @@ export async function POST(req: NextRequest) {
       ? await trashReplacedScan(drive, previousScan)
       : await trashReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
+    // An upload that stored its file but failed to save it left no link to replace.
+    const leftoverWarning = await trashLeftoverScans(drive, SALES_INVOICE_SCAN_KEY, invoiceNo, { id: fileId, createdTime: uploadedFile.data.createdTime ?? "" });
+    if (leftoverWarning) warnings.push(leftoverWarning);
 
     const trackerWarning = await trackerWarningAfterScan({
       documentType: "sales_invoice",

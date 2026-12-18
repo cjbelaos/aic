@@ -35,10 +35,11 @@ async function main() {
     { id: "comp_2", companyId: "COMP-2", companyName: "Legacy Co", tin: "T2", address: "A2", status: "active" },
     { id: "comp_3", companyId: "COMP-3", companyName: "Old Co", tin: "T3", address: "A3", status: "inactive" },
   ];
-  let documents = [], locked = false, failTracker = false, syncCalls = 0, failStorage = "", mirrored = null, rollbacks = 0;
+  let documents = [], locked = false, failTracker = false, syncCalls = 0, failStorage = "", mirrored = null, rollbacks = 0, trackerHighest = 0;
   const storage = {
     readProformas: async () => structuredClone(documents),
     writeProforma: async invoice => { if (failStorage === "before") throw new Error("App unavailable"); const i = documents.findIndex(item => item.id === invoice.id); if (i < 0) documents.push(structuredClone(invoice)); else documents[i] = structuredClone(invoice); if (failStorage === "after") throw new Error("Response lost"); },
+    deleteProforma: async id => { documents = documents.filter(item => item.id !== id); },
     withProformaLock: async action => { if (locked) throw new Error("Concurrent save"); locked = true; try { return await action(); } finally { locked = false; } },
   };
   const services = createLoader({
@@ -50,7 +51,7 @@ async function main() {
   const mod = { exports: {} };
   new Function("require", "module", "exports", ts.transpileModule(serviceText, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(id => {
     if (id === "./repository") return storage;
-    if (id === "./tracker") return { prepareProformaTrackerWrite: async (invoice, previous) => ({ apply: async () => { syncCalls++; if (failTracker) throw new Error("Offline"); mirrored = structuredClone(invoice); return 16; }, rollback: async () => { rollbacks++; mirrored = structuredClone(previous); } }) };
+    if (id === "./tracker") return { highestTrackerSequence: async () => { if (trackerHighest < 0) throw new Error("Tracker unreadable"); return trackerHighest; }, prepareProformaTrackerWrite: async (invoice, previous) => ({ apply: async () => { syncCalls++; if (failTracker) throw new Error("Offline"); mirrored = structuredClone(invoice); return 16; }, rollback: async () => { rollbacks++; mirrored = structuredClone(previous); } }) };
     if (id === "./domain") return domain;
     if (id === "@/lib/salesOrders/repository") return { readSalesOrderById: async id => id === "SO1" ? order : null, readSalesOrderItems: async () => [line], readSalesOrders: async () => [order] };
     if (id === "@/lib/companySheets") return { getCompanies: async () => companies };
@@ -134,8 +135,59 @@ async function main() {
   assert.deepEqual(options.companies, [{ id: "COMP-2", name: "Legacy Co" }]);
   assert.equal((await service.proformaOptions(undefined, false)).companies, undefined);
 
+  // Resolving an imported "needs review" record: admin-only, never becomes a legacy TR.
+  const flagged = { ...structuredClone(legacyIssued), id: "review-0000001", invoiceNo: "AIC-PFI-000-006", salesOrderId: "", customerId: "C1", companyName: "Test Customer", trNo: "923", totalAmount: 100, version: 1, importIssue: "REVIEW: Sales Order reference could not be matched uniquely." };
+  documents.push(structuredClone(flagged), { ...structuredClone(flagged), id: "review-0000002", totalAmount: 100 });
+  const review = (id, version, admin, orderId) => service.changeProforma(id, "review", version, actor, undefined, admin, orderId);
+  await assert.rejects(review(flagged.id, 1, false), /Only admins/);
+  await assert.rejects(review(flagged.id, 1, true, "NOPE"), /active Sales Order/);
+  await assert.rejects(review(flagged.id, 1, true, "SO1"), /exceed/);
+  const syncBefore = syncCalls;
+  const checked = await review(flagged.id, 1, true);
+  assert.ok(!checked.importIssue.includes("REVIEW")); assert.match(checked.importIssue, /^Checked by Test Preparer .*could not be matched/);
+  assert.equal(domain.isLegacyProforma(checked), false); assert.equal(checked.version, 2); assert.equal(syncCalls, syncBefore);
+  await assert.rejects(review(flagged.id, 2, true), /does not need review/);
+  documents.find(item => item.id === "review-0000002").totalAmount = 0.01;
+  order.grandTotal = 100000;
+  const linked = await review("review-0000002", 1, true, "SO1");
+  assert.equal(linked.salesOrderId, "SO1"); assert.equal(linked.salesOrderNo, order.salesOrderNo); assert.equal(linked.trNo, "923"); assert.equal(linked.companyName, "Test Customer");
+  documents.push({ ...structuredClone(flagged), id: "review-0000003", customerId: "COMP-2" });
+  await assert.rejects(review("review-0000003", 1, true, "SO1"), /different customer/);
+  // With no TR, the tracker first column takes the SO number, so this link is mirrored.
+  documents.push({ ...structuredClone(flagged), id: "review-0000004", trNo: "" });
+  const syncBeforeNoTr = syncCalls;
+  await review("review-0000004", 1, true, "SO1");
+  assert.equal(syncCalls, syncBeforeNoTr + 1); assert.equal(mirrored.salesOrderNo, order.salesOrderNo);
+  order.grandTotal = 201.6;
+
+  // Only drafts can be deleted, by whoever may edit them; issued and migrated records stay.
+  const doomed = await service.saveProforma({ ...input, id: "delete-0000001" }, actor);
+  await assert.rejects(service.deleteDraftProforma(doomed.id, 0), /changed/);
+  const syncBeforeDelete = syncCalls;
+  await service.deleteDraftProforma(doomed.id, doomed.version);
+  assert.equal(documents.some(item => item.id === doomed.id), false); assert.equal(syncCalls, syncBeforeDelete);
+  await assert.rejects(service.deleteDraftProforma(doomed.id, doomed.version), /not found/);
+  await assert.rejects(service.deleteDraftProforma(legacyIssued.id, legacyEdited.version, true), /Only drafts/);
+  const legacyDoomed = await service.saveProforma({ ...legacyInput, id: "delete-0000002" }, actor, true);
+  await assert.rejects(service.deleteDraftProforma(legacyDoomed.id, legacyDoomed.version), /Only admins/);
+  await service.deleteDraftProforma(legacyDoomed.id, legacyDoomed.version, true);
+  documents.push({ ...structuredClone(doomed), id: "delete-0000003", salesOrderId: "", importIssue: "REVIEW: unlinked" });
+  await assert.rejects(service.deleteDraftProforma("delete-0000003", doomed.version, true), /Migrated/);
+
+  // Numbers typed straight into the source tracker are never reused.
+  trackerHighest = 31;
+  const afterManual = await service.saveProforma({ ...legacyInput, id: "legacy-0000003", issue: true }, actor, true);
+  assert.equal(afterManual.invoiceNo, "AIC-PFI-000-032"); assert.equal(afterManual.sourceInvoiceNo, "PFI-032");
+  trackerHighest = 40;
+  const manualDraft = await service.saveProforma({ ...legacyInput, id: "legacy-0000004" }, actor, true);
+  assert.equal((await service.changeProforma(manualDraft.id, "issue", manualDraft.version, actor, undefined, true)).invoiceNo, "AIC-PFI-000-041");
+  trackerHighest = -1;
+  await assert.rejects(service.saveProforma({ ...legacyInput, id: "legacy-0000005", issue: true }, actor, true), /Not saved.*Tracker unreadable/);
+  assert.equal(documents.some(item => item.id === "legacy-0000005"), false);
+
   const trackerRows = Array.from({ length: 17 }, () => []);
   trackerRows[0] = ["TR No.", "Date", "Invoice No.", "Customer Name", "TIN", "Address", "Description", "Total Amount"];
+  trackerRows[0][16] = "Remarks";
   trackerRows[15] = ["", "", "PFI-020", "", "", "", "", "", 123, "BALANCE", "PAYMENT", "DATE", "PAID", "CHECK", "2307", "CR", "", "AGING"];
   const writes = [];
   let customerAllowed = true, batchFailure = "";
@@ -144,7 +196,19 @@ async function main() {
   nativeCells[4] = { userEnteredValue: { formulaValue: '=XLOOKUP(D16,Directory!B:B,Directory!F:F)' } };
   nativeCells[5] = { userEnteredValue: { formulaValue: '=XLOOKUP(D16,Directory!B:B,Directory!G:G)' } };
   const trackerLoad = createLoader({ "@/lib/googleSheets": { getSheetsClient: async () => ({ spreadsheets: {
-    get: async args => args.ranges ? ({ data: { sheets: [{ data: [{ startRow: 15, rowData: [{ values: nativeCells.map((cell, column) => cell.userEnteredValue || trackerRows[15][column] == null ? structuredClone(cell) : { ...cell, userEnteredValue: typeof trackerRows[15][column] === "number" ? { numberValue: trackerRows[15][column] } : { stringValue: trackerRows[15][column] } }) }] }, { startRow: 14, rowData: [{ values: nativeCells }] }] }] } }) : ({ data: { sheets: [{ properties: { sheetId: 1156547389, title: "Order w/o Invoice", gridProperties: { rowCount: 1002 } } }] } }),
+    get: async args => {
+      if (!args.ranges) return { data: { sheets: [{ properties: { sheetId: 1156547389, title: "Order w/o Invoice", gridProperties: { rowCount: 1002, columnCount: 21 } } }] } };
+      const offset = args.ranges[0].includes("!B") ? 1 : 0;
+      const values = nativeCells.map((cell, column) => {
+        const value = trackerRows[15][column + offset];
+        if (cell.userEnteredValue || value == null) return structuredClone(cell);
+        return { ...cell, userEnteredValue: typeof value === "number" ? { numberValue: value } : { stringValue: value } };
+      });
+      return { data: { sheets: [{ data: [
+        { startRow: 15, rowData: [{ values }] },
+        { startRow: 14, rowData: [{ values: nativeCells }] },
+      ] }] } };
+    },
     batchUpdate: async value => {
       if (batchFailure === "before") throw new Error("Offline");
       writes.push(value);
@@ -154,7 +218,7 @@ async function main() {
       }
       if (batchFailure === "after") throw new Error("Response lost");
     },
-    values: { get: async args => ({ data: { values: args.range.includes("Client Directory") ? [[customerAllowed ? "Test Customer" : "OTHER CUSTOMER"]] : args.range.includes("A16:T16") ? [trackerRows[15]] : trackerRows } }) },
+    values: { get: async args => ({ data: { values: args.range.includes("Client Directory") ? [[customerAllowed ? "Test Customer" : "OTHER CUSTOMER"]] : args.range.includes("A16:T16") ? [trackerRows[15]] : args.range.includes("B16:U16") ? [trackerRows[15].slice(1)] : trackerRows } }) },
   } }) } });
   const tracker = trackerLoad("src/lib/proforma/tracker.ts");
   const mirrorTracker = async (invoice, previous) => (await tracker.prepareProformaTrackerWrite(invoice, previous)).apply();
@@ -189,6 +253,37 @@ async function main() {
   nativeCells[0] = {};
   trackerRows[16] = ["", "", "PFI-020"];
   await assert.rejects(mirrorTracker(issued), /duplicate/);
+
+  // The live tracker added Category before TR No. Keep it and payments intact.
+  trackerRows[16] = [];
+  trackerRows[0].unshift("Category");
+  trackerRows[15].unshift("Existing category");
+  const shifted = await tracker.prepareProformaTrackerWrite(modified, issued);
+  batchFailure = "after";
+  assert.equal(await shifted.apply(), 16);
+  batchFailure = "";
+  assert.equal(trackerRows[15][0], "Existing category");
+  assert.equal(trackerRows[15][3], "PFI-020");
+  assert.equal(trackerRows[15][8], 99);
+  assert.equal(trackerRows[15][9], 123);
+  assert.equal(trackerRows[15][17], "Changed");
+  assert.equal(writes.at(-1).requestBody.requests.find(r => r.repeatCell).repeatCell.range.startColumnIndex, 2);
+  await shifted.rollback();
+  assert.equal(trackerRows[15][8], issued.totalAmount);
+  assert.equal(trackerRows[15][9], 123);
+  assert.equal(trackerRows[15][0], "Existing category");
+  trackerRows[15] = ["Existing category", "", "", "PFI-020"];
+  assert.equal(await mirrorTracker(issued), 16);
+  // A row holding only its number (or only the tracker's Category) is a free slot.
+  trackerRows[17] = ["", "", "", "PFI-031", "Typed by hand"];
+  trackerRows[18] = ["Parts", "", "", "PFI-099"];
+  assert.equal(await tracker.highestTrackerSequence(), 31);
+  trackerRows.length = 17;
+  trackerRows[0][17] = "Payment";
+  await assert.rejects(mirrorTracker(issued), /headers changed/);
+  trackerRows[0][17] = "Remarks";
+  trackerRows[0][0] = "Unknown";
+  await assert.rejects(mirrorTracker(issued), /headers changed/);
 
   const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
   const printLoad = createLoader({ "@/lib/userSignatures": { signerNameKey: name => name.toLowerCase() } });

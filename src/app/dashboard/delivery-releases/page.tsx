@@ -14,25 +14,23 @@ import { forCompanyOptions } from "@/lib/deliveryPrintForm";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { EntityTable, ArrowUpDown } from "@/components/ui/entity-table";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ScanStatus } from "@/components/scan-status";
+import { EntityTable } from "@/components/ui/entity-table";
 import { DocumentRegisterHeader } from "@/components/document-register-header";
 import {
   Plus,
   Trash2,
-  Printer,
+  MoreHorizontal,
   Loader2,
-  Eye,
   Pencil,
-  ScanBarcode,
-  ExternalLink,
   Search,
-  FileText,
   FileStack,
-  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -44,7 +42,7 @@ import contractService from "@/lib/services/contract.service";
 import deliveryService from "@/lib/services/delivery.service";
 import serviceInvoiceService from "@/lib/services/service-invoice.service";
 import salesOrderService, { type SalesOrderDetail } from "@/lib/services/sales-order.service";
-import userService from "@/lib/services/user.service";
+import { deliveryPrefillNotes, isDeliverableProductLine, remainingQty } from "@/lib/deliverySalesOrderLines";
 import contractItemService from "@/lib/services/contract-item.service";
 import { DeliveryReceiptPreviewModal } from "@/components/delivery-receipt-preview-modal";
 import { DeliveryReleaseReferenceField } from "@/components/delivery-release-reference-field";
@@ -64,7 +62,7 @@ import {
   type ContractLine,
 } from "@/types/deliveryReceipt";
 import { ProductCategory } from "@/types/product-category";
-import { effectiveContractStatus } from "@/lib/contractStatus";
+import { effectiveContractStatus, manilaToday } from "@/lib/contractStatus";
 import { ProductUnit } from "@/types/product-unit";
 import {
   deliveryReferenceDisplay,
@@ -84,9 +82,9 @@ import { isCountedDrStatus } from "@/lib/inventory/domain";
 import { sourcesComplete, storedSources, syncSingleSource, type WarehouseSource } from "@/lib/deliverySources";
 import { DeliveryItemSerialTags, DeliveryItemSummary } from "@/components/delivery-item-summary";
 import { EditDrSerialsDialog } from "@/components/edit-dr-serials-dialog";
-import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
 import { BulkScanUploadDialog } from "@/components/bulk-scan-upload-dialog";
 import { DELIVERY_RECEIPT_PROFILE, type BatchInvoiceInfo } from "@/lib/scannedInvoiceBatch";
+import { statusTone } from "@/lib/statusTone";
 
 interface LineItem {
   deliveryReceiptItemId?: string;
@@ -128,11 +126,21 @@ const EMPTY_LINE_ITEM: LineItem = {
   quantity: 1,
 };
 
-/** Register card bucket: drafts, DRs held for approval (pending or rejected), everything else. */
-function registerBucket(status: string): "draft" | "pending" | "created" {
-  if (status === "draft") return "draft";
-  if (status === "pending_approval" || status === "rejected") return "pending";
-  return "created";
+const receiptStatuses = {
+  draft: { label: "Draft", variant: statusTone("draft") },
+  pending_approval: { label: "Pending approval", variant: statusTone("pending approval") },
+  rejected: { label: "Rejected", variant: statusTone("rejected") },
+  created: { label: "Created", variant: statusTone("created") },
+  printed: { label: "Printed", variant: statusTone("printed") },
+  completed: { label: "Completed", variant: statusTone("completed") },
+  deleted: { label: "Deleted", variant: statusTone("deleted") },
+  cancelled: { label: "Cancelled", variant: statusTone("cancelled") },
+} as const;
+
+type InvoiceReceipt = Pick<DeliveryReceiptSummary, "drNumber" | "companyName" | "status" | "noChargeReason">;
+
+function canCreateInvoice(receipt: InvoiceReceipt) {
+  return receipt.drNumber > 0 && ["created", "printed", "completed"].includes(receipt.status) && !isNoChargeDelivery(receipt);
 }
 
 function getDeliveryAssigneeKey(receipt: DeliveryReceiptSummary) {
@@ -154,6 +162,8 @@ export default function DeliveryReleasePage() {
   /* List state */
   const [receipts, setReceipts] = useState<DeliveryReceiptSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(false);
+  const listRequest = useRef(0);
   const [assignedToFilter, setAssignedToFilter] = useState("all");
   const [registerSearch, setRegisterSearch] = useState("");
   const [registerStatus, setRegisterStatus] = useState("all");
@@ -170,7 +180,8 @@ export default function DeliveryReleasePage() {
   const [salesOrders, setSalesOrders] = useState<Awaited<ReturnType<typeof salesOrderService.list>>["rows"]>([]);
 
   /* SI lookup: drNumber → list of linked ServiceInvoice summaries */
-  const [siLookup, setSiLookup] = useState<Map<number, any[]>>(new Map());
+  const [siLookup, setSiLookup] = useState<Map<number, Awaited<ReturnType<typeof serviceInvoiceService.getAll>>> | null>(null);
+  const [invoiceLookupError, setInvoiceLookupError] = useState(false);
 
   /* Create modal state */
   const [modalOpen, setModalOpen] = useState(false);
@@ -180,9 +191,7 @@ export default function DeliveryReleasePage() {
   const [editWarehouseId, setEditWarehouseId] = useState("");
   const [contracts, setContracts] = useState<any[]>([]);
   const [selectedCompany, setSelectedCompany] = useState("");
-  const [deliveryDate, setDeliveryDate] = useState(
-    new Date().toISOString().split("T")[0],
-  );
+  const [deliveryDate, setDeliveryDate] = useState(manilaToday);
   const [poNo, setPoNo] = useState("");
   /* Reference: a selected Sales Order, or a manual legacy TR Number */
   const [referenceMode, setReferenceMode] = useState<DeliveryReferenceMode | null>(null);
@@ -194,13 +203,27 @@ export default function DeliveryReleasePage() {
   const [noChargeNote, setNoChargeNote] = useState("");
   const [drNo, setDrNo] = useState("");
   const [preparedBy, setPreparedBy] = useState("");
+  const [preparedByState, setPreparedByState] = useState<"loading" | "ready" | "error">("loading");
   const [deliveredBy, setDeliveredBy] = useState("");
   const [comments, setComments] = useState("");
   const [forCompanyId, setForCompanyId] = useState("");
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [drafting, setDrafting] = useState(false);
-  const [printing, setPrinting] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [invalidField, setInvalidField] = useState<string | null>(null);
+  const [stockApproval, setStockApproval] = useState<{ text: string; resolve: (ok: boolean) => void } | null>(null);
+  const confirmApproval = (text: string) => new Promise<boolean>(resolve => setStockApproval({ text, resolve }));
+  const answerApproval = (ok: boolean) => { stockApproval?.resolve(ok); setStockApproval(null); };
+  const [closeEditor, setCloseEditor] = useState<"create" | "edit" | null>(null);
+  const createChanged = useRef(false);
+  const editChanged = useRef(false);
+  const orderRequest = useRef(0);
+  const [orderLoading, setOrderLoading] = useState(false);
+  /* The Sales Order that last filled a form, for the notes under the picker. */
+  const [filledOrder, setFilledOrder] = useState<SalesOrderDetail | null>(null);
+  const [orderReplacement, setOrderReplacement] = useState<{ number: string; apply: () => void } | null>(null);
 
   /* Manual-entry toggle: Set<row index> for rows in free-text mode */
   const [manualRows, setManualRows] = useState<Set<number>>(new Set());
@@ -258,12 +281,17 @@ export default function DeliveryReleasePage() {
 
   /* Fetch list + reference data */
   const fetchList = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoading(true);
     try {
-      const data = await deliveryService.getAll();
+      const data = await deliveryService.getAll({ throwOnError: true });
+      if (request !== listRequest.current) return;
       setReceipts(data);
+      setListError(false);
+    } catch {
+      if (request === listRequest.current) setListError(true);
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, []);
 
@@ -272,12 +300,13 @@ export default function DeliveryReleasePage() {
   }, [fetchList]);
 
   /* Signed, scanned DRs: one at a time from a row, or in bulk. */
-  const canUploadScans = useCanUploadScans();
+  const [canUploadScans, setCanUploadScans] = useState(false);
   const [bulkScanOpen, setBulkScanOpen] = useState(false);
-  const [scanUploadTarget, setScanUploadTarget] = useState<number | null>(null);
+  const [scanUploadTarget, setScanUploadTarget] = useState<DeliveryReceiptSummary | null>(null);
+  const [scanFile, setScanFile] = useState<File | null>(null);
+  const [scanError, setScanError] = useState("");
   /** Set only once a file is chosen; closing the picker leaves the buttons usable. */
   const [scanUploading, setScanUploading] = useState<number | null>(null);
-  const scanInputRef = useRef<HTMLInputElement>(null);
   const bulkScanRecords = useMemo(() => {
     const map = new Map<string, BatchInvoiceInfo>();
     for (const receipt of receipts) {
@@ -288,26 +317,43 @@ export default function DeliveryReleasePage() {
         detail: `${receipt.date} · ${receipt.status}`,
         status: receipt.status,
         hasScan: Boolean(receipt.scannedFileLink),
+        scanLink: receipt.scannedFileLink || "",
       });
     }
     return map;
   }, [receipts]);
 
-  const handleScanFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    const drNumber = scanUploadTarget;
-    if (!file || drNumber === null) return;
+  const handleScanUpload = async () => {
+    if (!scanFile || !scanUploadTarget || scanUploading !== null) return;
+    const { drNumber, scannedFileLink } = scanUploadTarget;
     setScanUploading(drNumber);
+    setScanError("");
     try {
-      const result = await deliveryService.uploadScanned(String(drNumber), file);
+      const result = await deliveryService.uploadScanned(String(drNumber), scanFile, scannedFileLink || "");
+      setScanUploadTarget(null);
+      setScanFile(null);
       toast.success(`Scanned DR ${drNumber} uploaded.`);
       if (result.statusWarning) toast.warning(result.statusWarning);
       if (result.trackerWarning) toast.warning(result.trackerWarning);
       fetchList();
     } catch (error) {
-      const err = error as { response?: { data?: { error?: string } }; message?: string };
-      toast.error(err?.response?.data?.error || err?.message || "Failed to upload scanned DR.");
+      const err = error as { response?: { status?: number; data?: { error?: string } }; message?: string };
+      if (err?.response?.status === 409) {
+        // The scan changed since this dialog opened: load the current copy so the next attempt is checked against it.
+        try {
+          const fresh = await deliveryService.getAll({ throwOnError: true });
+          setReceipts(fresh);
+          const current = fresh.find(receipt => receipt.drNumber === drNumber);
+          if (current) setScanUploadTarget(current);
+          setScanError(current?.scannedFileLink
+            ? "The signed scan changed while this was open. The current scan is linked above. Review it, then choose Replace again."
+            : "The signed scan changed while this was open. Close this dialog and review the receipt before uploading.");
+        } catch {
+          setScanError("The signed scan changed, and the register could not reload. Close this dialog, reload the page, and review the current scan.");
+        }
+      } else {
+        setScanError(err?.response?.data?.error || err?.message || "Failed to upload the signed scan.");
+      }
     } finally {
       setScanUploading(null);
     }
@@ -367,10 +413,21 @@ export default function DeliveryReleasePage() {
       setProductCategories(Array.isArray(catData) ? catData : []);
     });
 
-    serviceInvoiceService
+    salesOrderService
+      .list({ status: "CONFIRMED", pageSize: 1000 })
+      .then((result) => {
+        const rows = Array.isArray(result.rows) ? result.rows : [];
+        const ids = new Set(rows.map(row => row.order.salesOrderId));
+        setSalesOrders(current => [...rows, ...current.filter(row => !ids.has(row.order.salesOrderId))]);
+      })
+      .catch(() => setSalesOrders([]));
+  }, []);
+
+  const loadLinkedInvoices = useCallback(() => {
+    void serviceInvoiceService
       .getAll()
       .then((sis) => {
-        const map = new Map<number, any[]>();
+        const map = new Map<number, typeof sis>();
         for (const si of sis) {
           if (!si.drNumber) continue;
           const list = map.get(si.drNumber) || [];
@@ -378,40 +435,32 @@ export default function DeliveryReleasePage() {
           map.set(si.drNumber, list);
         }
         setSiLookup(map);
+        setInvoiceLookupError(false);
       })
-      .catch(() => {
-        /* non-critical */
-      });
-
-    salesOrderService
-      .list({ status: "CONFIRMED", pageSize: 100 })
-      .then((result) => setSalesOrders((current) => {
-        // Keep an order added by a Sales Order deep link that falls outside this page.
-        const ids = new Set(result.rows.map((row) => row.order.salesOrderId));
-        return [...result.rows, ...current.filter((row) => !ids.has(row.order.salesOrderId))];
-      }))
-      .catch(() => {
-        // Delivery Releases remain usable for historical/manual releases when
-        // Sales Orders are unavailable to this user.
-        setSalesOrders([]);
-      });
-
-    (async () => {
-      try {
-        const raw = window.localStorage.getItem("auth:user");
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          const username = parsed.userName || "";
-          if (username) {
-            const fullName = await userService.getFullnameByUserName(username);
-            setPreparedBy(fullName);
-          }
-        }
-      } catch {
-        // ignore
-      }
-    })();
+      .catch(() => setInvoiceLookupError(true));
   }, []);
+
+  const loadPreparedBy = useCallback(() => {
+    void fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          setCanUploadScans(false);
+          throw new Error("Could not load the signed-in user");
+        }
+        const body = await response.json() as { result?: { fullName?: string; canUploadScans?: boolean } };
+        setCanUploadScans(body.result?.canUploadScans === true);
+        const fullName = body.result?.fullName?.trim();
+        if (!fullName) throw new Error("Missing preparer name");
+        setPreparedBy(fullName);
+        setPreparedByState("ready");
+      })
+      .catch(() => setPreparedByState("error"));
+  }, []);
+
+  useEffect(() => {
+    loadLinkedInvoices();
+    loadPreparedBy();
+  }, [loadLinkedInvoices, loadPreparedBy]);
 
   useEffect(() => {
     if (!selectedCompany) {
@@ -443,7 +492,6 @@ export default function DeliveryReleasePage() {
           entitledQty: item.entitledQty,
           unit: "",
           frequency: item.frequency,
-          releasedThisPeriod: 0,
           productCode: item.productCode,
           productId: item.productId || "",
           contractId: item.contractId,
@@ -558,13 +606,22 @@ export default function DeliveryReleasePage() {
     [drivers],
   );
 
+  // Finished orders stay selectable (extra items can still be added), at the bottom.
   const salesOrderOptions = useMemo(
-    () => salesOrders.map((row) => ({
-      value: row.order.salesOrderId,
-      label: `${row.order.salesOrderNo} — ${row.order.customerNameSnapshot || row.order.customerId}`,
-    })),
+    () => [...salesOrders]
+      .sort((a, b) => Number(b.hasDeliverable) - Number(a.hasDeliverable))
+      .map((row) => ({
+        value: row.order.salesOrderId,
+        label: `${row.order.salesOrderNo} — ${row.order.customerNameSnapshot || row.order.customerId}${row.hasDeliverable ? "" : " (nothing left to deliver)"}`,
+      })),
     [salesOrders],
   );
+
+  /** Notes for the order that filled the open form; none once another order or reference is chosen. */
+  const prefillNotesFor = (orderId: string, currentDrNumber?: number) =>
+    filledOrder && filledOrder.order.salesOrderId === orderId
+      ? deliveryPrefillNotes(orderId, filledOrder.items, receipts, currentDrNumber)
+      : null;
 
   const salesOrderNumberById = useMemo(
     () => new Map(salesOrders.map((row) => [row.order.salesOrderId, row.order.salesOrderNo])),
@@ -577,6 +634,10 @@ export default function DeliveryReleasePage() {
    * no-charge reason and note).
    */
   const changeReferenceMode = useCallback((mode: DeliveryReferenceMode, editing = false) => {
+    if (editing ? mode !== editReferenceMode : mode !== referenceMode) {
+      if (editing) editChanged.current = true;
+      else createChanged.current = true;
+    }
     if (editing) {
       if (mode === editReferenceMode) return;
       setEditReferenceMode(mode);
@@ -616,44 +677,69 @@ export default function DeliveryReleasePage() {
     return trNumber ? { referenceMode: "TR_NUMBER", trNo: trNumber } : {};
   };
 
-  const selectSalesOrder = useCallback(async (id: string, editing = false, preloaded?: SalesOrderDetail) => {
-    const selected = preloaded ?? salesOrders.find((row) => row.order.salesOrderId === id);
-    if (!selected) return;
+  const applySalesOrder = useCallback((detail: SalesOrderDetail, items: LineItem[], editing: boolean) => {
+    const order = detail.order;
+    setFilledOrder(detail);
     if (editing) {
-      setEditSalesOrderId(id);
+      editChanged.current = true;
+      setEditSalesOrderId(order.salesOrderId);
       setEditReferenceMode("SALES_ORDER");
-      // Selecting a Sales Order clears the manual TR Number (mutually exclusive).
       setEditTrNo("");
-      setEditPoNo(selected.order.customerPONo || "");
+      setEditPoNo(order.customerPONo || "");
+      setEditLineItems(items);
+      setEditManualRows(new Set());
     } else {
-      setSalesOrderId(id);
+      createChanged.current = true;
+      setSalesOrderId(order.salesOrderId);
       setReferenceMode("SALES_ORDER");
       setTrNo("");
-      setSelectedCompany(selected.order.customerId);
-      setPoNo(selected.order.customerPONo || "");
+      setSelectedCompany(order.customerId);
+      setPoNo(order.customerPONo || "");
+      setLineItems(items);
+      setManualRows(new Set());
     }
+  }, []);
+
+  const selectSalesOrder = useCallback(async (
+    id: string,
+    editing = false,
+    preloaded?: SalesOrderDetail,
+    existingLines: LineItem[] = [],
+  ) => {
+    const request = ++orderRequest.current;
+    setOrderLoading(true);
+    setFormError("");
+    setInvalidField(null);
     try {
       const detail = preloaded ?? await salesOrderService.get(id);
-      const availableProducts = detail.items.filter((item) => item.lineType === "PRODUCT" && item.lineStatus === "ACTIVE" && item.quantity !== null && item.quantity > item.fulfilledQty + item.cancelledQty);
-      const populatedItems = availableProducts.map((item) => ({
-        salesOrderItemId: item.salesOrderItemId,
-        productId: item.productId,
-        productCode: item.productCodeSnapshot,
-        unit: item.unitSnapshot || "PC",
-        description: item.description,
-        quantity: Math.max(0, (item.quantity ?? 0) - item.fulfilledQty - item.cancelledQty),
-      }));
-      if (editing) {
-        setEditLineItems(populatedItems);
-        setEditManualRows(new Set());
+      if (request !== orderRequest.current) return;
+      const availableProducts = detail.items.filter((item) => isDeliverableProductLine(item));
+      const availableIds = new Set(availableProducts.map(item => item.salesOrderItemId));
+      const removesLine = existingLines.some(line =>
+        (line.productCode || line.description.trim()) && !availableIds.has(line.salesOrderItemId ?? ""),
+      );
+      const populatedItems = availableProducts.map((item) => {
+        const existing = existingLines.find(line => line.salesOrderItemId === item.salesOrderItemId);
+        return existing ?? {
+          salesOrderItemId: item.salesOrderItemId,
+          productId: item.productId,
+          productCode: item.productCodeSnapshot,
+          unit: item.unitSnapshot || "PC",
+          description: item.description,
+          quantity: remainingQty(item),
+        };
+      });
+      if (removesLine) {
+        setOrderReplacement({ number: detail.order.salesOrderNo, apply: () => applySalesOrder(detail, populatedItems, editing) });
       } else {
-        setLineItems(populatedItems);
-        setManualRows(new Set());
+        applySalesOrder(detail, populatedItems, editing);
       }
     } catch {
-      toast.warning("Sales Order selected, but its remaining product lines could not be loaded.");
+      if (request === orderRequest.current) setFormError("Couldn’t load the sales order items. Select the order again to retry.");
+    } finally {
+      if (request === orderRequest.current) setOrderLoading(false);
     }
-  }, [salesOrders]);
+  }, [applySalesOrder]);
 
   const assignedToOptions = useMemo(() => {
     const assignees = new Map<string, string>();
@@ -685,7 +771,8 @@ export default function DeliveryReleasePage() {
           getDeliveryAssigneeKey(receipt) === assignedToFilter;
         if (!matchesAssignee) return false;
 
-        const hasLinkedSr = (siLookup.get(receipt.drNumber) || []).length > 0;
+        if (linkedDocumentFilter !== "all" && !siLookup) return false;
+        const hasLinkedSr = (siLookup?.get(receipt.drNumber) || []).length > 0;
         if (linkedDocumentFilter === "with-linked-sr") return hasLinkedSr;
         if (linkedDocumentFilter === "without-linked-sr") return !hasLinkedSr;
         return true;
@@ -700,20 +787,59 @@ export default function DeliveryReleasePage() {
     [assignedToFilter, linkedDocumentFilter, receipts, siLookup, registerSearch, productNameByCode],
   );
 
+  const openEdit = useCallback((receipt: DeliveryReceiptSummary) => {
+    editChanged.current = false;
+    setFormError("");
+    setInvalidField(null);
+    setEditTarget(receipt);
+  }, []);
+
+  const openPreview = useCallback(async (receipt: DeliveryReceiptSummary) => {
+    setPreviewingDr(receipt.drNumber);
+    try {
+      setViewDr(await deliveryService.getPreview(receipt.drNumber));
+    } catch {
+      toast.error("Couldn’t open the receipt. Try opening it again.");
+    } finally {
+      setPreviewingDr(null);
+    }
+  }, []);
+
+  const invoiceAction = useCallback((receipt: InvoiceReceipt, inline = false) => {
+    if (receipt.drNumber <= 0 || receipt.status === "draft") return null;
+    if (!siLookup) {
+      if (!canCreateInvoice(receipt)) return null;
+      return invoiceLookupError
+        ? inline ? <span className="text-xs text-muted-foreground">Lookup unavailable</span> : <Button variant="ghost" size="sm" onClick={loadLinkedInvoices}>Retry invoice lookup</Button>
+        : <span role="status" className="text-xs text-muted-foreground">Checking invoices…</span>;
+    }
+    const linked = siLookup.get(receipt.drNumber) ?? [];
+    const active = linked.filter(invoice => invoice.status !== "cancelled" && invoice.status !== "deleted");
+    const linkedHref = `/dashboard/service-invoices?viewDR=${receipt.drNumber}`;
+    const linkedLabel = inline ? `${linked.length} linked` : "View linked invoices";
+    return (
+      <div className={`flex flex-wrap items-center ${inline ? "gap-1" : "gap-2"}`}>
+        {inline && active[0] && (linked.length === 1
+          ? <Badge asChild variant="secondary"><a href={linkedHref} aria-label={`View linked invoice ${active[0].invoiceNo}`}>{active[0].invoiceNo}</a></Badge>
+          : <Badge variant="secondary">{active[0].invoiceNo}</Badge>)}
+        {linked.length > 0 && !(inline && linked.length === 1 && active.length === 1) && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
+        {(!inline || active.length === 0) && canCreateInvoice(receipt) && (
+          <Button variant="outline" size="sm" aria-label={inline ? `Create Service Invoice for DR ${receipt.drNumber}` : undefined} title={inline ? "Create Service Invoice" : undefined} onClick={() => {
+            sessionStorage.setItem("siPrefill", JSON.stringify({ drNumber: receipt.drNumber, companyName: receipt.companyName }));
+            router.push("/dashboard/service-invoices");
+          }}>{inline ? "+ Invoice" : active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
+        )}
+      </div>
+    );
+  }, [invoiceLookupError, loadLinkedInvoices, router, siLookup]);
+
   /* Table columns */
   const columns: ColumnDef<DeliveryReceiptSummary>[] = useMemo(
     () => [
       {
         accessorKey: "drNumber",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            DR No.
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        meta: { className: "w-[7%]" },
+        header: "DR No.",
         cell: ({ getValue }) => {
           const val = Number(getValue());
           if (val <= 0)
@@ -728,39 +854,45 @@ export default function DeliveryReleasePage() {
       {
         accessorKey: "date",
         header: "Date",
-        cell: ({ getValue }) => {
-          const raw = String(getValue() ?? "");
-          try {
-            const d = new Date(raw + (raw.length === 10 ? "T00:00:00" : ""));
-            return d.toLocaleDateString("en-PH", {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-            });
-          } catch {
-            return raw;
-          }
+        meta: { className: "w-[12%]" },
+        cell: ({ row }) => {
+          const raw = String(row.original.date ?? "");
+          const d = new Date(raw + (raw.length === 10 ? "T00:00:00" : ""));
+          const deliveredBy = String(row.original.deliveredBy ?? "").trim();
+          const updated = getReceiptActivityTime(row.original);
+          return (
+            <div className="flex flex-col" title={updated ? `Last updated ${new Date(updated).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}` : undefined}>
+              <span>{Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })}</span>
+              {deliveredBy && <span className="text-xs text-muted-foreground">by {deliveredBy}</span>}
+            </div>
+          );
         },
       },
       {
         accessorKey: "companyName",
         header: "Customer",
+        meta: { className: "w-[21%]" },
+        cell: ({ row }) => <div className="line-clamp-2" title={row.original.companyName}>{row.original.companyName}</div>,
       },
       {
         id: "reference",
         accessorFn: (row) => deliveryReferenceDisplay(row),
-        header: "Sales Order / TR Number",
+        header: "Reference and invoices",
+        enableSorting: false,
+        meta: { className: "w-[17%]" },
         cell: ({ row }) => {
           const reference = deliveryReferenceDisplay(row.original);
-          if (!reference) {
-            return <span className="text-muted-foreground italic">Unlinked</span>;
-          }
           return (
-            <div className="flex flex-col text-xs">
-              <span className="font-medium tabular-nums break-words">{reference}</span>
-              <span className="text-[11px] text-muted-foreground">
-                {deliveryReferenceKindLabel(row.original)}
-              </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {reference ? (
+                <div className="max-w-full truncate" title={`${reference} · ${deliveryReferenceKindLabel(row.original)}`}>
+                  <span className="font-medium tabular-nums">{reference}</span>{" "}
+                  <span className="text-xs text-muted-foreground">{deliveryReferenceKindLabel(row.original)}</span>
+                </div>
+              ) : (
+                <span className="text-muted-foreground italic">{siLookup?.get(row.original.drNumber)?.length ? "No SO/TR" : "Unlinked"}</span>
+              )}
+              {invoiceAction(row.original, true)}
             </div>
           );
         },
@@ -768,160 +900,40 @@ export default function DeliveryReleasePage() {
       {
         id: "itemCount",
         header: "Items",
+        meta: { className: "w-[23%]" },
         cell: ({ row }) => (
           <DeliveryItemSummary
+            onMore={() => setViewItemsTarget(row.original)}
             items={row.original.items ?? []}
             date={row.original.date}
             status={row.original.status}
             requiresSerial={lineRequiresSerial}
             nameFor={(item) => item.description?.trim() || productNameByCode[item.productCode] || item.productCode}
-            limit={3}
+            limit={1}
           />
         ),
       },
       {
-        id: "linkedSRs",
-        header: "Linked SRs",
+        accessorKey: "status",
+        header: "Status",
+        meta: { className: "w-[10%]" },
         cell: ({ row }) => {
-          const linked = siLookup.get(row.original.drNumber) || [];
-          const activeSRs = linked.filter(
-            (si: any) => si.status !== "cancelled" && si.status !== "deleted",
-          );
-          const cancelledSRs = linked.filter(
-            (si: any) => si.status === "cancelled" || si.status === "deleted",
-          );
-          const locked = ["completed", "deleted", "cancelled"].includes(
-            row.original.status,
-          );
-
-          if (linked.length === 0) {
-            if (locked || isNoChargeDelivery(row.original)) {
-              return <span className="text-xs text-muted-foreground">—</span>;
-            }
-            return (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() =>
-                  handleCreateSR(
-                    row.original.drNumber,
-                    row.original.companyName,
-                  )
-                }
-                disabled={row.original.drNumber <= 0}
-              >
-                <Plus className="h-3 w-3 mr-1" />
-                Add SR
-              </Button>
-            );
-          }
-
+          const status = String(row.original.status || "created");
+          const config = receiptStatuses[status as keyof typeof receiptStatuses];
           return (
-            <div className="flex items-center gap-1.5">
-              <div className="flex flex-wrap items-center gap-1">
-                {activeSRs.map((si: any) => (
-                  <span
-                    key={si.invoiceNo}
-                    className="text-xs bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 px-1.5 py-0.5 rounded font-mono font-medium border border-blue-200 dark:border-blue-800"
-                    title={`Active SR #${si.invoiceNo}`}
-                  >
-                    {si.invoiceNo}
-                  </span>
-                ))}
-                {cancelledSRs.map((si: any) => (
-                  <span
-                    key={si.invoiceNo}
-                    className="text-xs bg-muted/50 text-muted-foreground line-through px-1.5 py-0.5 rounded font-mono border border-border"
-                    title={`Cancelled SR #${si.invoiceNo}`}
-                  >
-                    {si.invoiceNo}
-                  </span>
-                ))}
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-blue-600 hover:text-blue-800 shrink-0"
-                onClick={() => {
-                  const drNumber = row.original.drNumber;
-                  if (drNumber > 0) {
-                    router.push(
-                      `/dashboard/service-invoices?viewDR=${drNumber}`,
-                    );
-                  }
-                }}
-                title="View Linked SRs"
-              >
-                <Eye className="h-3.5 w-3.5" />
-              </Button>
+            <div className="flex items-center gap-1">
+              <Badge variant={config?.variant ?? "outline"}>{config?.label ?? status}</Badge>
+              <ScanStatus compact link={row.original.scannedFileLink} label={`Open signed scan for DR ${row.original.drNumber}`} />
             </div>
           );
         },
       },
       {
-        accessorKey: "deliveredBy",
-        header: "Delivered By",
-        cell: ({ getValue }) => {
-          const v = String(getValue() ?? "").trim();
-          return v ? (
-            <span>{v}</span>
-          ) : (
-            <span className="text-muted-foreground italic">—</span>
-          );
-        },
-      },
-      {
-        accessorKey: "status",
-        header: "Status",
-        cell: ({ getValue }) => {
-          const s = String(getValue() ?? "created");
-          const map: Record<
-            string,
-            {
-              label: string;
-              variant: "default" | "secondary" | "outline" | "destructive";
-            }
-          > = {
-            draft: { label: "Draft", variant: "outline" },
-            pending_approval: { label: "Pending approval", variant: "outline" },
-            rejected: { label: "Rejected", variant: "destructive" },
-            created: { label: "Created", variant: "secondary" },
-            printed: { label: "Printed", variant: "default" },
-            completed: { label: "Completed", variant: "default" },
-            deleted: { label: "Deleted", variant: "destructive" },
-            cancelled: { label: "Cancelled", variant: "destructive" },
-          };
-          const cfg = map[s] || map.created;
-          return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
-        },
-      },
-      {
-        id: "scannedCopy",
-        header: "Scanned copy",
-        cell: ({ row }) =>
-          row.original.scannedFileLink ? (
-            <Badge asChild variant="default">
-              <a href={row.original.scannedFileLink} target="_blank" rel="noopener noreferrer" title="Open scanned copy">
-                Scanned
-                <ExternalLink className="ml-1 h-3 w-3" />
-              </a>
-            </Badge>
-          ) : (
-            <Badge variant="outline">Not scanned</Badge>
-          ),
-      },
-      {
         id: "lastUpdated",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Last Updated
-            <ArrowUpDown className="ml-2 h-4 w-4" />
-          </Button>
-        ),
+        accessorFn: getReceiptActivityTime,
+        // Desktop shows this as a hover detail on Date; phones keep the field.
+        meta: { className: "hidden" },
+        header: "Last Updated",
         cell: ({ row }) => {
           const updatedAt = row.original.updatedAt;
           const createdAt = row.original.createdAt;
@@ -946,7 +958,7 @@ export default function DeliveryReleasePage() {
             return (
               <div className="flex flex-col text-xs">
                 <span className="text-foreground">{dateStr}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {timeStr}
                 </span>
               </div>
@@ -959,143 +971,61 @@ export default function DeliveryReleasePage() {
       {
         id: "actions",
         header: "Actions",
+        meta: { className: "w-[10%]" },
         cell: ({ row }) => {
-          const locked = ["completed", "deleted", "cancelled"].includes(
-            row.original.status,
-          );
-          // DRs held for approval cannot be previewed or printed.
-          const held = ["pending_approval", "rejected"].includes(row.original.status);
+          const receipt = row.original;
+          const locked = ["completed", "deleted", "cancelled"].includes(receipt.status);
+          const held = ["pending_approval", "rejected"].includes(receipt.status);
+          const draft = receipt.status === "draft";
+          const uploadAllowed = canUploadScans && receipt.drNumber > 0 && !draft;
           return (
             <div className="flex items-center gap-1">
-              {!held && <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                onClick={async () => {
-                  setPreviewingDr(row.original.drNumber);
-                  try {
-                    const preview = await deliveryService.getPreview(
-                      row.original.drNumber,
-                    );
-                    setViewDr(preview);
-                  } catch {
-                    toast.error("Failed to load DR preview.");
-                  } finally {
-                    setPreviewingDr(null);
-                  }
-                }}
-                disabled={previewingDr !== null}
-                title="Preview"
-              >
-                {previewingDr === row.original.drNumber ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </Button>}
-              {row.original.driveFileLink && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-blue-600 hover:text-blue-800"
-                  onClick={() =>
-                    window.open(row.original.driveFileLink, "_blank")
-                  }
-                  title="View PDF"
-                >
-                  <ExternalLink className="h-4 w-4" />
+              {draft ? (
+                <Button variant="outline" size="sm" aria-label="Resume draft" onClick={() => openEdit(receipt)}>Resume</Button>
+              ) : held ? (
+                <Button variant="outline" size="sm" onClick={() => openEdit(receipt)}>Review</Button>
+              ) : (
+                <Button variant="outline" size="sm" disabled={previewingDr !== null} aria-label={`Open receipt DR ${receipt.drNumber}`} onClick={() => void openPreview(receipt)}>
+                  {previewingDr === receipt.drNumber && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Open
                 </Button>
               )}
-              {canUploadScans && row.original.drNumber > 0 && row.original.status !== "draft" && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    setScanUploadTarget(row.original.drNumber);
-                    scanInputRef.current?.click();
-                  }}
-                  disabled={scanUploading !== null}
-                  title="Upload signed scanned DR"
-                  aria-label={`Upload signed scanned DR ${row.original.drNumber}`}
-                >
-                  {scanUploading === row.original.drNumber ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                onClick={() => setViewItemsTarget(row.original)}
-                disabled={!row.original.items?.length}
-                title="View Items"
-              >
-                <FileText className="h-4 w-4" />
-              </Button>
-              {row.original.status === "completed" && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  onClick={() => setSerialsTarget(row.original)}
-                  disabled={!row.original.items?.length}
-                  title="Edit serials"
-                  aria-label="Edit serials"
-                >
-                  <ScanBarcode className="h-4 w-4" />
-                </Button>
-              )}
-              {!locked && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                    onClick={() => setEditTarget(row.original)}
-                    title="Edit"
-                  >
-                    <Pencil className="h-4 w-4" />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={`More actions for ${receipt.drNumber > 0 ? `DR ${receipt.drNumber}` : `${receipt.companyName} draft`}`}>
+                    <MoreHorizontal className="h-4 w-4" />
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                    onClick={() => setDeleteTarget(row.original)}
-                    title="Delete"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </>
-              )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={!receipt.items?.length} onSelect={() => setViewItemsTarget(receipt)}>View items</DropdownMenuItem>
+                  {draft && <DropdownMenuItem disabled={previewingDr !== null} onSelect={() => void openPreview(receipt)}>Preview draft</DropdownMenuItem>}
+                  {receipt.driveFileLink && <DropdownMenuItem asChild><a href={receipt.driveFileLink} target="_blank" rel="noopener noreferrer">Open Drive PDF</a></DropdownMenuItem>}
+                  {uploadAllowed && <DropdownMenuItem disabled={scanUploading !== null} onSelect={() => {
+                    setScanError("");
+                    setScanFile(null);
+                    setScanUploadTarget(receipt);
+                  }}>{receipt.scannedFileLink ? "Replace signed scan" : "Upload signed scan"}</DropdownMenuItem>}
+                  {receipt.status === "completed" && <DropdownMenuItem disabled={!receipt.items?.length} onSelect={() => setSerialsTarget(receipt)}>Edit serials</DropdownMenuItem>}
+                  {!locked && !draft && !held && <DropdownMenuItem onSelect={() => openEdit(receipt)}>Edit receipt</DropdownMenuItem>}
+                  {!locked && <DropdownMenuItem variant="destructive" onSelect={() => setDeleteTarget(receipt)}>Delete receipt</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           );
         },
       },
     ],
-    [previewingDr, siLookup, lineRequiresSerial, productNameByCode, scanUploading, canUploadScans],
+    [previewingDr, invoiceAction, siLookup, lineRequiresSerial, productNameByCode, scanUploading, canUploadScans, openEdit, openPreview],
   );
 
-  const handleCreateSR = (drNumber: number, companyName: string) => {
-    if (drNumber <= 0) {
-      toast.error("Cannot create SR for draft DR.");
-      return;
-    }
-    sessionStorage.setItem(
-      "siPrefill",
-      JSON.stringify({
-        drNumber,
-        companyName,
-        returnTo: "/dashboard/delivery-releases",
-      }),
-    );
-    router.push("/dashboard/service-invoices");
-  };
-
-  /* Create modal handlers */
   const openCreateModal = useCallback(() => {
+    createChanged.current = false;
+    setFilledOrder(null);
+    setFormError("");
+    setInvalidField(null);
     setContractReleaseCompanyId("");
     setSelectedCompany("");
-    setDeliveryDate(new Date().toISOString().split("T")[0]);
+    setDeliveryDate(manilaToday());
     setDrNo("");
     setPoNo("");
     setTrNo("");
@@ -1112,6 +1042,38 @@ export default function DeliveryReleasePage() {
     setWarehouseId("");
     setModalOpen(true);
   }, []);
+
+  function finishClosingEditor(editor: "create" | "edit") {
+    ++orderRequest.current;
+    setOrderLoading(false);
+    setOrderReplacement(null);
+    setFormError("");
+    setCloseEditor(null);
+    if (editor === "create") setModalOpen(false);
+    else setEditTarget(null);
+  }
+
+  function requestEditorClose(editor: "create" | "edit") {
+    if (creating || drafting || editSubmitting) return;
+    if (editor === "create" ? createChanged.current : editChanged.current) setCloseEditor(editor);
+    else finishClosingEditor(editor);
+  }
+
+  function flagField(id: string, message: string) {
+    setFormError(message);
+    setInvalidField(id);
+    const target = document.getElementById(id);
+    const control = target?.matches("button, input") ? target : target?.querySelector<HTMLElement>("button, input");
+    control?.focus();
+  }
+
+  function fieldError(id: string) {
+    return invalidField === id && <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{formError}</p>;
+  }
+
+  function fieldErrorProps(id: string) {
+    return { "aria-invalid": invalidField === id || undefined, "aria-describedby": invalidField === id ? `${id}-error` : undefined };
+  }
 
   /* Deep link from a Sales Order: /dashboard/delivery-releases?salesOrderId=… */
   const salesOrderPrefillId = searchParams.get("salesOrderId");
@@ -1130,7 +1092,7 @@ export default function DeliveryReleasePage() {
         // The dropdown lists a limited page of confirmed orders; make sure this one is selectable.
         setSalesOrders((rows) => rows.some((row) => row.order.salesOrderId === detail.order.salesOrderId)
           ? rows
-          : [...rows, { order: detail.order, itemsCount: detail.items.length, activeLines: detail.items.filter((item) => item.lineStatus === "ACTIVE").length, category: detail.category, fulfillmentPercent: 0, overdue: false, ageDays: 0 }]);
+          : [...rows, { order: detail.order, itemsCount: detail.items.length, activeLines: detail.items.filter((item) => item.lineStatus === "ACTIVE").length, category: detail.category, hasDeliverable: detail.items.some(isDeliverableProductLine), fulfillmentPercent: 0, overdue: false, ageDays: 0 }]);
         openCreateModal();
         void selectSalesOrder(detail.order.salesOrderId, false, detail);
       })
@@ -1148,10 +1110,12 @@ export default function DeliveryReleasePage() {
   }, [viewDrNumber, router]);
 
   const addLineItem = () => {
+    createChanged.current = true;
     setLineItems([...lineItems, { ...EMPTY_LINE_ITEM }]);
   };
 
   const updateLineItem = (index: number, field: keyof LineItem, value: any) => {
+    createChanged.current = true;
     const updated = [...lineItems];
     if (field === "productCode") {
       const prod = products.find((p) => p.code === value);
@@ -1171,6 +1135,7 @@ export default function DeliveryReleasePage() {
   };
 
   const removeLineItem = (index: number) => {
+    createChanged.current = true;
     setLineItems(lineItems.filter((_, i) => i !== index));
     setManualRows((prev) => {
       const next = new Set(prev);
@@ -1185,31 +1150,39 @@ export default function DeliveryReleasePage() {
   const noChargeIncomplete = (mode: DeliveryReferenceMode | null, reason: string, note: string): boolean => {
     if (mode !== "NO_CHARGE") return false;
     const error = resolveDeliveryReference({ referenceMode: mode, noChargeReason: reason, noChargeNote: note }).error;
-    if (error) toast.error(error);
+    if (error) {
+      flagField("create-reference", error);
+    }
     return Boolean(error);
   };
 
-  const handleSaveAndPrint = async () => {
+  const handleSaveAndReview = async () => {
+    setFormError("");
+    setInvalidField(null);
+    if (!selectedCompany) {
+      flagField("create-customer", "Select a customer.");
+      return;
+    }
     if (!isContractRelease && !referenceMode) {
-      toast.error("Choose a reference type first.");
+      flagField("create-reference", "Choose a reference type.");
       return;
     }
     if (!isContractRelease && noChargeIncomplete(referenceMode, noChargeReason, noChargeNote)) return;
     if (!preparedBy.trim()) {
-      toast.error("Prepared by is required.");
+      setFormError("The preparer’s name is required. Retry the lookup beside Prepared By.");
       return;
     }
     const selectedDriver = drivers.find((driver) => driver.value === deliveredBy);
     if (!selectedDriver) {
-      toast.error("Delivered by is required.");
+      flagField("create-delivered-by", "Choose who will deliver this receipt.");
       return;
     }
-    if (
-      !selectedCompany ||
-      lineItems.length === 0 ||
-      !lineItems.some((li) => li.productCode || li.description.trim())
-    ) {
-      toast.error("Please select a customer and add at least one valid item.");
+    if (!lineItems.some((li) => li.productCode || li.description.trim())) {
+      flagField("create-add-item", "Add at least one item with a product or description.");
+      return;
+    }
+    if (!deliveryDate) {
+      flagField("create-delivery-date", "Select a delivery date.");
       return;
     }
     if (DR_STOCK_DEDUCTION && !warehouseId) {
@@ -1221,9 +1194,9 @@ export default function DeliveryReleasePage() {
       return;
     }
     const approvalText = approvalPrompt(createStock.check, createStock.level, warehouseName, productNameOf);
-    if (approvalText && !window.confirm(approvalText)) return;
+    if (approvalText && !(await confirmApproval(approvalText))) return;
 
-    setPrinting(true);
+    setCreating(true);
     try {
       const reference = isContractRelease ? {} : referencePayload(referenceMode, salesOrderId, trNo, noChargeReason, noChargeNote);
       // Contract entitlements this DR releases: first Active item of the same
@@ -1262,7 +1235,7 @@ export default function DeliveryReleasePage() {
         comments,
         forCompanyId: effectiveForCompanyId || undefined,
         items: toDeliveryItems(lineItems, warehouseId),
-        status: "printed",
+        status: "created",
         warehouseId,
         contractLines,
       };
@@ -1283,22 +1256,24 @@ export default function DeliveryReleasePage() {
       setModalOpen(false);
       fetchList();
     } catch (err: any) {
-      toast.error(err.message || "Failed to process delivery receipt.", { className: "whitespace-pre-line", duration: 12000 });
+      setFormError(err.message || "Couldn’t save the delivery receipt. Try again.");
     } finally {
-      setPrinting(false);
+      setCreating(false);
     }
   };
 
   const handleSaveDraft = async () => {
+    setFormError("");
+    setInvalidField(null);
+    if (!selectedCompany) {
+      flagField("create-customer", "Select a customer to save the draft.");
+      return;
+    }
     if (!isContractRelease && !referenceMode) {
-      toast.error("Choose a reference type first.");
+      flagField("create-reference", "Choose a reference type to save the draft.");
       return;
     }
     if (!isContractRelease && noChargeIncomplete(referenceMode, noChargeReason, noChargeNote)) return;
-    if (!selectedCompany) {
-      toast.error("Please select a customer.");
-      return;
-    }
     setDrafting(true);
     try {
       const selectedDriver = drivers.find((driver) => driver.value === deliveredBy);
@@ -1321,10 +1296,12 @@ export default function DeliveryReleasePage() {
       };
       await deliveryService.createAndPopulateSheet(payload);
       toast.success("Delivery receipt saved as draft.");
+      setCloseEditor(null);
       setModalOpen(false);
       fetchList();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save draft.");
+      setCloseEditor(null);
+      setFormError(err.message || "Couldn’t save the draft. Try again.");
     } finally {
       setDrafting(false);
     }
@@ -1422,7 +1399,7 @@ export default function DeliveryReleasePage() {
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || submitting) return;
     setSubmitting(true);
     try {
       await deliveryService.delete(deleteTarget.drNumber);
@@ -1442,6 +1419,7 @@ export default function DeliveryReleasePage() {
 
   useEffect(() => {
     if (editTarget) {
+      setFilledOrder(null);
       setEditDate(editTarget.date);
       setEditPoNo(editTarget.poNo);
       setEditReferenceMode(referenceModeForRecord(editTarget));
@@ -1481,9 +1459,12 @@ export default function DeliveryReleasePage() {
     }
   }, [editTarget]);
 
-  const addEditLineItem = () =>
+  const addEditLineItem = () => {
+    editChanged.current = true;
     setEditLineItems((prev) => [...prev, { ...EMPTY_LINE_ITEM }]);
+  };
   const removeEditLineItem = (idx: number) => {
+    editChanged.current = true;
     setEditLineItems((prev) => prev.filter((_, i) => i !== idx));
     setEditManualRows((prev) => {
       const updated = new Set<number>();
@@ -1495,7 +1476,8 @@ export default function DeliveryReleasePage() {
     idx: number,
     field: keyof LineItem,
     value: LineItem[keyof LineItem],
-  ) =>
+  ) => {
+    editChanged.current = true;
     setEditLineItems((prev) =>
       prev.map((item, i) => {
         if (i !== idx) return item;
@@ -1506,13 +1488,25 @@ export default function DeliveryReleasePage() {
         return { ...item, salesOrderItemId, productCode: String(value), productId: product?.id || "", unit: product?.unit?.code || "PC", description: product?.name || "" };
       }),
     );
+  };
 
   const handleEditSave = async () => {
     if (!editTarget) return;
+    setFormError("");
+    setInvalidField(null);
+    if (!editDate && editStatus !== "draft") {
+      setCloseEditor(null);
+      flagField("edit-delivery-date", "Select a delivery date.");
+      return;
+    }
+    const selectedDriver = drivers.find((driver) => driver.value === editDeliveredBy);
+    if (!selectedDriver && !["draft", "cancelled"].includes(editStatus)) {
+      setCloseEditor(null);
+      flagField("edit-delivered-by", "Choose who will deliver this receipt.");
+      return;
+    }
     setEditSubmitting(true);
     try {
-      const selectedDriver = drivers.find((driver) => driver.value === editDeliveredBy);
-      if (!selectedDriver) throw new Error("Please select a valid Delivered By option.");
       // The engaged reference mode must be complete: switching to the legacy TR
       // mode must not silently drop the stored link, and the Sales Order mode
       // needs a selected order.
@@ -1532,7 +1526,7 @@ export default function DeliveryReleasePage() {
           throw new Error("Warehouse quantities must add up to each line's quantity.");
         }
         const approvalText = approvalPrompt(editStock.check, editStock.level, warehouseName, productNameOf);
-        if (approvalText && !window.confirm(approvalText)) return;
+        if (approvalText && !(await confirmApproval(approvalText))) return;
       }
       const payload = {
         date: editDate,
@@ -1541,10 +1535,10 @@ export default function DeliveryReleasePage() {
         ...referencePayload(editReferenceMode, editSalesOrderId, editTrNo, editNoChargeReason, editNoChargeNote),
         comments: editComments,
         forCompanyId: editForCompanyId,
-        deliveredBy: selectedDriver.label,
-        deliveredById: selectedDriver.userId || "",
-        deliveredByType: selectedDriver.type,
-        deliveredByOptionId: selectedDriver.deliveryOptionId || "",
+        deliveredBy: selectedDriver?.label ?? editTarget.deliveredBy,
+        deliveredById: selectedDriver?.userId ?? (selectedDriver ? "" : editTarget.deliveredById),
+        deliveredByType: selectedDriver?.type ?? editTarget.deliveredByType,
+        deliveredByOptionId: selectedDriver?.deliveryOptionId ?? (selectedDriver ? "" : editTarget.deliveredByOptionId),
         status: editStatus,
         items: editLineItems
           .filter((li) => li.productCode || li.description.trim())
@@ -1567,29 +1561,67 @@ export default function DeliveryReleasePage() {
           ? `DR #${updatedDrNumber} updated.`
           : `Draft DR updated.`,
       );
-      if (res?.contractReleaseError) toast.error(res.contractReleaseError, { duration: 12000 });
+      if (res?.contractReleaseError) toast.error(res.contractReleaseError, { duration: Infinity, closeButton: true });
 
       if (res?.status === "pending_approval") {
         toast.message("Sent for approval. It can be printed once a manager approves it.");
-      } else if (editStatus !== "draft") {
-        deliveryService
-          .savePdfToDrive(updatedDrNumber, editTarget.companyName, editDate)
-          .catch(() => {});
+      } else if (updatedDrNumber > 0 && ["created", "printed", "completed"].includes(res.status)) {
+        try {
+          await deliveryService.savePdfToDrive(updatedDrNumber, editTarget.companyName, editDate);
+        } catch {
+          toast.warning("Receipt saved. The Drive PDF could not be updated.", {
+            duration: Infinity,
+            closeButton: true,
+            action: { label: "Open receipt", onClick: () => void openPreview(res) },
+          });
+        }
       }
 
+      setCloseEditor(null);
       setEditTarget(null);
       fetchList();
     } catch (err: any) {
-      toast.error(err.message || "Failed to update delivery receipt.", { className: "whitespace-pre-line", duration: 12000 });
+      setCloseEditor(null);
+      setFormError(err.message || "Couldn’t update the delivery receipt. Try again.");
     } finally {
       setEditSubmitting(false);
     }
   };
 
+  const hasFilters = Boolean(registerSearch.trim()) || registerStatus !== "all" || assignedToFilter !== "all" || linkedDocumentFilter !== "all";
+
   return (
     <>
-      <input ref={scanInputRef} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" className="hidden" onChange={handleScanFileSelect} />
+      <Dialog open={scanUploadTarget !== null} onOpenChange={(open) => {
+        if (!open && scanUploading === null) setScanUploadTarget(null);
+      }}>
+        <DialogContent showCloseButton={scanUploading === null}>
+          <DialogHeader>
+            <DialogTitle>{scanUploadTarget?.scannedFileLink ? "Replace signed scan" : "Upload signed scan"}</DialogTitle>
+            <DialogDescription>DR #{scanUploadTarget?.drNumber} · {scanUploadTarget?.companyName}</DialogDescription>
+          </DialogHeader>
+          {scanUploadTarget?.scannedFileLink && (
+            <a className="text-sm underline underline-offset-4" href={scanUploadTarget.scannedFileLink} target="_blank" rel="noopener noreferrer">Open current signed scan</a>
+          )}
+          <p className="text-sm">Uploading a signed scan marks an issued receipt as completed and returns it in the Document Tracker. {scanUploadTarget?.scannedFileLink && "The selected file will replace the current scan."}</p>
+          <div className="space-y-2">
+            <Label htmlFor="signed-scan-file">Signed scan</Label>
+            <Input id="signed-scan-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={scanUploading !== null} onChange={event => {
+              setScanFile(event.target.files?.[0] ?? null);
+              setScanError("");
+            }} />
+          </div>
+          {scanError && <p role="alert" className="text-sm text-destructive">{scanError}</p>}
+          <DialogFooter className="flex-col sm:flex-row">
+            <Button variant="outline" disabled={scanUploading !== null} onClick={() => setScanUploadTarget(null)}>Cancel</Button>
+            <Button disabled={!scanFile || scanUploading !== null} onClick={() => void handleScanUpload()}>
+              {scanUploading !== null ? "Uploading..." : scanUploadTarget?.scannedFileLink ? "Replace signed scan" : "Upload signed scan"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <BulkScanUploadDialog
+        confirmDiscard
         open={bulkScanOpen}
         onOpenChange={setBulkScanOpen}
         profile={DELIVERY_RECEIPT_PROFILE}
@@ -1600,32 +1632,66 @@ export default function DeliveryReleasePage() {
         upload={deliveryService.uploadScanned}
         onSaved={fetchList}
       />
-      <div className="space-y-6 min-w-0">
-        <DocumentRegisterHeader eyebrow="Delivery management" title="Delivery receipts" description="Review deliveries and manage documents." loading={loading} actions={<div className="flex flex-wrap gap-2">{canUploadScans && <Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button>}<Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />New delivery receipt</Button></div>} cards={["all", "created", "draft", "pending"].map(status => ({ label: status === "all" ? "Total" : status === "draft" ? "Draft" : status === "pending" ? "Pending approval" : "Created", count: filteredReceipts.filter(receipt => status === "all" || registerBucket(receipt.status) === status).length, selected: registerStatus === status, onClick: () => setRegisterStatus(status) }))} />
-        <EntityTable
-          mobileLayout={{ primary: ["drNumber", "companyName", "reference", "status", "date", "itemCount"], labels: { scannedCopy: "Scanned copy", drNumber: "DR number", companyName: "Customer", reference: "Sales Order / TR No.", status: "Status", date: "Delivery date", itemCount: "Items", linkedSRs: "Linked SRs", deliveredBy: "Delivered by", lastUpdated: "Last updated", actions: "Actions" } }}
+      <div className="dr-register space-y-3 min-w-0">
+        <DocumentRegisterHeader
           title="Delivery Receipts"
+          loading={loading && receipts.length === 0}
+          actions={<div className="flex flex-wrap gap-2">
+            {canUploadScans && <Button variant="outline" onClick={() => setBulkScanOpen(true)}><FileStack className="mr-2 h-4 w-4" />Bulk upload scans</Button>}
+            <Button onClick={openCreateModal}><Plus className="mr-2 h-4 w-4" />Create New</Button>
+          </div>}
+          cards={[
+            { label: "Total", count: filteredReceipts.length, selected: registerStatus === "all", onClick: () => setRegisterStatus("all") },
+            ...(["created", "printed", "completed", "draft", "pending_approval", "rejected", "cancelled", "deleted"] as const)
+              .map(status => ({ status, count: filteredReceipts.filter(receipt => (receipt.status || "created") === status).length }))
+              // The everyday statuses always show; the rest only when there is something in them.
+              .filter(({ status, count }) => count > 0 || registerStatus === status || ["created", "completed", "draft", "cancelled"].includes(status))
+              .map(({ status, count }) => ({ label: receiptStatuses[status].label, count, selected: registerStatus === status, onClick: () => setRegisterStatus(status) })),
+          ]}
+        />
+        {listError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+          <span>{receipts.length ? "Couldn’t refresh delivery receipts. Showing the last loaded results." : "Couldn’t load delivery receipts."}</span>
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => void fetchList()}>Retry</Button>
+        </div>}
+        {invoiceLookupError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+          <span>Couldn’t load linked service invoices.</span>
+          <Button variant="outline" size="sm" onClick={loadLinkedInvoices}>Retry invoice lookup</Button>
+        </div>}
+        <EntityTable
+          mobileLayout={{ primary: ["drNumber", "companyName", "reference", "status", "date", "itemCount"], labels: { drNumber: "DR number", companyName: "Customer", reference: "Reference and invoices", status: "Status", date: "Delivery date", itemCount: "Items", lastUpdated: "Last updated", actions: "Actions" }, renderTitle: receipt => receipt.drNumber > 0 ? `DR #${receipt.drNumber}` : "Draft receipt" }}
+          title="Delivery receipts"
+          hideHeader
+          hideTransferButtons
+          compact
+          sortableHeaders
+          searchHint="Search DR no., reference, product, or serial"
+          onClearFilters={hasFilters ? () => {
+            setRegisterStatus("all");
+            setAssignedToFilter("all");
+            setLinkedDocumentFilter("all");
+            setRegisterSearch("");
+          } : undefined}
           columns={columns}
-          data={filteredReceipts.filter(receipt => registerStatus === "all" || registerBucket(receipt.status) === registerStatus)}
+          data={filteredReceipts.filter(receipt => registerStatus === "all" || (receipt.status || "created") === registerStatus)}
           searchValue={registerSearch}
           onSearchChange={setRegisterSearch}
-          loading={loading}
-          onCreateNew={undefined}
+          loading={(loading && receipts.length === 0) || (linkedDocumentFilter !== "all" && !siLookup && !invoiceLookupError)}
+          emptyState={<span role="status">{listError && !receipts.length ? "Retry to load the register." : invoiceLookupError && linkedDocumentFilter !== "all" ? "Retry the invoice lookup to use this filter." : hasFilters ? "No delivery receipts match your filters." : "No delivery receipts yet."}</span>}
           toolbarFilters={
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground whitespace-nowrap">
-                  Assigned to
+                  Delivered by
                 </span>
                 <Select value={assignedToFilter} onValueChange={setAssignedToFilter}>
                   <SelectTrigger
-                    className="h-8 w-full sm:w-[200px]"
-                    aria-label="Filter delivery receipts by assignee"
+                    className="h-8 w-full sm:w-[150px]"
+                    aria-label="Delivered by"
                   >
-                    <SelectValue placeholder="All assignees" />
+                    <SelectValue placeholder="Everyone" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All assignees</SelectItem>
+                    <SelectItem value="all">Everyone</SelectItem>
                     {assignedToOptions.map((assignee) => (
                       <SelectItem key={assignee.value} value={assignee.value}>
                         {assignee.label}
@@ -1636,23 +1702,24 @@ export default function DeliveryReleasePage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground whitespace-nowrap">
-                  Linked document
+                  Service invoice
                 </span>
                 <Select
                   value={linkedDocumentFilter}
                   onValueChange={setLinkedDocumentFilter}
+                  disabled={!siLookup}
                 >
                   <SelectTrigger
-                    className="h-8 w-full sm:w-[200px]"
+                    className="h-8 w-full sm:w-[150px]"
                     aria-label="Filter delivery receipts by linked document type"
                   >
-                    <SelectValue placeholder="All delivery receipts" />
+                    <SelectValue placeholder="Any invoice link" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All delivery receipts</SelectItem>
-                    <SelectItem value="with-linked-sr">With linked SR</SelectItem>
+                    <SelectItem value="all">Any invoice link</SelectItem>
+                    <SelectItem value="with-linked-sr">With linked invoice</SelectItem>
                     <SelectItem value="without-linked-sr">
-                      Without linked SR
+                      Without linked invoice
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -1663,32 +1730,36 @@ export default function DeliveryReleasePage() {
       </div>
 
       {/* Create DR Dialog */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+      <Dialog open={modalOpen} onOpenChange={(open) => { if (!open) requestEditorClose("create"); }}>
         <DialogContent
           className="dr-form sm:max-w-[80vw] max-h-[90dvh] overflow-y-auto"
           onInteractOutside={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
         >
           <DialogHeader>
-            <DialogTitle>Create Delivery Receipt</DialogTitle>
+            <DialogTitle>Create delivery receipt</DialogTitle>
+            <DialogDescription>Choose the customer and reference, then add the items and delivery details.</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-6">
+          <fieldset className="min-w-0 space-y-6" disabled={orderLoading || creating || drafting} onChangeCapture={() => { createChanged.current = true; }}>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
               <div className="space-y-1.5 md:col-span-6">
-                <Label>
-                  Customer Name <span className="text-destructive">*</span>
+                <Label htmlFor="create-customer">
+                  Customer name <span className="text-destructive">*</span>
                 </Label>
                 <SearchableSelect
                   value={selectedCompany}
-                  onValueChange={(v) => { setSelectedCompany(v); setForCompanyId(""); }}
+                  triggerProps={{ id: "create-customer", "aria-label": "Customer name", ...fieldErrorProps("create-customer") }}
+                  onValueChange={(v) => { createChanged.current = true; setSelectedCompany(v); setForCompanyId(""); }}
                   options={companyOptions}
                   placeholder="Select Customer"
                 />
+                {fieldError("create-customer")}
               </div>
               <div className="space-y-2 md:col-span-3">
-                <Label>DR No. (optional)</Label>
+                <Label htmlFor="create-dr-number">DR No. (optional)</Label>
                 <Input
+                  id="create-dr-number"
                   type="number"
                   min="1"
                   value={drNo}
@@ -1708,36 +1779,39 @@ export default function DeliveryReleasePage() {
                 />
               </div>
               <div className="space-y-2 md:col-span-3">
-                <Label>
+                <Label htmlFor="create-delivery-date">
                   Date <span className="text-destructive">*</span>
                 </Label>
-                <DatePickerInput value={deliveryDate} onChange={(selectedDate) => setDeliveryDate(selectedDate)} />
+                <DatePickerInput id="create-delivery-date" {...fieldErrorProps("create-delivery-date")} required value={deliveryDate} onChange={(date) => { createChanged.current = true; setDeliveryDate(date); }} />
+                {fieldError("create-delivery-date")}
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {DR_STOCK_DEDUCTION && <WarehouseSelect value={warehouseId} onChange={setWarehouseId} warehouses={warehouses} />}
+              {DR_STOCK_DEDUCTION && <WarehouseSelect value={warehouseId} onChange={(id) => { createChanged.current = true; setWarehouseId(id); }} warehouses={warehouses} />}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div id="create-reference" className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {isContractRelease ? <p className="text-sm text-muted-foreground">This delivery receipt is created from a contract. No Sales Order or TR Number is needed.</p> : <DeliveryReleaseReferenceField
                 mode={referenceMode}
                 onModeChange={(mode) => changeReferenceMode(mode)}
                 salesOrderId={salesOrderId}
-                onSalesOrderIdChange={(value) => void selectSalesOrder(value)}
+                onSalesOrderIdChange={(value) => void selectSalesOrder(value, false, undefined, lineItems)}
                 salesOrderOptions={salesOrderOptions}
                 trNo={trNo}
                 onTrNoChange={setTrNo}
                 selectedSalesOrderNo={salesOrderNumberById.get(salesOrderId)}
+                salesOrderNotes={prefillNotesFor(salesOrderId)}
                 noChargeReason={noChargeReason}
-                onNoChargeReasonChange={setNoChargeReason}
+                onNoChargeReasonChange={(reason) => { createChanged.current = true; setNoChargeReason(reason); }}
                 noChargeNote={noChargeNote}
                 onNoChargeNoteChange={setNoChargeNote}
-                disabled={printing || drafting}
+                disabled={creating || drafting || orderLoading}
               />}
               <div className="space-y-2">
-                <Label>PO NO.</Label>
+                <Label htmlFor="create-po">PO number</Label>
                 <Input
+                  id="create-po"
                   value={poNo}
                   disabled={!isContractRelease && referenceMode !== "TR_NUMBER" && referenceMode !== "NO_CHARGE"}
                   onChange={(e) => setPoNo(e.target.value)}
@@ -1747,16 +1821,18 @@ export default function DeliveryReleasePage() {
             </div>
 
             {/* Products Section - Create DR */}
+            {fieldError("create-reference")}
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2 justify-between items-center">
                 <Label className="text-base font-semibold">
                   Products / Consumables
                 </Label>
-                <Button size="sm" variant="outline" onClick={addLineItem}>
+                <Button id="create-add-item" {...fieldErrorProps("create-add-item")} size="sm" variant="outline" onClick={addLineItem}>
                   <Plus className="h-4 w-4 mr-1" /> Add Item
                 </Button>
               </div>
 
+              {fieldError("create-add-item")}
               {lineItems.length > 0 && (
                 <div className="hidden md:flex gap-2 items-center text-xs font-semibold text-muted-foreground px-1">
                   <div className="dr-description flex-1 min-w-0 md:min-w-[200px]">Item / Description</div>
@@ -1883,30 +1959,41 @@ export default function DeliveryReleasePage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>
-                  Prepared By <span className="text-destructive">*</span>
+                <Label htmlFor="create-prepared-by">
+                  Prepared by <span className="text-destructive">*</span>
                 </Label>
-                <Input value={preparedBy} readOnly placeholder="Full name" />
+                <Input id="create-prepared-by" value={preparedBy} readOnly aria-describedby={preparedByState === "ready" ? undefined : "preparer-lookup"} />
+                {preparedByState === "loading" && <p id="preparer-lookup" role="status" className="text-sm text-muted-foreground">Looking up your name...</p>}
+                {preparedByState === "error" && <div id="preparer-lookup" className="flex flex-wrap items-center gap-2 text-sm">
+                  <span role="alert">Could not load your name.</span>
+                  <Button variant="outline" size="sm" onClick={() => {
+                    setPreparedByState("loading");
+                    loadPreparedBy();
+                  }}>Retry lookup</Button>
+                </div>}
               </div>
               <div className="space-y-1.5 w-full">
-                <Label>
-                  Delivered By <span className="text-destructive">*</span>
+                <Label htmlFor="create-delivered-by">
+                  Delivered by <span className="text-destructive">*</span>
                 </Label>
                 <SearchableSelect
                   value={deliveredBy}
-                  onValueChange={setDeliveredBy}
+                  triggerProps={{ id: "create-delivered-by", "aria-label": "Delivered by", ...fieldErrorProps("create-delivered-by") }}
+                  onValueChange={(value) => { createChanged.current = true; setDeliveredBy(value); }}
                   options={driverOptions}
                   placeholder="Select Personnel"
                 />
+                {fieldError("create-delivered-by")}
               </div>
             </div>
 
             {forOptions.length > 0 && (
               <div className="space-y-2">
-                <Label>FOR (client)</Label>
+                <Label htmlFor="create-for-client">FOR (client)</Label>
                 <SearchableSelect
+                  triggerProps={{ id: "create-for-client" }}
                   value={effectiveForCompanyId || "__none__"}
-                  onValueChange={(v) => setForCompanyId(v === "__none__" ? "" : v)}
+                  onValueChange={(v) => { createChanged.current = true; setForCompanyId(v === "__none__" ? "" : v); }}
                   options={[{ value: "__none__", label: "None" }, ...forOptions]}
                   placeholder="Select client"
                 />
@@ -1914,8 +2001,8 @@ export default function DeliveryReleasePage() {
             )}
 
             <div className="space-y-2">
-              <Label>Comments / Special Instructions</Label>
-              <Textarea
+              <Label htmlFor="create-comments">Comments / special instructions</Label>
+              <Textarea id="create-comments"
                 rows={3}
                 value={comments}
                 onChange={(e) => setComments(e.target.value)}
@@ -1938,29 +2025,31 @@ export default function DeliveryReleasePage() {
                         <span>
                           Entitled: {c.entitledQty} {c.unit} / {c.frequency}
                         </span>
-                        <span>Released: {c.releasedThisPeriod}</span>
                       </div>
                     </div>
                   ))}
                 </CardContent>
               </Card>
             )}
-          </div>
+          </fieldset>
 
           <SkippedStockNotice check={createStock.check} warehouseName={warehouseName} productName={productNameOf} />
 
-          <DialogFooter>
+          {formError && !invalidField && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{formError}</p>}
+          {orderLoading && <p role="status" className="text-sm text-muted-foreground">Loading sales order items...</p>}
+          <p className="text-sm text-muted-foreground">{isContractRelease ? "A draft needs a customer." : "A draft needs a customer and reference."} Save and review issues the receipt or sends it for approval. You can print from the preview.</p>
+          <DialogFooter className="flex-col sm:flex-row">
             <Button
               variant="outline"
-              onClick={() => setModalOpen(false)}
-              disabled={drafting || printing}
+              onClick={() => requestEditorClose("create")}
+              disabled={drafting || creating || orderLoading}
             >
               Cancel
             </Button>
             <Button
               variant="outline"
               onClick={handleSaveDraft}
-              disabled={drafting || printing}
+              disabled={drafting || creating || orderLoading}
             >
               {drafting ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1968,15 +2057,13 @@ export default function DeliveryReleasePage() {
               Save Draft
             </Button>
             <Button
-              onClick={handleSaveAndPrint}
-              disabled={drafting || printing}
+              onClick={handleSaveAndReview}
+              disabled={drafting || creating || orderLoading || preparedByState !== "ready"}
             >
-              {printing ? (
+              {creating ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Printer className="mr-2 h-4 w-4" />
-              )}
-              Save &amp; Print Delivery Receipt
+              ) : null}
+              Save and review
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1985,6 +2072,7 @@ export default function DeliveryReleasePage() {
       <DeliveryReceiptPreviewModal
         key={drResult?.drNumber ?? "new-dr"}
         dr={drResult}
+        invoiceAction={drResult ? invoiceAction(drResult) : null}
         open={!!drResult}
         onOpenChange={(v) => {
           if (!v) setDrResult(null);
@@ -1994,7 +2082,7 @@ export default function DeliveryReleasePage() {
 
       <ConfirmDeleteDialog
         open={!!deleteTarget}
-        title="Delete Delivery Receipt"
+        title="Delete delivery receipt"
         description={`Are you sure you want to delete DR ${deleteTarget && deleteTarget.drNumber > 0 ? `#${deleteTarget.drNumber}` : "Draft"}? This action cannot be undone.`}
         onConfirm={handleDeleteConfirm}
         onClose={() => setDeleteTarget(null)}
@@ -2004,7 +2092,7 @@ export default function DeliveryReleasePage() {
       <Dialog
         open={!!editTarget}
         onOpenChange={(v) => {
-          if (!v) setEditTarget(null);
+          if (!v) requestEditorClose("edit");
         }}
       >
         <DialogContent
@@ -2019,28 +2107,30 @@ export default function DeliveryReleasePage() {
                 : `Edit Draft DR`}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-6">
+          <fieldset className="min-w-0 space-y-6" disabled={orderLoading || editSubmitting} onChangeCapture={() => { editChanged.current = true; }}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Customer</Label>
+                <Label htmlFor="edit-customer">Customer</Label>
                 <Input
+                  id="edit-customer"
                   value={editTarget?.companyName ?? ""}
                   readOnly
                   className="bg-muted"
                 />
               </div>
               <div className="space-y-2">
-                <Label>
+                <Label htmlFor="edit-delivery-date">
                   Date <span className="text-destructive">*</span>
                 </Label>
-                <DatePickerInput value={editDate} onChange={(selectedDate) => setEditDate(selectedDate)} />
+                <DatePickerInput id="edit-delivery-date" {...fieldErrorProps("edit-delivery-date")} required value={editDate} onChange={(date) => { editChanged.current = true; setEditDate(date); }} />
+                {fieldError("edit-delivery-date")}
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {drUsesStock(editTarget) && <WarehouseSelect
                 value={editWarehouseId}
-                onChange={setEditWarehouseId}
+                onChange={(id) => { editChanged.current = true; setEditWarehouseId(id); }}
                 warehouses={warehouses}
                 required={Boolean(editTarget && (editTarget.warehouseId || editTarget.drNumber <= 0))}
               />}
@@ -2051,20 +2141,22 @@ export default function DeliveryReleasePage() {
                 mode={editReferenceMode}
                 onModeChange={(mode) => changeReferenceMode(mode, true)}
                 salesOrderId={editSalesOrderId}
-                onSalesOrderIdChange={(value) => void selectSalesOrder(value, true)}
+                onSalesOrderIdChange={(value) => void selectSalesOrder(value, true, undefined, editLineItems)}
                 salesOrderOptions={salesOrderOptions}
                 trNo={editTrNo}
                 onTrNoChange={setEditTrNo}
                 selectedSalesOrderNo={salesOrderNumberById.get(editSalesOrderId)}
+                salesOrderNotes={prefillNotesFor(editSalesOrderId, editTarget?.drNumber)}
                 noChargeReason={editNoChargeReason}
-                onNoChargeReasonChange={setEditNoChargeReason}
+                onNoChargeReasonChange={(reason) => { editChanged.current = true; setEditNoChargeReason(reason); }}
                 noChargeNote={editNoChargeNote}
                 onNoChargeNoteChange={setEditNoChargeNote}
-                disabled={editSubmitting}
+                disabled={editSubmitting || orderLoading}
               />
               <div className="space-y-2">
-                <Label>PO NO.</Label>
+                <Label htmlFor="edit-po">PO number</Label>
                 <Input
+                  id="edit-po"
                   value={editPoNo}
                   disabled={editReferenceMode !== "TR_NUMBER" && editReferenceMode !== "NO_CHARGE"}
                   onChange={(e) => setEditPoNo(e.target.value)}
@@ -2209,30 +2301,33 @@ export default function DeliveryReleasePage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Prepared By</Label>
+                <Label htmlFor="edit-prepared-by">Prepared by</Label>
                 <Input
+                  id="edit-prepared-by"
                   value={editTarget?.preparedBy ?? ""}
                   readOnly
                   className="bg-muted"
                 />
               </div>
               <div className="space-y-1.5 w-full">
-                <Label>
-                  Delivered By <span className="text-destructive">*</span>
+                <Label htmlFor="edit-delivered-by">
+                  Delivered by <span className="text-destructive">*</span>
                 </Label>
                 <SearchableSelect
                   value={editDeliveredBy}
-                  onValueChange={setEditDeliveredBy}
+                  triggerProps={{ id: "edit-delivered-by", "aria-label": "Delivered by", ...fieldErrorProps("edit-delivered-by") }}
+                  onValueChange={(value) => { editChanged.current = true; setEditDeliveredBy(value); }}
                   options={driverOptions}
                   placeholder="Select Personnel"
                 />
+                {fieldError("edit-delivered-by")}
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>Status</Label>
-              <Select value={editStatus} onValueChange={setEditStatus}>
-                <SelectTrigger>
+              <Label htmlFor="edit-receipt-status">Status</Label>
+              <Select value={editStatus} onValueChange={(status) => { editChanged.current = true; setEditStatus(status); }}>
+                <SelectTrigger id="edit-receipt-status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -2249,10 +2344,11 @@ export default function DeliveryReleasePage() {
 
             {editForOptions.length > 0 && (
               <div className="space-y-2">
-                <Label>FOR (client)</Label>
+                <Label htmlFor="edit-for-client">FOR (client)</Label>
                 <SearchableSelect
+                  triggerProps={{ id: "edit-for-client" }}
                   value={editForCompanyId || "__none__"}
-                  onValueChange={(v) => setEditForCompanyId(v === "__none__" ? "" : v)}
+                  onValueChange={(v) => { editChanged.current = true; setEditForCompanyId(v === "__none__" ? "" : v); }}
                   options={[{ value: "__none__", label: "None" }, ...editForOptions]}
                   placeholder="Select client"
                 />
@@ -2260,31 +2356,77 @@ export default function DeliveryReleasePage() {
             )}
 
             <div className="space-y-2">
-              <Label>Comments / Special Instructions</Label>
-              <Textarea
+              <Label htmlFor="edit-comments">Comments / special instructions</Label>
+              <Textarea id="edit-comments"
                 rows={3}
                 value={editComments}
                 onChange={(e) => setEditComments(e.target.value)}
               />
             </div>
-          </div>
+          </fieldset>
 
           <SkippedStockNotice check={editStock.check} warehouseName={warehouseName} productName={productNameOf} />
 
-          <DialogFooter>
+          {formError && !invalidField && <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">{formError}</p>}
+          {orderLoading && <p role="status" className="text-sm text-muted-foreground">Loading sales order items...</p>}
+          <DialogFooter className="flex-col sm:flex-row">
             <Button
               variant="outline"
-              onClick={() => setEditTarget(null)}
+              onClick={() => requestEditorClose("edit")}
               disabled={editSubmitting}
             >
               Cancel
             </Button>
-            <Button onClick={handleEditSave} disabled={editSubmitting}>
+            <Button onClick={handleEditSave} disabled={editSubmitting || orderLoading}>
               {editSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
               Save Changes
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={closeEditor !== null} onOpenChange={(open) => { if (!open && !drafting && !editSubmitting) setCloseEditor(null); }}>
+        <DialogContent showCloseButton={!drafting && !editSubmitting}>
+          <DialogHeader>
+            <DialogTitle>Leave this receipt?</DialogTitle>
+            <DialogDescription>You have unsaved changes.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col sm:flex-row">
+            <Button disabled={drafting || editSubmitting} variant="outline" onClick={() => setCloseEditor(null)}>Keep editing</Button>
+            <Button disabled={drafting || editSubmitting} variant="outline" onClick={() => { if (closeEditor) finishClosingEditor(closeEditor); }}>Discard changes</Button>
+            {closeEditor === "create" && !orderLoading && selectedCompany && (referenceMode || isContractRelease) && <Button disabled={drafting} onClick={() => {
+              setCloseEditor(null);
+              void handleSaveDraft();
+            }}>Save draft</Button>}
+            {closeEditor === "edit" && editStatus === "draft" && !orderLoading && <Button disabled={editSubmitting} onClick={() => void handleEditSave()}>Save draft</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={stockApproval !== null} onOpenChange={(open) => { if (!open) answerApproval(false); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Send for stock approval?</DialogTitle>
+            <DialogDescription className="whitespace-pre-line">{stockApproval?.text.replace(/^Needs approval: uses safety stock\.\n\n/, "").replace(/ Continue\?$/, "")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col sm:flex-row">
+            <Button variant="outline" onClick={() => answerApproval(false)}>Keep editing</Button>
+            <Button onClick={() => answerApproval(true)}>Send for approval</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={orderReplacement !== null} onOpenChange={(open) => { if (!open) setOrderReplacement(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Use sales order {orderReplacement?.number}?</DialogTitle>
+            <DialogDescription>Matching items keep their edits. Items outside the order’s remaining lines will be removed from this receipt.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col sm:flex-row">
+            <Button variant="outline" onClick={() => setOrderReplacement(null)}>Keep current items</Button>
+            <Button onClick={() => { orderReplacement?.apply(); setOrderReplacement(null); }}>Use sales order</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2298,6 +2440,7 @@ export default function DeliveryReleasePage() {
       <DeliveryReceiptPreviewModal
         key={viewDr?.drNumber ?? "view-dr"}
         dr={viewDr}
+        invoiceAction={viewDr ? invoiceAction(viewDr) : null}
         open={!!viewDr}
         onOpenChange={(v) => {
           if (!v) setViewDr(null);
@@ -2411,20 +2554,7 @@ export default function DeliveryReleasePage() {
                 >
                   Close
                 </Button>
-                {!isNoChargeDelivery(viewItemsTarget) && <Button
-                  size="sm"
-                  onClick={() =>
-                    handleCreateSR(
-                      viewItemsTarget.drNumber,
-                      viewItemsTarget.companyName,
-                    )
-                  }
-                  disabled={viewItemsTarget.drNumber <= 0}
-                  title="Create a Service Invoice for this DR"
-                >
-                  <FileText className="mr-1.5 h-4 w-4" />
-                  Create SR
-                </Button>}
+                {invoiceAction(viewItemsTarget)}
               </DialogFooter>
             </div>
           )}

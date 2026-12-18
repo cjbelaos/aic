@@ -6,12 +6,16 @@ import {
 } from "@/lib/auth/session";
 import { toPublicUser } from "@/lib/userSheets";
 import type { CreateUserInput } from "@/types/user";
+import { withSharedReads } from "@/lib/googleSheets";
 
 function parseNumericId(value: unknown, fallback: number): number {
   if (value === undefined || value === null || value === "") return fallback;
   const num = Number(value);
   return isNaN(num) ? fallback : num;
 }
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const session = await requireAuthenticatedSession();
@@ -33,7 +37,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(toPublicUser(user), { status: 200 });
     }
 
-    const users = await getUsers();
+    const users = await withSharedReads(() => getUsers());
 
     if (userIdQuery) {
       const user = users.find(

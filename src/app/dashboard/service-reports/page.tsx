@@ -96,7 +96,7 @@ export default function ServiceReportsPage() {
         return <div className="flex items-center gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={(event) => { event.stopPropagation(); router.push(`/dashboard/service-reports/${report.serviceReportId}`); }} title="View Service Report"><Eye className="h-4 w-4" /></Button>
           {report.status === "DRAFT" ? <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={(event) => { event.stopPropagation(); router.push(`/dashboard/service-reports/${report.serviceReportId}/edit`); }} title="Edit draft"><Pencil className="h-4 w-4" /></Button> : null}
-          {report.pdfGenerationStatus === "READY" && report.pdfDriveFileId ? <Button variant="ghost" size="icon" className="h-8 w-8 text-blue-600 hover:text-blue-800" onClick={(event) => { event.stopPropagation(); window.open(finalPdfUrl(report.serviceReportId), "_blank", "noopener,noreferrer"); }} title="Open final PDF"><ExternalLink className="h-4 w-4" /></Button> : null}
+          {report.pdfGenerationStatus === "READY" && report.pdfDriveFileId ? <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:text-primary" onClick={(event) => { event.stopPropagation(); window.open(finalPdfUrl(report.serviceReportId), "_blank", "noopener,noreferrer"); }} title="Open final PDF"><ExternalLink className="h-4 w-4" /></Button> : null}
         </div>;
       },
     },

@@ -37,6 +37,9 @@ export interface ProformaInvoice {
   createdBy: string;
   updatedAt: string;
   updatedBy: string;
+  /** Display names added by the list API; never stored. */
+  createdByName?: string;
+  updatedByName?: string;
 }
 export interface ProformaInput {
   issue?: boolean;

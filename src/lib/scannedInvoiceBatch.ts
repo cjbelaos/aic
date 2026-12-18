@@ -133,6 +133,8 @@ export interface BatchInvoiceInfo {
   detail: string;
   status: string;
   hasScan: boolean;
+  /** Current scan link. When set (even to ""), uploads send it so a scan added since the list loaded is not overwritten. */
+  scanLink?: string;
 }
 
 export function rowStatus(

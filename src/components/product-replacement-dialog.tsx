@@ -60,7 +60,7 @@ function UsageGroups({ usages, showReason }: { usages: ProductUsage[]; showReaso
             {list.map((usage, index) => (
               <li key={`${usage.documentId}-${usage.lineLabel}-${index}`}>
                 {usage.documentNo}{usage.partyName ? ` · ${usage.partyName}` : ""}{usage.lineLabel && type !== "customerPrice" ? ` · ${usage.lineLabel}` : ""}
-                {showReason && usage.reason ? <span className="text-amber-700 dark:text-amber-400"> — {usage.reason}</span> : null}
+                {showReason && usage.reason ? <span className="text-warning"> — {usage.reason}</span> : null}
               </li>
             ))}
           </ul>

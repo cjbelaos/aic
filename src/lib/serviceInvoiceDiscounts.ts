@@ -8,13 +8,14 @@ export interface InvoiceDiscountData {
   discountAmount: number;
   itemDiscounts: Array<{ includedInPackage?: boolean; salesOrderItemId?: string; discountSettings?: DiscountSettings; discountAmount: number }>;
 }
-export function invoiceTotals(invoice: { items: readonly ServiceInvoiceItem[]; discountAmount?: number; invoiceKind?: "service" | "sales" }) {
+export function invoiceTotals(invoice: { items: readonly ServiceInvoiceItem[]; discountAmount?: number; invoiceKind?: "service" | "sales"; withholdingApplied?: boolean }) {
   const subtotal = roundCurrency(invoice.items.reduce((sum, item) => sum + (item.includedInPackage ? 0 : item.quantity * item.unitPrice), 0));
   const discount = invoice.discountAmount ?? invoice.items.reduce((sum, item) => sum + (item.includedInPackage ? 0 : item.discountAmount ?? 0), 0);
   const grandTotal = roundCurrency(subtotal - discount);
   const vat = roundCurrency(grandTotal * 12 / 112);
   const amountNetOfVat = roundCurrency(grandTotal - vat);
-  const lessWithholdingTax = roundCurrency(amountNetOfVat * (invoice.invoiceKind === "sales" ? 0.01 : 0.02));
+  // Optional per invoice. Invoices saved before the option existed carry no flag and keep withholding.
+  const lessWithholdingTax = invoice.withholdingApplied === false ? 0 : roundCurrency(amountNetOfVat * (invoice.invoiceKind === "sales" ? 0.01 : 0.02));
   return { subtotal, discount, grandTotal, vat, vatableAmount: amountNetOfVat,
     vatableSales: amountNetOfVat, zeroRatedSales: "", vatExemptSales: "",
     totalSalesVatInclusive: grandTotal, lessVat: vat, amountNetOfVat,

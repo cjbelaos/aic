@@ -136,7 +136,7 @@ export function PurchaseOrderForm({
   return (
     <>
       <style>{PO_FORM_STYLES}</style>
-      <div className="po-container">
+      <div className="po-container print-scale">
         {/* Header */}
         <table className="po-header-table">
           <tbody>

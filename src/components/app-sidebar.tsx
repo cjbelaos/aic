@@ -276,7 +276,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
         { href: "/dashboard/customer-contracts", label: "Customer Contracts", icon: FileSignature },
     ] },
     { label: "Sales & Collections", items: [
-        { href: "/dashboard/delivery-releases", label: "Delivery Release", icon: Truck },
+        { href: "/dashboard/delivery-releases", label: "Delivery Receipts", icon: Truck },
         { href: "/dashboard/service-invoices", label: "Service Invoices", icon: Receipt },
         { href: "/dashboard/sales-invoices", label: "Sales Invoices", icon: Receipt },
         { href: "/dashboard/proforma-invoices", label: "Proforma Invoices", icon: FileText },
@@ -321,7 +321,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
   }
 
   const iconRail = !isMobile && state === "collapsed";
-  const activeStyle = "data-[active=true]:border-s data-[active=true]:border-sidebar-primary data-[active=true]:bg-sidebar-primary/15";
+  const activeStyle = "data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground";
 
   return (
     <Sidebar collapsible="icon">
@@ -332,7 +332,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
           className="flex h-full items-center gap-2 px-3 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
         >
           <Image src="/logo.png" alt="" width={28} height={28} className="shrink-0 object-contain" />
-          <span className="text-base font-bold tracking-tight group-data-[collapsible=icon]:hidden">AIC</span>
+          <span className="text-base font-bold tracking-tight text-primary group-data-[collapsible=icon]:hidden">AIC</span>
         </Link>
       </SidebarHeader>
 

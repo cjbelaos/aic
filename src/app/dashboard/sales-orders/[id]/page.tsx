@@ -100,7 +100,7 @@ function DetailInner({ orderId }: { orderId: string }) {
           <Button asChild variant="outline"><Link href="/dashboard/sales-orders"><ArrowLeft className="mr-2 h-4 w-4" />Back to List</Link></Button>
         </div>
       </div>
-      {notice ? <p role="status" className="text-sm text-emerald-600">{notice}</p> : null}
+      {notice ? <p role="status" className="text-sm text-success">{notice}</p> : null}
       {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-destructive">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
         {order.orderStatus === "DRAFT" ? <ActionButton label="Confirm Order" icon={<CheckCircle2 />} busy={busy} onRun={() => run("Confirm", async () => showRecommenderNotice((await salesOrderService.confirm(orderId, version)).notice))} /> : null}
@@ -110,7 +110,7 @@ function DetailInner({ orderId }: { orderId: string }) {
         {open && !fulfilled ? <ActionButton label="Cancel Remaining" icon={<XCircle />} variant="destructive" busy={busy} onRun={() => run("Cancel", () => cancelWith(orderId, version))} /> : null}
         {order.orderStatus === "CONFIRMED" ? <ActionButton label="Close Order" icon={<CheckCircle2 />} variant={readyToClose ? "default" : "outline"} busy={busy} onRun={() => run("Close", () => salesOrderService.close(orderId, version, readyToClose ? "Delivered and fully invoiced" : "Administrative close"))} /> : null}
       </div>
-      {readyToClose ? <p role="status" className="rounded-md border border-emerald-600/40 bg-emerald-600/10 p-3 text-sm">Delivered and fully invoiced. This order is ready to close.</p> : null}
+      {readyToClose ? <p role="status" className="rounded-md border border-success/40 bg-success/10 p-3 text-sm">Delivered and fully invoiced. This order is ready to close.</p> : null}
       <Card className="gap-3">
         <CardHeader><CardTitle>Overview</CardTitle></CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-2 text-sm">

@@ -152,7 +152,7 @@ export default function NewServiceReportPage() {
                 </div>
               ) : (
                 <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="md:col-span-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                  <div className="md:col-span-2 rounded-md border border-warning/40 bg-tint-amber p-3 text-sm">
                     <p className="font-medium">Creating without a Service Invoice</p>
                     <p className="mt-1 text-muted-foreground">Use this only for emergency, warranty, no-charge, or other exceptional service. The reason is recorded in the report history.</p>
                     <Button type="button" variant="link" className="mt-2 h-auto px-0 text-xs" onClick={() => { setCreateWithoutInvoice(false); setError(""); }}>
@@ -170,7 +170,7 @@ export default function NewServiceReportPage() {
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="standalone-reason">Why is there no Service Invoice? <span className="text-destructive">*</span></Label>
-                    <Select value={standaloneReason} onValueChange={(selected) => { setStandaloneReason(selected); setError(""); }}><SelectTrigger id="standalone-reason" className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"><SelectValue /></SelectTrigger><SelectContent>
+                    <Select value={standaloneReason} onValueChange={(selected) => { setStandaloneReason(selected); setError(""); }}><SelectTrigger id="standalone-reason" className="flex h-9 md:h-8 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"><SelectValue /></SelectTrigger><SelectContent>
                       <SelectItem value="">Select a reason</SelectItem>
                       <SelectItem value="EMERGENCY_REPAIR">Emergency repair</SelectItem>
                       <SelectItem value="WARRANTY_SERVICE">Warranty service</SelectItem>

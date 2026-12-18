@@ -86,16 +86,16 @@ const EDITABLE_STATUSES = ["SAVED", "REQUESTED_FOR_CHANGE"];
 function statusBadgeClass(status: string): string {
   switch ((status || "").toUpperCase()) {
     case "APPROVED":
-      return "bg-green-100 text-green-800";
+      return "bg-tint-green text-tint-green-foreground";
     case "REQUESTED_FOR_CHANGE":
-      return "bg-amber-100 text-amber-800";
+      return "bg-tint-amber text-warning";
     case "SUBMITTED":
     case "SENT":
-      return "bg-blue-100 text-blue-800";
+      return "bg-tint-blue text-primary";
     case "DRAFT":
     case "SAVED":
     default:
-      return "bg-gray-100 text-gray-800";
+      return "bg-muted text-foreground";
   }
 }
 
@@ -141,9 +141,9 @@ function FieldWithGuide({
               <DialogTrigger asChild>
                 <button
                   type="button"
-                  className="flex items-center gap-0.5 text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 transition-colors"
+                  className="flex items-center gap-0.5 text-sm font-medium text-primary hover:text-primary dark:text-primary transition-colors"
                 >
-                  <QuestionIcon className="h-3.5 w-3.5 text-blue-500" />
+                  <QuestionIcon className="h-3.5 w-3.5 text-primary" />
                   <span>Where to find?</span>
                 </button>
               </DialogTrigger>
@@ -169,7 +169,7 @@ function FieldWithGuide({
                       const target = e.currentTarget;
                       target.style.display = "none";
                       if (target.parentElement) {
-                        target.parentElement.innerHTML = `<div class="p-8 text-center text-xs text-muted-foreground font-mono">Image snippet placeholder:<br/><span class="text-blue-600">${guideImagePath}</span><br/><br/>(Upload cropped snippet image to public/guides/ folder)</div>`;
+                        target.parentElement.innerHTML = `<div class="p-8 text-center text-xs text-muted-foreground font-mono">Image snippet placeholder:<br/><span class="text-primary">${guideImagePath}</span><br/><br/>(Upload cropped snippet image to public/guides/ folder)</div>`;
                       }
                     }}
                   />
@@ -180,7 +180,7 @@ function FieldWithGuide({
         </div>
 
         {subLabel && (
-          <span className="text-[10px] text-muted-foreground font-normal">
+          <span className="text-xs text-muted-foreground font-normal">
             {subLabel}
           </span>
         )}
@@ -1058,7 +1058,7 @@ export function LiquidationForm({
     return (
       <Card className="mx-auto max-w-2xl">
         <CardContent className="flex flex-col items-center gap-4 px-5 py-12 text-center">
-          <CheckCircle2 className="h-16 w-16 text-green-500" />
+          <CheckCircle2 className="h-16 w-16 text-success" />
           <CardTitle className="text-2xl">Liquidation Submitted!</CardTitle>
           <p className="text-muted-foreground">
             Your expense liquidation was successfully recorded.
@@ -1093,7 +1093,7 @@ export function LiquidationForm({
   return (
     <div className="min-w-0 max-w-full space-y-4">
       {editingLiquidation?.status.toUpperCase() === "REQUESTED_FOR_CHANGE" && editingLiquidation.approvalComment && (
-        <div role="status" className="break-words rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <div role="status" className="break-words rounded-xl border border-warning/40 bg-tint-amber p-3 text-sm text-warning">
           <p className="font-semibold">Change requested by the approver</p>
           <p>{editingLiquidation.approvalComment}</p>
         </div>
@@ -1157,7 +1157,7 @@ export function LiquidationForm({
                   </div>
                 ) : (
                   <Select value={controlNo} onValueChange={setControlNo}>
-                    <SelectTrigger className="h-11 text-base">
+                    <SelectTrigger className="h-11 md:h-11 text-base">
                       <SelectValue placeholder="Select FTI control no." />
                     </SelectTrigger>
                     <SelectContent>
@@ -1288,7 +1288,7 @@ export function LiquidationForm({
               onValueChange={setDraftCategory}
               disabled={loadingCategories}
             >
-              <SelectTrigger className="h-11 text-base">
+              <SelectTrigger className="h-11 md:h-11 text-base">
                 <SelectValue
                   placeholder={
                     loadingCategories
@@ -1353,7 +1353,7 @@ export function LiquidationForm({
                 disabled
                 readOnly
                 placeholder="0.00"
-                className="h-11 text-base bg-muted text-muted-foreground"
+                className="h-11 md:h-11 text-base bg-muted text-muted-foreground"
               />
             </div>
             <div className="space-y-1.5">
@@ -1364,7 +1364,7 @@ export function LiquidationForm({
                 disabled
                 readOnly
                 placeholder="0.00"
-                className="h-11 text-base bg-muted text-muted-foreground"
+                className="h-11 md:h-11 text-base bg-muted text-muted-foreground"
               />
             </div>
             <FieldWithGuide
@@ -1394,7 +1394,7 @@ export function LiquidationForm({
                   variant={draftVatChoice === value ? "default" : "outline"}
                   size="sm"
                   aria-pressed={draftVatChoice === value}
-                  className={draftVatChoice === value ? "bg-blue-600 hover:bg-blue-700 text-white" : ""}
+                  className={draftVatChoice === value ? "bg-primary hover:bg-primary/90 text-primary-foreground" : ""}
                   onClick={() => {
                     setDraftVatChoice(value);
                     if (value === "VAT") {
@@ -1417,7 +1417,7 @@ export function LiquidationForm({
                 Why is this Non-VAT? <span className="text-destructive">*</span>
               </Label>
               <Select value={draftReasonChoice} onValueChange={setDraftReasonChoice}>
-                <SelectTrigger id="non-vat-reason" className="h-11 w-full text-base">
+                <SelectTrigger id="non-vat-reason" className="h-11 md:h-11 w-full text-base">
                   <SelectValue placeholder="Select a reason" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1449,7 +1449,7 @@ export function LiquidationForm({
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Document References
                 </Label>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   {draftApplyVat
                     ? "At least one document reference is required because VAT is applied."
                     : "Enter the number on your receipt, or tick that it has none."}
@@ -1462,7 +1462,7 @@ export function LiquidationForm({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      className="flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                      className="flex items-center gap-1 text-sm font-medium text-primary hover:text-primary dark:text-primary"
                     >
                       <HelpCircle className="h-3.5 w-3.5" />
                       <span>Reference Guide</span>
@@ -1494,7 +1494,7 @@ export function LiquidationForm({
                       <strong>Check / CV:</strong> Payment Voucher & Check
                       details
                     </p>
-                    <p className="pt-1 text-amber-600 font-medium">
+                    <p className="pt-1 text-warning font-medium">
                       <strong>Ref No:</strong> Use ONLY if none of the above
                       apply (e.g. Waybill, Statement of Account).
                     </p>
@@ -1643,7 +1643,7 @@ export function LiquidationForm({
               <Button
                 type="button"
                 size="lg"
-                className="h-12 flex-1 text-base"
+                className="h-12 md:h-12 flex-1 text-base"
                 onClick={() => cameraInputRef.current?.click()}
                 disabled={uploading}
               >
@@ -1654,7 +1654,7 @@ export function LiquidationForm({
                 type="button"
                 variant="outline"
                 size="lg"
-                className="h-12 flex-1 text-base"
+                className="h-12 md:h-12 flex-1 text-base"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
               >
@@ -1684,7 +1684,7 @@ export function LiquidationForm({
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-10"
+                    className="h-10 md:h-10"
                     onClick={() => cameraInputRef.current?.click()}
                   >
                     <Camera className="mr-1 h-4 w-4" />
@@ -1693,7 +1693,7 @@ export function LiquidationForm({
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-10 text-destructive"
+                    className="h-10 md:h-10 text-destructive"
                     onClick={handleRemoveReceipt}
                   >
                     <X className="mr-1 h-4 w-4" />
@@ -1707,7 +1707,7 @@ export function LiquidationForm({
           <Button
             type="button"
             size="lg"
-            className="h-12 w-full text-base"
+            className="h-12 md:h-12 w-full text-base"
             onClick={handleAddOrUpdateItem}
             disabled={uploading || isLocked}
           >
@@ -1862,7 +1862,7 @@ export function LiquidationForm({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="h-9 w-9"
+                                className="h-9 md:h-8 w-9"
                                 aria-label="Edit item"
                                 onClick={() => handleEditItem(originalIndex)}
                                 disabled={isLocked || uploading}
@@ -1873,7 +1873,7 @@ export function LiquidationForm({
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="h-9 w-9 text-destructive"
+                                className="h-9 md:h-8 w-9 text-destructive"
                                 aria-label="Delete item"
                                 onClick={() => setDeleteItemIndex(originalIndex)}
                                 disabled={isLocked || uploading}
@@ -1944,7 +1944,7 @@ export function LiquidationForm({
                     <span className="font-semibold">
                       {settlement.label}
                       {settlement.hint && (
-                        <span className="block text-[10px] font-normal text-muted-foreground">
+                        <span className="block text-xs font-normal text-muted-foreground">
                           {settlement.hint}
                         </span>
                       )}
@@ -2002,7 +2002,7 @@ export function LiquidationForm({
         : "sticky bottom-0 z-10 -mx-1 border-t bg-background/95 px-3 py-3 backdrop-blur"}>
         <div className={isEditing ? "flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between" : "flex items-center justify-between gap-3"}>
           <div className="shrink-0">
-            <p className="text-[10px] text-muted-foreground">Total Amount</p>
+            <p className="text-xs text-muted-foreground">Total Amount</p>
             <p className="text-lg font-bold leading-tight">
               {formatCurrency(totalAmount)}
             </p>

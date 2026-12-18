@@ -33,6 +33,44 @@ export async function trashReplacedScan(
   }
 }
 
+/** Drive `appProperties` key naming the record a scan was uploaded for. */
+export const SERVICE_INVOICE_SCAN_KEY = "serviceInvoiceScan";
+// Sales and Service Invoices number independently, so each kind has its own key.
+export const SALES_INVOICE_SCAN_KEY = "salesInvoiceScan";
+export const DELIVERY_RECEIPT_SCAN_KEY = "deliveryReceiptScan";
+
+/**
+ * Trashes earlier uploads for the same record that are still in Drive, such as one that
+ * was stored but never saved on the record. Only files tagged by the app qualify, and
+ * only older ones, so two uploads running at once cannot trash each other's file.
+ */
+export async function trashLeftoverScans(
+  drive: drive_v3.Drive,
+  key: string,
+  value: string,
+  keep: { id: string; createdTime: string },
+): Promise<string | undefined> {
+  // Staging keeps earlier files as they are: they may be live copies of imported records.
+  if (process.env.DATA_BACKEND === "postgres") return undefined;
+  try {
+    const escaped = value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    const found = await drive.files.list({
+      q: `appProperties has { key='${key}' and value='${escaped}' } and trashed = false`,
+      fields: "files(id,createdTime)",
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    for (const file of found.data.files ?? []) {
+      if (!file.id || file.id === keep.id || !(String(file.createdTime) < keep.createdTime)) continue;
+      await drive.files.update({ fileId: file.id, requestBody: { trashed: true }, supportsAllDrives: true });
+    }
+    return undefined;
+  } catch (error) {
+    console.warn("Could not trash leftover scans:", error);
+    return "Scan saved, but an earlier upload for it may still be in Drive.";
+  }
+}
+
 export function noDateWarning(label: string): string {
   return `Scan saved, but the ${label} has no date, so its file is named with today's date.`;
 }

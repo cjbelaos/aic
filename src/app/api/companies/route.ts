@@ -9,13 +9,17 @@ import { addCompanyContact } from "@/lib/companyContactSheets";
 import { provisionLocationFromCompany } from "@/lib/locationAddressSheets";
 import { CreateCompanyPayload } from "@/types/company";
 import { CreateCompanyContactPayload } from "@/types/companyContact";
+import { withSharedReads } from "@/lib/googleSheets";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET() {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
 
   try {
-    const companies = await getCompanies();
+    const companies = await withSharedReads(() => getCompanies());
     return NextResponse.json(companies, { status: 200 });
   } catch (error) {
     const message =
@@ -34,7 +38,7 @@ export async function POST(request: Request) {
     };
     const { contacts, ...companyPayload } = body;
 
-    const created = await addCompany(companyPayload);
+    const created = await addCompany(companyPayload, session.userId);
 
     // Create contacts if provided, linking them to the new companyId
     if (contacts && contacts.length > 0) {

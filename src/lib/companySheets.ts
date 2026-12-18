@@ -4,7 +4,7 @@ import { txQuery, pgErrorCode } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { upsertSheetRows } from "@/lib/db/sheetWrites";
 import { deleteMasterRecord, writeMasterData } from "@/lib/masterDataTransaction";
-import { col, ref, sheetRows } from "@/lib/db/sheetRows";
+import { col, iso, ref, sheetRows } from "@/lib/db/sheetRows";
 import {
   Company,
   CompanyType,
@@ -13,8 +13,8 @@ import {
 } from "@/types/company";
 
 const COMPANIES_SHEET = "Companies";
-const COMPANY_HEADERS = ["CompanyId", "CompanyType", "CompanyName", "TIN", "Address", "Latitude", "Longitude", "Status", "BillingCompanyId"];
-const COMPANIES_RANGE = `${COMPANIES_SHEET}!A2:I`; // A:companyId, B:companyType, C:companyName, D:tin, E:address, F:latitude, G:longitude, H:status
+const COMPANY_HEADERS = ["CompanyId", "CompanyType", "CompanyName", "TIN", "Address", "Latitude", "Longitude", "Status", "BillingCompanyId", "CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"];
+const COMPANIES_RANGE = `${COMPANIES_SHEET}!A2:M`; // A:companyId, B:companyType, C:companyName, D:tin, E:address, F:latitude, G:longitude, H:status, I:billingCompanyId, J:createdBy, K:createdAt, L:updatedBy, M:updatedAt
 
 function getRowFromId(id: string): number {
   const rowStr = id.replace("comp_", "");
@@ -56,7 +56,7 @@ function generateCompanyId(rows: unknown[][]): string {
 }
 
 // Companies!A:I in PostgreSQL (aic.companies), for DATA_BACKEND=postgres.
-const COMPANY_COLUMNS = [...["company_id", "company_type", "company_name", "tin", "address", "latitude", "longitude", "status"].map(col), ref("billing_company_id", "BillingCompanyId")];
+const COMPANY_COLUMNS = [...["company_id", "company_type", "company_name", "tin", "address", "latitude", "longitude", "status"].map(col), ref("billing_company_id", "BillingCompanyId"), col("created_by"), iso("created_at"), col("updated_by"), iso("updated_at")];
 
 export async function getCompanies(): Promise<Company[]> {
   try {
@@ -87,6 +87,10 @@ export async function getCompanies(): Promise<Company[]> {
             longitude: row[6] ? parseFloat(row[6]) : undefined,
             status: parseStatus(row[7]),
             billingCompanyId: String(row[8] || "").trim() || undefined,
+            createdBy: String(row[9] || "").trim() || undefined,
+            createdAt: String(row[10] || "").trim() || undefined,
+            updatedBy: String(row[11] || "").trim() || undefined,
+            updatedAt: String(row[12] || "").trim() || undefined,
           };
         })
         // Hide stale/blank rows (e.g. leftover rows containing only an ID and no
@@ -134,8 +138,9 @@ async function savedCompany(companyId: string): Promise<Company> {
   return company;
 }
 
-async function addPostgresCompany(payload: CreateCompanyPayload): Promise<Company> {
+async function addPostgresCompany(payload: CreateCompanyPayload, actor: string): Promise<Company> {
   return writeMasterData(COMPANIES_SHEET, async () => {
+    const now = new Date().toISOString();
     await validateBillingCompany(payload.billingCompanyId, payload.companyId);
     const rows = await sheetRowsForRange(COMPANIES_RANGE);
     const name = (payload.companyName || "").trim();
@@ -148,7 +153,7 @@ async function addPostgresCompany(payload: CreateCompanyPayload): Promise<Compan
         payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[5] || "",
         payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[6] || "",
         payload.status === "active" ? "Active" : existing[7] || "Active",
-        payload.billingCompanyId ?? existing[8] ?? ""];
+        payload.billingCompanyId ?? existing[8] ?? "", existing[9] || "", existing[10] || "", actor, now];
       await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
       return savedCompany(existing[0]);
     }
@@ -161,14 +166,15 @@ async function addPostgresCompany(payload: CreateCompanyPayload): Promise<Compan
     const values = [companyId, payload.companyType || "Supplier", name.toUpperCase(), payload.tin || "",
       (payload.address || "").trim().toUpperCase(), payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : "",
       payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : "",
-      payload.status === "active" ? "Active" : "Inactive", payload.billingCompanyId || ""];
+      payload.status === "active" ? "Active" : "Inactive", payload.billingCompanyId || "", actor, now, actor, now];
     await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
     return savedCompany(companyId);
   });
 }
 
-async function updatePostgresCompany(payload: UpdateCompanyPayload): Promise<Company> {
+async function updatePostgresCompany(payload: UpdateCompanyPayload, actor: string): Promise<Company> {
   return writeMasterData(COMPANIES_SHEET, async () => {
+    const now = new Date().toISOString();
     const rows = await sheetRowsForRange(COMPANIES_RANGE);
     const rowNumber = getRowFromId(payload.id);
     const existing = rows[rowNumber - 2];
@@ -186,21 +192,32 @@ async function updatePostgresCompany(payload: UpdateCompanyPayload): Promise<Com
       payload.latitude !== undefined && !isNaN(payload.latitude) ? String(payload.latitude) : existing[5] || "",
       payload.longitude !== undefined && !isNaN(payload.longitude) ? String(payload.longitude) : existing[6] || "",
       payload.status !== undefined ? (payload.status === "active" ? "Active" : "Inactive") : existing[7] || "Active",
-      payload.billingCompanyId ?? existing[8] ?? ""];
+      payload.billingCompanyId ?? existing[8] ?? "", existing[9] || "", existing[10] || "", actor, now];
     await upsertSheetRows(COMPANIES_SHEET, COMPANY_HEADERS, [values]);
     return savedCompany(existing[0]);
   });
 }
 
+async function ensureAuditColumns(sheets: Awaited<ReturnType<typeof getSheetsClient>>, spreadsheetId: string) {
+  const header = await sheets.spreadsheets.values.get({ spreadsheetId, range: "Companies!J1:M1" });
+  const current = (header.data.values?.[0] || []).map(v => String(v || ""));
+  const wanted = ["CreatedBy", "CreatedAt", "UpdatedBy", "UpdatedAt"];
+  if (current.some((v, i) => v && v !== wanted[i])) throw new Error("Companies columns J:M are already in use.");
+  if (current.length < wanted.length || current.some(v => !v)) await sheets.spreadsheets.values.update({ spreadsheetId, range: "Companies!J1:M1", valueInputOption: "RAW", requestBody: { values: [wanted] } });
+}
+
 export async function addCompany(
   payload: CreateCompanyPayload,
+  actor: string,
 ): Promise<Company> {
-  if (isPostgresBackend()) return addPostgresCompany(payload);
+  if (isPostgresBackend()) return addPostgresCompany(payload, actor);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
     await validateBillingCompany(payload.billingCompanyId, payload.companyId);
     await ensureBillingColumn(sheets, spreadsheetId);
+    await ensureAuditColumns(sheets, spreadsheetId);
+    const now = new Date().toISOString();
 
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -231,7 +248,7 @@ export async function addCompany(
         existingType === payload.companyType ? existingType : "Both";
 
       const rowNumber = matchIndex + 2; // +2 because row 1 is header
-      const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:I${rowNumber}`;
+      const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:M${rowNumber}`;
       const updatedValues = [
         existingRow[0] || "", // keep existing CompanyId
         mergedType,
@@ -245,8 +262,11 @@ export async function addCompany(
           ? String(payload.longitude)
           : existingRow[6] || "",
         payload.status === "active" ? "Active" : existingRow[7] || "Active",
-      payload.billingCompanyId ?? existingRow[8] ?? "",
         payload.billingCompanyId ?? existingRow[8] ?? "",
+        existingRow[9] || "",
+        existingRow[10] || "",
+        actor,
+        now,
       ];
 
       await sheets.spreadsheets.values.update({
@@ -272,6 +292,10 @@ export async function addCompany(
           : undefined,
         status: parseStatus(updatedValues[7]),
         billingCompanyId: updatedValues[8] || undefined,
+        createdBy: updatedValues[9] || undefined,
+        createdAt: updatedValues[10] || undefined,
+        updatedBy: actor,
+        updatedAt: now,
       };
     }
 
@@ -296,6 +320,10 @@ export async function addCompany(
         : "",
       payload.status === "active" ? "Active" : "Inactive",
       payload.billingCompanyId || "",
+      actor,
+      now,
+      actor,
+      now,
     ];
 
     await sheets.spreadsheets.values.append({
@@ -319,6 +347,10 @@ export async function addCompany(
       longitude: payload.longitude,
       status: payload.status,
       billingCompanyId: payload.billingCompanyId,
+      createdBy: actor,
+      createdAt: now,
+      updatedBy: actor,
+      updatedAt: now,
     };
   } catch (error) {
     console.error(`Failed to create company row in Google Sheets:`, error);
@@ -328,16 +360,19 @@ export async function addCompany(
 
 export async function updateCompanyInSheets(
   payload: UpdateCompanyPayload,
+  actor: string,
 ): Promise<Company> {
-  if (isPostgresBackend()) return updatePostgresCompany(payload);
+  if (isPostgresBackend()) return updatePostgresCompany(payload, actor);
   try {
     const sheets = await getSheetsClient();
     const spreadsheetId = await getDatabaseSpreadsheetId();
     await validateBillingCompany(payload.billingCompanyId, payload.companyId);
     await ensureBillingColumn(sheets, spreadsheetId);
+    await ensureAuditColumns(sheets, spreadsheetId);
+    const now = new Date().toISOString();
 
     const rowNumber = getRowFromId(payload.id);
-    const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:I${rowNumber}`;
+    const updateRange = `${COMPANIES_SHEET}!A${rowNumber}:M${rowNumber}`;
 
     const currentDataResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -402,6 +437,10 @@ export async function updateCompanyInSheets(
           : "Inactive"
         : existingRow[7] || "Active",
       payload.billingCompanyId ?? existingRow[8] ?? "",
+      existingRow[9] || "",
+      existingRow[10] || "",
+      actor,
+      now,
     ];
 
     await sheets.spreadsheets.values.update({
@@ -426,7 +465,11 @@ export async function updateCompanyInSheets(
         ? parseFloat(updatedValues[6])
         : undefined,
       status: parseStatus(updatedValues[7]),
-        billingCompanyId: updatedValues[8] || undefined,
+      billingCompanyId: updatedValues[8] || undefined,
+      createdBy: updatedValues[9] || undefined,
+      createdAt: updatedValues[10] || undefined,
+      updatedBy: actor,
+      updatedAt: now,
     };
   } catch (error) {
     console.error(

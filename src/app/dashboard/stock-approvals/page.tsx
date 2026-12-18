@@ -113,7 +113,7 @@ export default function StockApprovalsPage() {
                     {line.productName} × {line.requested}
                     {item.kind === "DR" && line.warehouseName ? <span className="text-muted-foreground"> · {line.warehouseName}</span> : null}
                   </span>
-                  <span className={line.result === "blocked" ? "text-destructive" : line.result === "needs_approval" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
+                  <span className={line.result === "blocked" ? "text-destructive" : line.result === "needs_approval" ? "text-warning" : "text-muted-foreground"}>
                     {line.result === "blocked"
                       ? `Not enough stock now: ${line.onHand} on hand`
                       : line.result === "needs_approval"

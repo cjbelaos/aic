@@ -49,3 +49,12 @@ export function invoiceItemsFromDelivery(items: DeliveryItem[], orderItems: read
       unitPrice: line ? (line.unitPrice ?? 0) * (line.taxMode === "VAT_EXCLUSIVE" ? 1 + line.taxRate : 1) : 0 };
   });
 }
+
+// The invoice is a pre-printed form with a fixed item area, so printed lines (not
+// items) decide the fit. Service and Sales Invoices share the same 19-line form.
+/** Why the invoice cannot print, or "" when the items fit above the totals. */
+export function printOverflowMessage(items: ServiceInvoiceItem[], context: ServiceInvoiceContext | undefined, countLines: (description: string) => number): string {
+  const limit = 19;
+  const lines = invoicePrintItems(items, context).reduce((sum, item) => sum + countLines(item.description), 0);
+  return lines > limit ? `This invoice needs ${lines} printed lines but only ${limit} fit. Shorten a description or split the invoice.` : "";
+}

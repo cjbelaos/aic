@@ -34,3 +34,5 @@ assert(matchesInvoiceFilters(invoice, { ...empty, month: "2026-10" }));
 assert(!matchesInvoiceFilters(invoice, { ...empty, month: "2025-10" }));
 assert(!matchesInvoiceFilters({ ...invoice, date: "" }, { ...empty, month: "2026-10" }));
 console.log("Invoice category and filter tests passed.");
+assert(matchesInvoiceFilters({ ...invoice, createdBy: "U1" }, { ...empty, creators: ["U1"] }));
+assert(!matchesInvoiceFilters({ ...invoice, createdBy: "U2" }, { ...empty, creators: ["U1"] }));

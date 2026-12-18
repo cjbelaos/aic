@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   useTransition,
 } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -13,9 +14,9 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  FileText,
   Loader2,
-  Lock,
-  User,
+  ScanLine,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,9 +24,10 @@ import { Label } from "@/components/ui/label";
 import authService from "@/lib/services/auth.service";
 import { GoogleTokenPanel } from "@/components/auth/google-token-panel";
 
-/** Company name shown on the brand panel, mobile header and footer. */
-const COMPANY = "AIC";
-// Brand colors (light and dark) live in globals.css under ".login-shell".
+/** Company name shown on the photo panel, phone banner and footer. */
+const COMPANY_FULL = "Aerich Innovation Corp.";
+const PRODUCT = "AIC";
+// Brand colors for the photo scrim live in globals.css under ".login-shell".
 
 interface FieldErrors {
   username?: string;
@@ -127,18 +129,13 @@ export function LoginForm() {
   };
 
   const field =
-    "h-12 rounded-xl border-[var(--login-border)] bg-[var(--login-field)] pl-11 text-base text-[var(--login-text)] shadow-[0_1px_2px_rgb(15_27_51/0.04)] " +
-    "placeholder:text-[var(--login-muted)]/75 dark:bg-[var(--login-field)] md:text-[15px] " +
-    "transition-[border-color,box-shadow] hover:border-[color-mix(in_oklab,var(--login-border),var(--login-text)_18%)] " +
-    "focus-visible:border-[var(--login-focus)] focus-visible:ring-4 focus-visible:ring-[var(--login-focus)]/15";
+    "h-12 md:h-12 rounded-xl bg-card px-4 text-base shadow-xs md:text-base " +
+    "focus-visible:ring-[3px] focus-visible:ring-ring/60";
   const fieldError =
-    "border-red-400 hover:border-red-400 focus-visible:border-red-500 focus-visible:ring-red-500/15 dark:border-red-400/70";
-  const iconClass = (hasError: boolean) =>
-    `pointer-events-none absolute top-1/2 left-4 h-[18px] w-[18px] -translate-y-1/2 transition-colors ${
-      hasError
-        ? "text-red-500"
-        : "text-[var(--login-muted)] group-focus-within:text-[var(--login-focus)]"
-    }`;
+    "border-destructive/60 hover:border-destructive focus-visible:border-destructive focus-visible:ring-destructive/20";
+  const errorText = "text-[oklch(0.5_0.2_27)] dark:text-[oklch(0.8_0.12_22)]";
+  const labelClass =
+    "text-xs font-medium tracking-wider text-muted-foreground uppercase";
   const passwordHelp =
     [
       fieldErrors.password ? "password-error" : null,
@@ -147,65 +144,101 @@ export function LoginForm() {
       .filter(Boolean)
       .join(" ") || undefined;
 
-  return (
-    <div className="login-shell grid min-h-screen bg-[var(--login-surface)] text-[var(--login-text)] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-      {/* Brand panel (desktop only) */}
-      <aside className="relative hidden overflow-hidden bg-[var(--login-panel)] lg:flex lg:flex-col lg:items-center lg:justify-center lg:p-12">
-        {/* Light from the logo palette: blue above, leaf green below */}
-        <div
-          aria-hidden
-          className="login-glow absolute -top-40 -left-40 h-[28rem] w-[28rem] rounded-full bg-[var(--brand-main)] opacity-40 blur-[100px]"
-        />
-        <div
-          aria-hidden
-          className="login-glow absolute -right-40 -bottom-56 h-[24rem] w-[24rem] rounded-full bg-[var(--brand-accent)] opacity-20 blur-[100px]"
-        />
-        {/* Soft pool of light so the logo's navy edge reads against the panel */}
-        <div
-          aria-hidden
-          className="absolute top-1/2 left-1/2 h-80 w-80 -translate-x-1/2 -translate-y-[62%] rounded-full bg-white/10 blur-3xl"
-        />
+  /** Logo tile + company name, used on the photo panel and the phone banner. */
+  const lockup = (
+    <div className="flex items-center gap-3">
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/95 shadow-lg shadow-black/20">
+        <Image src="/logo.png" alt="" width={30} height={30} className="object-contain" />
+      </span>
+      <span className="text-lg leading-tight font-semibold tracking-tight text-white">
+        {PRODUCT}
+      </span>
+    </div>
+  );
 
-        <div className="login-rise relative flex flex-col items-center text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo.png"
-            alt=""
-            width={208}
-            height={208}
-            className="h-52 w-52 object-contain drop-shadow-[0_18px_32px_rgb(0_0_0/0.35)]"
-          />
-          <p className="mt-8 text-6xl font-semibold tracking-[-0.03em] text-white">
-            {COMPANY}
-          </p>
+  return (
+    <div className="login-shell grid min-h-screen bg-background text-foreground lg:grid-cols-[minmax(0,9fr)_minmax(0,11fr)]">
+      {/* Photo panel (desktop): the company building, under a scrim from the logo's navy */}
+      <aside className="relative hidden overflow-hidden bg-[var(--brand-deep)] lg:block">
+        <Image
+          src="/login-hero.jpg"
+          alt="Aerich Innovation Corp. office building at dusk"
+          fill
+          priority
+          sizes="50vw"
+          className="login-photo object-cover object-[50%_28%]"
+        />
+        <div
+          aria-hidden
+          className="absolute inset-0 bg-gradient-to-t from-[var(--brand-deep)] from-10% via-[var(--brand-deep)]/70 via-50% to-transparent"
+        />
+        <div
+          aria-hidden
+          className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[var(--brand-deep)]/70 to-transparent"
+        />
+        <div className="relative flex h-full flex-col justify-between p-12 xl:p-14">
+          <div className="login-rise">{lockup}</div>
+          <div className="login-rise-late max-w-xl">
+            <p className="text-4xl leading-[1.05] font-semibold tracking-[-0.03em] text-balance text-white xl:text-[2.75rem]">
+              Every document, on record.
+            </p>
+            <p className="mt-4 max-w-md text-lg text-white/80">
+              Delivery receipts, sales orders, service invoices and payments in
+              one place.
+            </p>
+            <div className="mt-10 grid grid-cols-2 gap-8 [@media(max-height:720px)]:hidden">
+              <div>
+                <span className="flex size-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/20">
+                  <FileText className="size-5 text-white" aria-hidden />
+                </span>
+                <p className="mt-3 font-semibold text-white">Linked records</p>
+                <p className="mt-1 text-sm text-white/70">
+                  Receipts, orders and invoices stay connected to each other.
+                </p>
+              </div>
+              <div>
+                <span className="flex size-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/20">
+                  <ScanLine className="size-5 text-white" aria-hidden />
+                </span>
+                <p className="mt-3 font-semibold text-white">Paper first</p>
+                <p className="mt-1 text-sm text-white/70">
+                  Payments and scans are recorded against the paper original.
+                </p>
+              </div>
+            </div>
+            <p className="mt-12 text-sm text-white/75">
+              © {new Date().getFullYear()} {COMPANY_FULL} · Internal use only
+            </p>
+          </div>
         </div>
       </aside>
 
       {/* Form side */}
-      <main className="flex min-h-screen flex-col px-5 sm:px-8">
-        <div className="flex flex-1 items-center justify-center py-12">
-          <div className="login-rise-late w-full max-w-[380px]">
-            {/* Logo + name on mobile, where the brand panel is hidden */}
-            <div className="mb-10 flex items-center justify-center gap-3 lg:hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo.png"
-                alt=""
-                width={56}
-                height={56}
-                className="h-14 w-14 object-contain"
-              />
-              <span className="text-3xl font-semibold tracking-[-0.03em] text-[var(--login-heading)]">
-                {COMPANY}
-              </span>
-            </div>
+      <main className="flex min-h-screen flex-col lg:min-h-0">
+        {/* Photo banner on phones and tablets, where the photo panel is hidden */}
+        <div className="relative h-36 shrink-0 overflow-hidden bg-[var(--brand-deep)] lg:hidden">
+          <Image
+            src="/login-hero.jpg"
+            alt=""
+            fill
+            sizes="100vw"
+            className="login-photo object-cover object-[50%_30%]"
+          />
+          <div
+            aria-hidden
+            className="absolute inset-0 bg-gradient-to-t from-[var(--brand-deep)] via-[var(--brand-deep)]/55 to-[var(--brand-deep)]/10"
+          />
+          <div className="relative flex h-full items-end p-5">{lockup}</div>
+        </div>
 
-            <div className="mb-9 text-center lg:text-left">
-              <h1 className="text-[2rem] leading-tight font-semibold tracking-[-0.025em] text-balance text-[var(--login-heading)]">
+        <div className="flex flex-1 items-center justify-center px-5 py-8 sm:px-8">
+          <div className="login-rise-late w-full max-w-[400px]">
+            <div className="mb-8">
+              <h1 className="text-3xl leading-tight font-semibold tracking-[-0.025em] text-balance">
                 Welcome back
               </h1>
-              <p className="mt-2 text-base text-[var(--login-muted)]">
-                Sign in with your username and password.
+              <p className="mt-2 text-base text-muted-foreground">
+                Sign in to {PRODUCT} with your username and password.
               </p>
             </div>
 
@@ -213,53 +246,41 @@ export function LoginForm() {
               {serverError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-500/30 dark:bg-red-500/10"
+                  className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
-                  <p className="text-sm text-red-700 dark:text-red-300">
-                    {serverError}
-                  </p>
+                  <AlertCircle className={`mt-0.5 size-4 shrink-0 ${errorText}`} />
+                  <p className={`text-sm ${errorText}`}>{serverError}</p>
                 </div>
               )}
 
               {/* Username */}
               <div className="space-y-2">
-                <Label
-                  htmlFor="username"
-                  className="text-sm font-medium text-[var(--login-text)]"
-                >
+                <Label htmlFor="username" className={labelClass}>
                   Username
                 </Label>
-                <div className="group relative">
-                  <User className={iconClass(!!fieldErrors.username)} />
-                  <Input
-                    id="username"
-                    type="text"
-                    placeholder="Enter your username"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    autoFocus
-                    disabled={isPending}
-                    aria-invalid={!!fieldErrors.username}
-                    aria-describedby={
-                      fieldErrors.username ? "username-error" : undefined
-                    }
-                    className={`${field} ${fieldErrors.username ? fieldError : ""}`}
-                    value={username}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      if (fieldErrors.username)
-                        setFieldErrors((p) => ({ ...p, username: undefined }));
-                      setServerError("");
-                    }}
-                  />
-                </div>
+                <Input
+                  id="username"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={isPending}
+                  aria-invalid={!!fieldErrors.username || !!serverError}
+                  aria-describedby={
+                    fieldErrors.username ? "username-error" : undefined
+                  }
+                  className={`${field} ${fieldErrors.username ? fieldError : ""}`}
+                  value={username}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (fieldErrors.username)
+                      setFieldErrors((p) => ({ ...p, username: undefined }));
+                    setServerError("");
+                  }}
+                />
                 {fieldErrors.username && (
-                  <p
-                    id="username-error"
-                    className="text-sm text-red-600 dark:text-red-400"
-                  >
+                  <p id="username-error" className={`text-sm ${errorText}`}>
                     {fieldErrors.username}
                   </p>
                 )}
@@ -267,21 +288,16 @@ export function LoginForm() {
 
               {/* Password */}
               <div className="space-y-2">
-                <Label
-                  htmlFor="password"
-                  className="text-sm font-medium text-[var(--login-text)]"
-                >
+                <Label htmlFor="password" className={labelClass}>
                   Password
                 </Label>
-                <div className="group relative">
-                  <Lock className={iconClass(!!fieldErrors.password)} />
+                <div className="relative">
                   <Input
                     id="password"
                     type={showPassword ? "text" : "password"}
-                    placeholder="Enter your password"
                     autoComplete="current-password"
                     disabled={isPending}
-                    aria-invalid={!!fieldErrors.password}
+                    aria-invalid={!!fieldErrors.password || !!serverError}
                     aria-describedby={passwordHelp}
                     className={`${field} pr-12 ${fieldErrors.password ? fieldError : ""}`}
                     value={password}
@@ -299,22 +315,19 @@ export function LoginForm() {
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     disabled={isPending}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label="Show password"
                     aria-pressed={showPassword}
-                    className="absolute top-1/2 right-2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--login-muted)] transition-colors hover:bg-[var(--login-focus)]/10 hover:text-[var(--login-focus)] focus-visible:ring-2 focus-visible:ring-[var(--login-focus)]/50 focus-visible:outline-none"
+                    className="absolute top-1/2 right-0.5 flex size-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
                   >
                     {showPassword ? (
-                      <EyeOff className="h-[18px] w-[18px]" />
+                      <EyeOff className="size-[18px]" />
                     ) : (
-                      <Eye className="h-[18px] w-[18px]" />
+                      <Eye className="size-[18px]" />
                     )}
                   </button>
                 </div>
                 {fieldErrors.password && (
-                  <p
-                    id="password-error"
-                    className="text-sm text-red-600 dark:text-red-400"
-                  >
+                  <p id="password-error" className={`text-sm ${errorText}`}>
                     {fieldErrors.password}
                   </p>
                 )}
@@ -323,13 +336,13 @@ export function LoginForm() {
                   aria-live="polite"
                   className={
                     capsLock
-                      ? "flex items-center gap-1.5 text-sm text-amber-700 dark:text-amber-400"
-                      : "sr-only"
+                      ? "flex min-h-5 items-center gap-1.5 text-sm text-warning"
+                      : "min-h-5"
                   }
                 >
                   {capsLock && (
                     <>
-                      <ArrowBigUp className="h-4 w-4 shrink-0" />
+                      <ArrowBigUp className="size-4 shrink-0" />
                       Caps Lock is on.
                     </>
                   )}
@@ -339,29 +352,33 @@ export function LoginForm() {
               <Button
                 type="submit"
                 disabled={isPending}
-                className="group/submit mt-2 h-12 w-full gap-2 rounded-xl bg-[var(--login-button)] text-base font-medium text-white shadow-[0_1px_2px_rgb(15_27_51/0.12),0_10px_24px_-10px_rgb(31_86_168/0.55)] transition-[background-color,box-shadow] hover:bg-[var(--login-button-hover)] focus-visible:ring-4 focus-visible:ring-[var(--login-focus)]/30 disabled:opacity-80 dark:bg-[var(--login-button)] dark:text-white dark:hover:bg-[var(--login-button-hover)]"
+                className="group/submit mt-2 h-12 md:h-12 w-full gap-2 rounded-xl text-base font-medium shadow-card disabled:opacity-80"
               >
                 {isPending ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="size-4 animate-spin" />
                     Signing in…
                   </>
                 ) : (
                   <>
                     Sign in
-                    <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover/submit:translate-x-0.5" />
+                    <ArrowRight className="size-4 transition-transform duration-200 group-hover/submit:translate-x-0.5" />
                   </>
                 )}
               </Button>
             </form>
 
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              Locked out or need an account? Contact your administrator.
+            </p>
+
             <GoogleTokenPanel />
+
+            <p className="mt-10 text-center text-xs text-muted-foreground lg:hidden">
+              © {new Date().getFullYear()} {COMPANY_FULL} · Internal use only
+            </p>
           </div>
         </div>
-
-        <footer className="pb-6 text-center text-xs text-[var(--login-muted)]">
-          © {new Date().getFullYear()} {COMPANY} · Internal use only
-        </footer>
       </main>
     </div>
   );

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { deleteUser, updateUser } from "@/lib/userSheets";
+import { getUsers, updateUser } from "@/lib/userSheets";
+import { userChangeError } from "@/lib/userGuards";
+import { getUserApprovers } from "@/lib/userApproverSheets";
 import { requireAdminSession } from "@/lib/auth/session";
 import type { UpdateUserInput } from "@/types/user";
 
@@ -37,7 +39,17 @@ export async function PUT(
       ...(body.requiresApproval !== undefined
         ? { requiresApproval: Boolean(body.requiresApproval) }
         : {}),
+      ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
     };
+
+    const blocked = userChangeError(
+      await getUsers(),
+      session.userId,
+      id,
+      updatedData,
+      updatedData.active === false ? await getUserApprovers() : [],
+    );
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
 
     const user = await updateUser(id, updatedData);
     return NextResponse.json(user, { status: 200 });
@@ -49,28 +61,6 @@ export async function PUT(
       : message.includes("already exists")
         ? 409
         : 500;
-    return NextResponse.json({ error: message }, { status });
-  }
-}
-
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const session = await requireAdminSession();
-  if (session instanceof Response) return session;
-
-  try {
-    const { id } = await params;
-    await deleteUser(id);
-    return NextResponse.json(
-      { message: "User deleted successfully." },
-      { status: 200 },
-    );
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to delete user.";
-    const status = message.includes("not found") ? 404 : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

@@ -13,8 +13,9 @@ import type {
 const USERS_SHEET = "Users";
 // A=userId, B=username, C=fullName, D=email, E=passwordHash, F=salt,
 // G=userRoleId, H=departmentId, I=positionId, J=createdAt, K=lastLogin,
-// L=signature, M=requiresApproval (YES/NO, empty ⇒ YES), N=contactNumber
-const USERS_RANGE = `${USERS_SHEET}!A2:N`;
+// L=signature, M=requiresApproval (YES/NO, empty ⇒ YES), N=contactNumber,
+// O=status (INACTIVE, empty ⇒ active), P=avatar (Drive file ID of the profile picture)
+const USERS_RANGE = `${USERS_SHEET}!A2:P`;
 
 // ── Simple TTL Cache ──────────────────────────
 // getUsers()/getUserById()/getUserByUsername() are called on hot paths
@@ -95,11 +96,13 @@ function rowToUser(row: string[], rowNumber: number): User | null {
     signature: (row[11] || "").trim() || undefined, // L
     requiresApproval: parseRequiresApproval(row[12] || ""), // M
     contactNumber: (row[13] || "").trim(), // N
+    active: (row[14] || "").trim().toUpperCase() !== "INACTIVE", // O
+    avatar: (row[15] || "").trim() || undefined, // P
   };
 }
 
 /**
- * Maps user objects to sheet row data (14 columns, A-N).
+ * Maps user objects to sheet row data (16 columns, A-P).
  */
 function userToRow(user: User): string[] {
   return [
@@ -117,6 +120,8 @@ function userToRow(user: User): string[] {
     user.signature || "", // L
     user.requiresApproval ? "YES" : "NO", // M
     user.contactNumber || "", // N
+    user.active ? "" : "INACTIVE", // O
+    user.avatar || "", // P
   ];
 }
 
@@ -133,7 +138,9 @@ export function toPublicUser(user: User): PublicUser {
     createdAt: user.createdAt,
     lastLogin: user.lastLogin,
     signature: user.signature,
+    avatar: user.avatar,
     requiresApproval: user.requiresApproval,
+    active: user.active,
   };
 }
 
@@ -157,9 +164,9 @@ async function getRowByUuid(uuid: string): Promise<number> {
   throw new Error(`User not found with ID: ${uuid}`);
 }
 
-async function fetchUserRows(): Promise<{ users: User[]; rows: string[][] }> {
+async function fetchUserRows(fresh = false): Promise<{ users: User[]; rows: string[][] }> {
   if (isPostgresBackend()) return { users: await postgresUsers.listUsers(), rows: [] };
-  const cached = getCachedUsers();
+  const cached = fresh ? undefined : getCachedUsers();
   if (cached) return cached;
 
   const spreadsheetId = await getUsersSpreadsheetId();
@@ -191,6 +198,12 @@ export async function getUserByUsername(
   return (
     users.find((user) => user.username.toLowerCase() === normalized) ?? null
   );
+}
+
+/** Reads the Users sheet directly, skipping the 10 second cache. Use before writing a row back, so a stale copy is never merged over a newer edit. */
+export async function getUserByIdFresh(id: string): Promise<User | null> {
+  const { users } = await fetchUserRows(true);
+  return users.find((user) => user.userId === id) ?? null;
 }
 
 export async function getUserById(id: string): Promise<User | null> {
@@ -231,6 +244,7 @@ export async function addUser(input: CreateUserInput): Promise<PublicUser> {
     createdAt: new Date().toISOString().replace("T", " ").slice(0, 19),
     lastLogin: "",
     requiresApproval: input.requiresApproval ?? true,
+    active: true,
   };
 
   if (isPostgresBackend()) {
@@ -242,7 +256,7 @@ export async function addUser(input: CreateUserInput): Promise<PublicUser> {
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.append({
     spreadsheetId,
-    range: `${USERS_SHEET}!A:N`,
+    range: `${USERS_SHEET}!A:P`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(user)] },
   });
@@ -255,7 +269,7 @@ export async function updateUser(
   id: string,
   updatedData: UpdateUserInput,
 ): Promise<PublicUser> {
-  const current = await getUserById(id);
+  const current = await getUserByIdFresh(id);
   if (!current) {
     throw new Error("User not found.");
   }
@@ -311,10 +325,12 @@ export async function updateUser(
       updatedData.signature !== undefined
         ? updatedData.signature
         : current.signature,
+    avatar: updatedData.avatar !== undefined ? updatedData.avatar || undefined : current.avatar,
     requiresApproval:
       updatedData.requiresApproval !== undefined
         ? updatedData.requiresApproval
         : current.requiresApproval,
+    active: updatedData.active ?? current.active,
   };
 
   if (isPostgresBackend()) {
@@ -327,7 +343,7 @@ export async function updateUser(
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.update({
     spreadsheetId,
-    range: `${USERS_SHEET}!A${rowNumber}:N${rowNumber}`,
+    range: `${USERS_SHEET}!A${rowNumber}:P${rowNumber}`,
     valueInputOption: "RAW",
     requestBody: { values: [userToRow(updated)] },
   });
@@ -336,44 +352,16 @@ export async function updateUser(
   return toPublicUser(updated);
 }
 
-export async function deleteUser(id: string): Promise<void> {
-  if (isPostgresBackend()) return postgresUsers.removeUser(id);
-  const spreadsheetId = await getUsersSpreadsheetId();
-  const rowNumber = await getRowByUuid(id);
-
-  const sheets = await getSheetsClient();
-  const spreadsheet = await sheets.spreadsheets.get({
-    spreadsheetId,
-  });
-
-  const sheet = spreadsheet.data.sheets?.find(
-    (entry) => entry.properties?.title === USERS_SHEET,
-  );
-  const sheetId = sheet?.properties?.sheetId;
-
-  if (sheetId === undefined) {
-    throw new Error(`Sheet "${USERS_SHEET}" not found.`);
+/**
+ * True only for a user marked inactive. A failed read counts as active, so a
+ * Sheets outage or quota error does not sign everyone out.
+ */
+export async function isUserDeactivated(userId: string): Promise<boolean> {
+  try {
+    return (await getUserById(userId))?.active === false;
+  } catch {
+    return false;
   }
-
-  await sheets.spreadsheets.batchUpdate({
-    spreadsheetId,
-    requestBody: {
-      requests: [
-        {
-          deleteDimension: {
-            range: {
-              sheetId,
-              dimension: "ROWS",
-              startIndex: rowNumber - 1,
-              endIndex: rowNumber,
-            },
-          },
-        },
-      ],
-    },
-  });
-
-  invalidateUsersCache();
 }
 
 export async function updateLastLogin(id: string): Promise<void> {

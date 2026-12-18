@@ -12,6 +12,9 @@ const READS: readonly RegExp[] = [
   /^\/$/,
   /^\/dashboard\/(?:service|sales)-invoices$/,
   /^\/api\/auth\/me$/,
+  // Own profile and password: scoped to the signed-in user by the routes themselves.
+  /^\/dashboard\/account$/,
+  /^\/api\/account$/,
   /^\/api\/(?:service|sales)-invoices$/,
   new RegExp(`^/api/(?:service|sales)-invoices/${NOT_INVOICE_NO}[^/]+$`),
   /^\/api\/companies$/,
@@ -20,9 +23,11 @@ const READS: readonly RegExp[] = [
   /^\/api\/images\/drive\/[^/]+$/,
 ];
 
-const POSTS: readonly string[] = ["/api/auth/login", "/api/auth/logout"];
+const POSTS: readonly string[] = ["/api/auth/login", "/api/auth/logout", "/api/account/password", "/api/account/avatar"];
 
 export function isAllowedForAccounting(method: string, pathname: string): boolean {
   if (method === "GET") return READS.some((pattern) => pattern.test(pathname));
+  if (method === "PATCH") return pathname === "/api/account";
+  if (method === "DELETE") return pathname === "/api/account/avatar";
   return method === "POST" && POSTS.includes(pathname);
 }

@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isAxiosError } from "axios";
 import { BusinessDocumentPrintFrame, type BusinessDocumentPrintHandle } from "./business-document-print-frame";
 import { DeliveryReceiptPrintDocument } from "./delivery-receipt-print-document";
 import { defaultDeliveryReceiptPrintForm, type DeliveryReceiptPrintForm } from "@/lib/deliveryPrintForm";
 import { Printer, Save, Loader2, ExternalLink, FileText } from "lucide-react";
 import { toast } from "sonner";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,7 +16,6 @@ import {
 } from "@/components/ui/dialog";
 import deliveryService from "@/lib/services/delivery.service";
 import { DeliveryReceiptResponse } from "@/types/deliveryReceipt";
-import { isNoChargeDelivery } from "@/lib/deliveryReference";
 import { resolveUserSignatureUrls, type UserSignatureUrls } from "@/lib/userSignatures";
 
 interface Props {
@@ -25,12 +23,13 @@ interface Props {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onSaved?: () => void;
+  invoiceAction?: ReactNode;
 }
 
-export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange, onSaved }: Props) {
+export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange, onSaved, invoiceAction }: Props) {
   const printFrame = useRef<BusinessDocumentPrintHandle>(null);
   const [legacy, setLegacy] = useState(
-    () => initialDr?.previewFormat === "legacy",
+    () => initialDr?.previewFormat === "legacy" && Boolean(initialDr.pdfBase64 || initialDr.printUrl),
   );
   // Golden East DRs default to their letterhead; the choice lasts while the preview is open.
   const [form, setForm] = useState<DeliveryReceiptPrintForm>(() => defaultDeliveryReceiptPrintForm(initialDr ?? {}));
@@ -39,7 +38,6 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
   const [signatureUrls, setSignatureUrls] = useState<UserSignatureUrls>({});
   const [saved, setSaved] = useState<{ source: DeliveryReceiptResponse; value: DeliveryReceiptResponse } | null>(null);
   const dr = saved?.source === initialDr ? saved.value : initialDr;
-  const router = useRouter();
 
   useEffect(() => {
     if (!dr) return;
@@ -47,6 +45,8 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
   }, [dr]);
 
   if (!dr) return null;
+  const hasPreviousFormat = Boolean(dr.pdfBase64 || dr.printUrl);
+  const isDraft = dr.status === "draft" || dr.drNumber <= 0;
 
   const handlePrint = async () => {
     setPrintSaving(true);
@@ -106,19 +106,18 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
           </DialogTitle>
         </DialogHeader>
 
-        {/* PDF Preview Container */}
-        <div className="dr-preview-document order-2 flex-1 min-h-48 w-full my-2 border rounded-md overflow-hidden bg-muted/20">
-          {legacy ? (
-            <iframe src={dr.pdfBase64 ? `data:application/pdf;base64,${dr.pdfBase64}` : dr.printUrl} className="w-full h-full border-none" title="Previous Delivery Receipt format" />
-          ) : (
-            <BusinessDocumentPrintFrame ref={printFrame} title={`Delivery Receipt ${dr.drNumber}`}><DeliveryReceiptPrintDocument dr={dr} signatureUrls={signatureUrls} form={form} /></BusinessDocumentPrintFrame>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <p className="mr-auto text-muted-foreground">{isDraft ? "Draft receipt. Review items before issuing." : "Review the saved receipt before printing or updating Drive."}</p>
+          {hasPreviousFormat && <Button variant="outline" size="sm" disabled={printSaving || driveSaving} onClick={() => setLegacy(!legacy)}>
+            {legacy ? "Use current A4 format" : "View previous format"}
+          </Button>}
+          {!legacy && defaultDeliveryReceiptPrintForm(dr) === "golden-east" && (
+            <Button variant="outline" size="sm" disabled={printSaving || driveSaving} onClick={() => setForm(form === "golden-east" ? "aerich" : "golden-east")}>
+              {form === "golden-east" ? "Use Aerich format" : "Use Golden East format"}
+            </Button>
           )}
         </div>
-
-        <div className="order-0 rounded-md border bg-muted/30 p-3 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">Receipt details</p><p className="text-xs text-muted-foreground">Review the latest saved items before printing or updating Drive.</p></div><Button className="self-start" variant="outline" size="sm" disabled={printSaving || driveSaving || (!legacy && !dr.pdfBase64 && !dr.printUrl)} onClick={() => setLegacy(!legacy)}>{legacy ? "Use new A4 format" : "View previous format"}</Button>{!legacy && defaultDeliveryReceiptPrintForm(dr) === "golden-east" && <Button className="self-start" variant="outline" size="sm" disabled={printSaving || driveSaving} onClick={() => setForm(form === "golden-east" ? "aerich" : "golden-east")}>{form === "golden-east" ? "Use Aerich format" : "Use Golden East format"}</Button>}</div></div>
-        <p className="order-1 text-xs text-muted-foreground">Print opens the print dialog. Drive saving uses the latest saved document. Switch to the new format to save.</p>
-        {/* Action Footer */}
-        <div className="dr-preview-actions order-1 grid grid-cols-2 sm:flex sm:flex-wrap items-center sm:justify-end gap-2 pt-1 shrink-0 [&>button]:whitespace-normal [&>button]:h-auto">
+        <div className="dr-preview-actions flex shrink-0 flex-wrap items-center gap-2 [&>button]:h-auto [&>button]:whitespace-normal">
           {legacy && dr.printUrl && (
             <Button
               variant="outline"
@@ -142,25 +141,7 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
             )}
             {printSaving ? "Preparing..." : "Print"}
           </Button>
-          {!isNoChargeDelivery(dr) && <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              sessionStorage.setItem(
-                "siPrefill",
-                JSON.stringify({
-                  drNumber: dr.drNumber,
-                  companyName: dr.companyName,
-                }),
-              );
-              router.push("/dashboard/service-invoices");
-            }}
-            title="Create a Service Invoice for this DR"
-          >
-            <FileText className="mr-1.5 h-4 w-4" />
-            Create SR
-          </Button>}
-          <Button
+          {!isDraft && <Button
             size="sm"
             onClick={handleSaveToDrive}
             disabled={legacy || printSaving || driveSaving}
@@ -172,7 +153,16 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
               <Save className="mr-1.5 h-4 w-4" />
             )}
             {dr.driveFileLink ? "Update Drive PDF" : "Save to Drive"}
-          </Button>
+          </Button>}
+          {invoiceAction ?? (invoiceAction === undefined && !isDraft && <Button asChild variant="outline" size="sm"><a href={`/dashboard/service-invoices?viewDR=${dr.drNumber}`}><FileText className="h-4 w-4" />View linked invoices</a></Button>)}
+        </div>
+        {/* PDF Preview Container */}
+        <div className="dr-preview-document flex-1 min-h-48 w-full my-2 border rounded-md overflow-hidden bg-muted/20">
+          {legacy ? (
+            <iframe src={dr.pdfBase64 ? `data:application/pdf;base64,${dr.pdfBase64}` : dr.printUrl} className="w-full h-full border-none" title="Previous Delivery Receipt format" />
+          ) : (
+            <BusinessDocumentPrintFrame ref={printFrame} title={`Delivery Receipt ${dr.drNumber}`}><DeliveryReceiptPrintDocument dr={dr} signatureUrls={signatureUrls} form={form} /></BusinessDocumentPrintFrame>
+          )}
         </div>
       </DialogContent>
     </Dialog>

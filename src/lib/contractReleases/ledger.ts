@@ -8,6 +8,7 @@ import type { DeliveryReceiptSummary } from "../../types/deliveryReceipt.ts";
 import { effectiveContractStatus, isContinuous } from "../contractStatus.ts";
 import { isPmsCycleStart } from "../contractBillingPeriod.ts";
 import { isCountedDrStatus, toIsoDate } from "../inventory/domain.ts";
+import { sumByUnit, type UnitQty } from "./summary.ts";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** First DR recorded in AIC (Chris). Only periods starting on/after it are tracked: an earlier period may have been served with no record (e.g. Tanay's Aug PMS). */
@@ -200,19 +201,22 @@ export function buildBacklog(
   contracts: Contract[],
   companyNames: Map<string, string>,
   today: string,
+  units: Map<string, string> = new Map(), // lower-cased product code → unit code
 ): BacklogCustomer[] {
   const active = new Map(contracts.filter(c => effectiveContractStatus(c, today) === "Active").map(c => [c.id, c]));
-  const byCompany = new Map<string, BacklogCustomer & { agreements: Set<string> }>();
+  const byCompany = new Map<string, BacklogCustomer & { agreements: Set<string>; quantities: UnitQty[] }>();
   for (const l of ledgers) {
     const c = active.get(l.contractId);
     if (!c || l.owedNow <= 0) continue;
     let row = byCompany.get(c.companyId);
     if (!row) {
-      row = { companyId: c.companyId, companyName: companyNames.get(c.companyId) || c.companyName || c.companyId,
-        owedQty: 0, overduePeriods: 0, oldestOverdue: "", agreementCount: 0, agreements: new Set() };
+      const name = companyNames.get(c.companyId) || c.companyName;
+      row = { companyId: c.companyId, companyName: name && name !== c.companyId ? name : `Unknown customer (${c.companyId})`,
+        owedQty: 0, owed: [], overduePeriods: 0, oldestOverdue: "", agreementCount: 0, agreements: new Set(), quantities: [] };
       byCompany.set(c.companyId, row);
     }
     row.owedQty += l.owedNow;
+    row.quantities.push({ unit: units.get(l.productCode.toLowerCase()) || "", qty: l.owedNow });
     row.agreements.add(c.id);
     for (const p of l.periods) {
       if (p.status !== "Overdue") continue;
@@ -222,7 +226,7 @@ export function buildBacklog(
     }
   }
   return [...byCompany.values()]
-    .map(({ agreements, ...row }) => ({ ...row, agreementCount: agreements.size }))
+    .map(({ agreements, quantities, ...row }) => ({ ...row, owed: sumByUnit(quantities), agreementCount: agreements.size }))
     .sort((a, b) => {
       if (a.oldestOverdue !== b.oldestOverdue) {
         if (!a.oldestOverdue) return 1;

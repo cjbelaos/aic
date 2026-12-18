@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EntityTable } from "@/components/ui/entity-table";
-import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
+import { formatUserTimestamp } from "@/lib/userDates";
 import { userService } from "@/lib/services/user.service";
 import { departmentService } from "@/lib/services/department.service";
 import { positionService } from "@/lib/services/position.service";
@@ -45,6 +45,7 @@ interface UserFormState {
   departmentId: number;
   positionId: number;
   requiresApproval: boolean;
+  active: boolean;
 }
 
 const EMPTY_FORM: UserFormState = {
@@ -57,6 +58,7 @@ const EMPTY_FORM: UserFormState = {
   departmentId: 0,
   positionId: 0,
   requiresApproval: true,
+  active: true,
 };
 
 // Role ID → label mapping
@@ -74,12 +76,13 @@ export default function UsersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<PublicUser | null>(null);
   const [form, setForm] = useState<UserFormState>(EMPTY_FORM);
-  const [deleteTarget, setDeleteTarget] = useState<PublicUser | null>(null);
+  const [currentUsername, setCurrentUsername] = useState("");
   const [currentUserRoleId, setCurrentUserRoleId] = useState<number>(2);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
 
   const isAdmin = useMemo(() => currentUserRoleId === 1, [currentUserRoleId]);
+  const isSelf = editTarget?.username.toLowerCase() === currentUsername.toLowerCase();
 
   const deptMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -108,9 +111,7 @@ export default function UsersPage() {
           </Button>
         ),
         cell: ({ row }) => (
-          <span className="font-medium text-blue-600">
-            {row.original.username}
-          </span>
+          <span className="font-medium">{row.original.username}</span>
         ),
       },
       {
@@ -126,13 +127,15 @@ export default function UsersPage() {
           </Button>
         ),
         cell: ({ row }) => (
-          <span className="font-medium text-gray-900 dark:text-gray-100">
+          <span className="font-medium text-foreground dark:text-foreground">
             {row.original.fullName || "—"}
+            {!row.original.active && (
+              <Badge variant="outline" className="ml-2">Inactive</Badge>
+            )}
           </span>
         ),
       },
       { accessorKey: "email", header: "Email" },
-      { accessorKey: "contactNumber", header: "Contact No." },
       {
         accessorKey: "userRoleId",
         header: "Role",
@@ -162,14 +165,10 @@ export default function UsersPage() {
         },
       },
       {
-        accessorKey: "createdAt",
-        header: "Created At",
-        cell: ({ row }) =>
-          row.original.createdAt
-            ? new Date(row.original.createdAt).toLocaleString()
-            : "—",
+        accessorKey: "lastLogin",
+        header: "Last Login",
+        cell: ({ row }) => formatUserTimestamp(row.original.lastLogin),
       },
-      { accessorKey: "lastLogin", header: "Last Login" },
       {
         id: "requiresApproval",
         header: "Approval",
@@ -204,7 +203,8 @@ export default function UsersPage() {
     try {
       const raw = window.localStorage.getItem("auth:user");
       if (raw) {
-        const parsed = JSON.parse(raw) as { userRoleId?: number };
+        const parsed = JSON.parse(raw) as { userRoleId?: number; userName?: string };
+        setCurrentUsername(parsed.userName ?? "");
         setCurrentUserRoleId(parsed.userRoleId ?? 2);
       }
     } catch {
@@ -235,6 +235,7 @@ export default function UsersPage() {
       requiresApproval: row.requiresApproval !== undefined
         ? row.requiresApproval
         : true,
+      active: row.active,
     });
     setError("");
     setModalOpen(true);
@@ -273,6 +274,7 @@ export default function UsersPage() {
           departmentId: form.departmentId,
           positionId: form.positionId,
           requiresApproval: form.requiresApproval,
+          active: form.active,
           ...(form.password ? { password: form.password } : {}),
         };
         await userService.updateUser(editTarget.userId, payload);
@@ -304,43 +306,6 @@ export default function UsersPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-
-    try {
-      await userService.deleteUser(deleteTarget.userId);
-      toast.success(`"${deleteTarget.username}" deleted successfully.`);
-
-      let currentLoggedUsername = "";
-      try {
-        const raw = window.localStorage.getItem("auth:user");
-        if (raw) {
-          currentLoggedUsername =
-            (JSON.parse(raw) as { userName?: string }).userName || "";
-        }
-      } catch (_) {}
-
-      if (
-        deleteTarget.username.toLowerCase() ===
-        currentLoggedUsername.toLowerCase()
-      ) {
-        toast.info("Your account was deleted. Logging out...");
-        await userService.logout();
-        window.localStorage.removeItem("auth:user");
-        window.location.href = "/login";
-        return;
-      }
-
-      await loadUsers();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to delete user.",
-      );
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
   return (
     <>
       <EntityTable
@@ -350,8 +315,7 @@ export default function UsersPage() {
         loading={loading}
         onCreateNew={isAdmin ? openCreate : undefined}
         onEdit={isAdmin ? openEdit : undefined}
-        onDelete={isAdmin ? (row) => setDeleteTarget(row) : undefined}
-        mobileLayout={{ primary: ["fullName", "username", "email"], labels: { fullName: "Name", username: "Username", email: "Email", userRoleId: "Role", createdAt: "Created", lastLogin: "Last login", actions: "Actions" } }}
+        mobileLayout={{ primary: ["fullName", "username", "email"], labels: { fullName: "Name", username: "Username", email: "Email", userRoleId: "Role", lastLogin: "Last login", actions: "Actions" } }}
       />
 
       {!isAdmin && !loading && (
@@ -452,7 +416,7 @@ export default function UsersPage() {
                   <Label htmlFor="user-role">Role</Label>
                   <Select
                     value={String(form.userRoleId)}
-                    disabled={saving}
+                    disabled={saving || isSelf}
                     onValueChange={(value) =>
                       setForm((c) => ({ ...c, userRoleId: Number(value) }))
                     }
@@ -466,6 +430,11 @@ export default function UsersPage() {
                       <SelectItem value="3">Accounting (View Only)</SelectItem>
                     </SelectContent>
                   </Select>
+                  {editTarget && isSelf && (
+                    <p className="text-xs text-muted-foreground">
+                      You can&apos;t change your own role.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -547,6 +516,35 @@ export default function UsersPage() {
                     submissions are approved automatically without an approver.
                   </p>
                 </div>
+
+                {editTarget && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="user-status">Account Status</Label>
+                    <Select
+                      value={form.active ? "active" : "inactive"}
+                      disabled={saving || isSelf}
+                      onValueChange={(value) =>
+                        setForm((c) => ({ ...c, active: value === "active" }))
+                      }
+                    >
+                      <SelectTrigger id="user-status" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="inactive">Inactive</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      {isSelf
+                        ? "You can't deactivate your own account."
+                        : "Inactive users are signed out and can't log in. Their records are kept."}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Created {formatUserTimestamp(editTarget.createdAt)}
+                    </p>
+                  </div>
+                )}
               </div>
 
               <DialogFooter>
@@ -560,7 +558,7 @@ export default function UsersPage() {
                 <Button
                   onClick={handleSave}
                   disabled={saving}
-                  className="bg-blue-600 text-white hover:bg-blue-700"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {editTarget ? "Update" : "Create"}
@@ -569,12 +567,6 @@ export default function UsersPage() {
             </DialogContent>
           </Dialog>
 
-          <ConfirmDeleteDialog
-            open={!!deleteTarget}
-            description={`Delete user "${deleteTarget?.username}"? This cannot be undone.`}
-            onConfirm={handleDelete}
-            onClose={() => setDeleteTarget(null)}
-          />
         </>
       )}
     </>

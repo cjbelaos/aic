@@ -1270,7 +1270,7 @@ export function QuotationForm({
             {pricingNotice ? (
               <div
                 role="status"
-                className="mb-4 flex items-start gap-2 rounded-md border border-blue-300 bg-blue-50 p-2.5 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100"
+                className="mb-4 flex items-start gap-2 rounded-md border border-primary/30 bg-tint-blue p-2.5 text-xs text-tint-blue-foreground dark:border-primary/40 dark:bg-tint-blue dark:text-tint-blue-foreground"
               >
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 flex-1">{pricingNotice}</span>
@@ -1378,7 +1378,7 @@ export function QuotationForm({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-9 w-9 sm:h-8 sm:w-8"
+                          className="h-9 md:h-8 w-9 sm:h-8 sm:w-8"
                           title="Move line up"
                           aria-label={`Move line ${index + 1} up`}
                           onClick={() => moveLine(index, -1)}
@@ -1390,7 +1390,7 @@ export function QuotationForm({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-9 w-9 sm:h-8 sm:w-8"
+                          className="h-9 md:h-8 w-9 sm:h-8 sm:w-8"
                           title="Move line down"
                           aria-label={`Move line ${index + 1} down`}
                           onClick={() => moveLine(index, 1)}
@@ -1406,7 +1406,7 @@ export function QuotationForm({
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className="h-9 w-9 text-destructive hover:text-destructive sm:h-8 sm:w-8"
+                          className="h-9 md:h-8 w-9 text-destructive hover:text-destructive sm:h-8 sm:w-8"
                           title="Remove line"
                           aria-label={`Remove line ${index + 1}`}
                           onClick={() =>
@@ -1667,7 +1667,7 @@ export function QuotationForm({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 shrink-0 text-destructive hover:text-destructive"
+                    className="h-9 md:h-8 w-9 shrink-0 text-destructive hover:text-destructive"
                     aria-label={`Remove notation ${index + 1}`}
                     title="Remove notation"
                     onClick={() => removeNotationRow(index)}

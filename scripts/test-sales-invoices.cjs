@@ -44,6 +44,15 @@ async function main() {
     assert.equal(discounted.vatableSales, 10000);
     assert.equal(discounted.lessWithholdingTax, kind === "service" ? 200 : 100);
   }
+  for (const kind of ["service", "sales"]) {
+    const off = invoiceTotals({ ...fixture, invoiceKind: kind, withholdingApplied: false });
+    assert.equal(off.lessWithholdingTax, 0, "Withholding off prints 0");
+    assert.equal(off.totalAmountDue, off.totalSalesVatInclusive, "Withholding off: Total Amount Due equals Total Sales");
+    const on = invoiceTotals({ ...fixture, invoiceKind: kind, withholdingApplied: true });
+    assert.equal(on.lessWithholdingTax, kind === "service" ? 250 : 125);
+    assert.equal(on.totalAmountDue, kind === "service" ? 13750 : 13875);
+    assert.equal(off.grandTotal, 14000, "Receivable total never depends on withholding");
+  }
   for (const value of [[], ["Service"], ["PMS"], ["Parts", "PMS"]]) assert.throws(() => filters.validateSalesInvoiceCategories(value));
   assert.deepEqual(filters.validateSalesInvoiceCategories(["Parts", "Project"]), ["Parts", "Project"]);
   const source = { category: "Parts", totals: { grandTotal: 504 }, order: { salesOrderId: "SO-1", salesOrderNo: "SO-001", customerId: "C1", version: 1, billingType: "SALES_INVOICE", discountSettings: { mode: "OVERALL", type: "PERCENT", value: 10, basis: "VAT_INCLUSIVE", scope: "FULL_LINE" } }, items: [{ salesOrderItemId: "L1", salesOrderId: "SO-1", lineStatus: "ACTIVE", priceSource: "MANUAL", quotationLineReference: "", description: "Supply", quantity: 5, unitPrice: 112, discountAmount: 56, taxMode: "VAT_INCLUSIVE", taxRate: 0.12 }] };
@@ -82,7 +91,7 @@ async function main() {
     } },
     "@/lib/googleSheets": { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => "in-memory" },
     "@/lib/companySheets": { getCustomers: async () => [{ companyId: "C1", companyName: "Fixture Customer" }], getCompanies: async () => [{ companyId: "C1", companyName: "Fixture Customer" }] },
-    "@/lib/userSheets": { getUserById: async id => id === "invalid" ? undefined : { userId: id, fullName: `User ${id}` } },
+    "@/lib/userSheets": { getUsers: async () => [], getUserById: async id => id === "invalid" ? undefined : { userId: id, fullName: `User ${id}` } },
     "@/lib/serviceInvoiceBilling": billing, "@/lib/serviceInvoiceFilters": filters,
     "@/lib/documentHandoverSheets": { ensureAutomaticDocumentHandover: async entry => { handovers.push(entry); return { outcome: "created" }; } },
     "@/lib/deliverySheets": { resolveDeliveryReceiptReferences: async () => ({ salesOrderId: "SO-1", poNo: "PO1", trNo: "SO-001" }), resolveDeliveryReceiptDeliveredBy: async () => ({ deliveredById: "technician", deliveredByName: "Technician" }) },
@@ -128,9 +137,18 @@ async function main() {
     await assert.rejects(sales.updateServiceInvoiceCategory("1002", [], "tester"));
     const serviceList = await service.getServiceInvoices();
     assert.equal(serviceList.length, 1);
-    assert.equal(invoiceTotals(serviceList[0]).lessWithholdingTax, 250);
-    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 125);
-    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 13875);
+    // New invoices start without withholding.
+    assert.equal(serviceList[0].withholdingApplied, false);
+    assert.equal(invoiceTotals(serviceList[0]).lessWithholdingTax, 0);
+    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 0);
+    assert.equal(invoiceTotals(list.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 14000);
+    // Invoices saved before the option existed carry no flag and keep withholding.
+    for (const row of [db.ServiceInvoices[1], db.SalesInvoices[1]]) { const meta = JSON.parse(row[19]); delete meta.withholdingApplied; row[19] = JSON.stringify(meta); }
+    const legacyService = await service.getServiceInvoices(), legacySales = await sales.getServiceInvoices();
+    assert.equal(legacyService[0].withholdingApplied, undefined);
+    assert.equal(invoiceTotals(legacyService[0]).lessWithholdingTax, 250);
+    assert.equal(invoiceTotals(legacySales.find(invoice => invoice.invoiceNo === "1001")).lessWithholdingTax, 125);
+    assert.equal(invoiceTotals(legacySales.find(invoice => invoice.invoiceNo === "1001")).totalAmountDue, 13875);
 
     db.DocumentHandover.push(
       ["service-1", "service_invoice", "1001", "Fixture Customer", "", "", "", "", "", "handed_over"],
@@ -138,15 +156,17 @@ async function main() {
     );
     const actor = { userId: "admin", fullName: "Admin User" };
     const auth = { requireAuthenticatedSession: async () => actor, isAdminUser: () => true };
-    const uploadFolders = [];
+    const uploads = [];
+    const trashed = [];
     const google = {
       getSheetsClient: async () => sheets,
       getDatabaseSpreadsheetId: async () => "in-memory",
       getDriveUploadClient: async () => ({
         files: { create: async ({ requestBody }) => {
-          uploadFolders.push(...requestBody.parents);
-          return { data: { id: "sales-scan" } };
-        } },
+          uploads.push(requestBody);
+          return { data: { id: "sales-scan", createdTime: "2026-12-14T02:00:00.000Z" } };
+        }, list: async () => ({ data: { files: [{ id: "orphan", createdTime: "2026-12-14T01:00:00.000Z" }] } }),
+        update: async ({ fileId }) => { trashed.push(fileId); return { data: {} }; } },
         permissions: { create: async () => {} },
       }),
     };
@@ -159,9 +179,10 @@ async function main() {
     const { POST } = load("src/app/api/sales-invoices/upload-scanned/route.ts", {
       "@/lib/googleSheets": google,
       "@/lib/auth/session": auth,
+      "@/lib/scanUploadAccess": load("src/lib/scanUploadAccess.ts", { "@/lib/auth/session": auth }),
       "@/lib/salesInvoiceSheets": sales,
       "@/lib/documentHandoverSheets": tracker,
-      "@/lib/scannedCopyDrive": { scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
+      "@/lib/scannedCopyDrive": { ...load("src/lib/scannedCopyDrive.ts", { "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts") }), scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
       "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts"),
     });
     const form = new FormData();
@@ -172,7 +193,14 @@ async function main() {
     const scan = await response.json();
     assert.equal(scan.fileLink, "https://drive.google.com/file/d/sales-scan/view");
     assert.equal(scan.trackerWarning, undefined);
-    assert.deepEqual(uploadFolders, ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"]);
+    assert.equal(scan.fileName, "SI-1001-Fixture Customer (01-01-2024).pdf");
+    assert.deepEqual(uploads, [{
+      name: scan.fileName,
+      parents: ["1OvWCCqVw0KOSO48KjhcVhcvsweSKG7qY"],
+      mimeType: "application/pdf",
+      appProperties: { salesInvoiceScan: "1001" },
+    }]);
+    assert.deepEqual(trashed, ["orphan"], "An earlier upload that was never saved is trashed");
     assert.equal(JSON.parse(db.SalesInvoices[1][19]).scannedFileLink, scan.fileLink);
     assert.equal(db.DocumentHandover[1][9], "handed_over", "Same-number Service Invoice is unaffected");
     assert.equal(db.DocumentHandover[2][9], "returned", "Sales Invoice scan returns its tracker entry");

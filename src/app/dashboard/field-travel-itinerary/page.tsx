@@ -153,17 +153,17 @@ const STATUS_OPTIONS = [
 function statusBadgeClass(status: string): string {
   switch (status.toUpperCase()) {
     case "APPROVED":
-      return "bg-green-100 text-green-800";
+      return "bg-tint-green text-tint-green-foreground";
     case "REQUESTED_FOR_CHANGE":
-      return "bg-amber-100 text-amber-800";
+      return "bg-tint-amber text-warning";
     case "REJECTED":
-      return "bg-red-100 text-red-800";
+      return "bg-destructive/10 text-destructive";
     case "SENT":
-      return "bg-blue-100 text-blue-800";
+      return "bg-tint-blue text-primary";
     case "SAVED":
     case "DRAFT":
     default:
-      return "bg-gray-100 text-gray-800";
+      return "bg-muted text-foreground";
   }
 }
 
@@ -1721,7 +1721,7 @@ export default function FieldTravelItineraryPage() {
           </Button>
         ),
         cell: ({ row }) => (
-          <span className="font-mono text-blue-600 font-medium">
+          <span className="font-mono text-primary font-medium">
             {row.original.controlNo}
           </span>
         ),
@@ -1747,7 +1747,7 @@ export default function FieldTravelItineraryPage() {
         header: "File Link",
         cell: ({ row }) => {
           const item = row.original;
-          if (item.pdfStatus) return <span className="text-amber-600 text-xs">{item.pdfStatus === "FAILED" ? "PDF retry pending" : "PDF updating"}</span>;
+          if (item.pdfStatus) return <span className="text-warning text-xs">{item.pdfStatus === "FAILED" ? "PDF retry pending" : "PDF updating"}</span>;
           const link = item.ftiFileLink;
           if (!link) {
             return <span className="text-muted-foreground">—</span>;
@@ -1761,7 +1761,7 @@ export default function FieldTravelItineraryPage() {
               href={link}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-600 hover:underline font-medium"
+              className="text-primary hover:underline font-medium"
             >
               Open PDF
             </a>
@@ -1947,7 +1947,7 @@ export default function FieldTravelItineraryPage() {
         <div className="flex flex-wrap items-center gap-2">
           {formInfo?.isAdmin && (
             <Select value={userFilter} onValueChange={setUserFilter}>
-              <SelectTrigger className="h-9 w-[180px]">
+              <SelectTrigger className="h-9 md:h-8 w-[180px]">
                 <SelectValue placeholder="User" />
               </SelectTrigger>
               <SelectContent>
@@ -1965,7 +1965,7 @@ export default function FieldTravelItineraryPage() {
             onChange={(range) => setDateRange(range ?? {})}
           />
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="h-9 w-[160px]">
+            <SelectTrigger className="h-9 md:h-8 w-[160px]">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -2161,7 +2161,7 @@ export default function FieldTravelItineraryPage() {
                 <Label className="text-xs text-muted-foreground">
                   Control No.
                 </Label>
-                <p className="font-mono font-medium text-blue-600">
+                <p className="font-mono font-medium text-primary">
                   {formData.ftiRef}
                 </p>
               </div>
@@ -2399,7 +2399,7 @@ export default function FieldTravelItineraryPage() {
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Group</Label>
+                                <Label className="text-xs">Group</Label>
                                 <SearchableSelect
                                   value={seg.group}
                                   onValueChange={(v) => {
@@ -2434,7 +2434,7 @@ export default function FieldTravelItineraryPage() {
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Entry</Label>
+                                <Label className="text-xs">Entry</Label>
                                 <SearchableSelect
                                   value={seg.entry}
                                   onValueChange={(v) => {
@@ -2458,7 +2458,7 @@ export default function FieldTravelItineraryPage() {
                                 />
                               </div>
                               <div className="space-y-1">
-                                <Label className="text-[10px]">Exit</Label>
+                                <Label className="text-xs">Exit</Label>
                                 <SearchableSelect
                                   value={seg.exit}
                                   onValueChange={(v) => {
@@ -2633,7 +2633,7 @@ export default function FieldTravelItineraryPage() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 text-destructive"
+                    className="h-9 md:h-8 w-9 text-destructive"
                     onClick={() =>
                       setFormData((prev) => ({
                         ...prev,

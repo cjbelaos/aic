@@ -54,6 +54,13 @@ export async function POST(request: Request) {
         { status: 403 },
       );
     }
+    if (!user.active) {
+      return NextResponse.json(
+        { error: "This account is deactivated. Contact an administrator." },
+        { status: 403 },
+      );
+    }
+
     if (user.userRoleId === ACCOUNTING_ROLE_ID && !isSuperAdminUserId(user.userId)) {
       return NextResponse.json(
         { error: "This account is view only and cannot use the mobile app." },

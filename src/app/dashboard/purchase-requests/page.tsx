@@ -102,7 +102,7 @@ export default function PurchaseRequestsPage() {
       id: "status", header: "Status", accessorFn: (pr) => PR_STATUS_LABELS[pr.derivedStatus],
       cell: ({ row }) => {
         const warn = salesOrderWarning(row.original.salesOrderStatus);
-        return <div className="flex flex-wrap gap-1"><Badge variant={STATUS_VARIANT[row.original.derivedStatus]}>{PR_STATUS_LABELS[row.original.derivedStatus]}</Badge>{warn && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">{warn}</Badge>}</div>;
+        return <div className="flex flex-wrap gap-1"><Badge variant={STATUS_VARIANT[row.original.derivedStatus]}>{PR_STATUS_LABELS[row.original.derivedStatus]}</Badge>{warn && <Badge variant="outline" className="border-warning/40 text-warning">{warn}</Badge>}</div>;
       },
     },
     {
@@ -122,9 +122,7 @@ export default function PurchaseRequestsPage() {
     <>
       <div className="min-w-0 space-y-4 p-3 sm:p-6">
         <DocumentRegisterHeader
-          eyebrow="Purchase management"
           title="Purchase Requests"
-          description="Items technicians need for confirmed sales orders."
           loading={loading}
           actions={<Button onClick={() => { setEditing(null); setFormOpen(true); }}><Plus className="mr-2 h-4 w-4" />New request</Button>}
           cards={(["all", ...STATUS_ORDER] as const).map((s) => ({
@@ -136,7 +134,7 @@ export default function PurchaseRequestsPage() {
         />
         <EntityTable
           title="Purchase Requests"
-          hideMobileTitle
+          hideHeader
           columns={columns}
           data={filtered}
           loading={loading}

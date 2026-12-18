@@ -25,7 +25,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LogoLoader } from "@/components/ui/logo-loader";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -45,6 +45,9 @@ import {
 
 export { ArrowUpDown };
 
+/** Optional per-column classes for the desktop table (width, visibility). */
+type ColumnMeta = { className?: string } | undefined;
+
 interface EntityTableProps<TData> {
   title: string;
   hideMobileTitle?: boolean;
@@ -53,8 +56,15 @@ interface EntityTableProps<TData> {
   /** Controlled search is filtered by the parent so reports share the same rows. */
   searchValue?: string;
   onSearchChange?: (value: string) => void;
-  searchPlaceholder?: string;
+  /** Names what search covers; the placeholder stays short so every search box matches. */
+  searchHint?: string;
+  /** Pass only while a filter or search is active. */
+  onClearFilters?: () => void;
+  /** Fixed column widths and tight desktop rows; give each column a width in meta.className. */
+  compact?: boolean;
   sortableHeaders?: boolean;
+  /** Order shown before the user picks a column. */
+  initialSorting?: SortingState;
   belowToolbar?: React.ReactNode;
   hideTransferButtons?: boolean;
   hideImportButton?: boolean;
@@ -75,6 +85,10 @@ interface EntityTableProps<TData> {
   onRowClick?: (row: TData) => void;
   getRowClassName?: (row: TData) => string;
   getRowId?: (row: TData) => string;
+  /** Which rows a "select" column may check. Selection is keyed by getRowId. */
+  enableRowSelection?: (row: TData) => boolean;
+  /** Controls shown above the table while rows are selected. */
+  selectionActions?: (rows: TData[], clear: () => void) => React.ReactNode;
   mobileLayout?: {
     primary: string[];
     labels: Record<string, string>;
@@ -91,8 +105,11 @@ export function EntityTable<TData>({
   hideHeader = false,
   searchValue,
   onSearchChange,
-  searchPlaceholder,
+  searchHint,
+  onClearFilters,
+  compact = false,
   sortableHeaders = false,
+  initialSorting = [],
   belowToolbar,
   hideTransferButtons = false,
   hideImportButton = false,
@@ -111,9 +128,11 @@ export function EntityTable<TData>({
   onRowClick,
   getRowClassName,
   getRowId,
+  enableRowSelection,
+  selectionActions,
   mobileLayout,
 }: EntityTableProps<TData>) {
-  const [requestedSorting, setSorting] = React.useState<SortingState>([]);
+  const [requestedSorting, setSorting] = React.useState<SortingState>(initialSorting);
   const sorting = React.useMemo(() => sortableHeaders
     ? requestedSorting.filter(({ id }) => columns.some((column) =>
       (column.id ?? ("accessorKey" in column ? column.accessorKey : undefined)) === id,
@@ -129,7 +148,7 @@ export function EntityTable<TData>({
 
   const actionColumn: ColumnDef<TData> = {
     id: "actions",
-    header: "Action",
+    header: "Actions",
     cell: ({ row }) => (
       <div className="flex items-center gap-1">
         {onView && (
@@ -191,6 +210,7 @@ export function EntityTable<TData>({
     getPaginationRowModel: getPaginationRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getRowId,
+    enableRowSelection: enableRowSelection ? (row) => enableRowSelection(row.original) : true,
     manualPagination: false,
     manualFiltering: onSearchChange !== undefined,
     autoResetPageIndex: true,
@@ -268,8 +288,23 @@ export function EntityTable<TData>({
     }
   };
 
+  const searchInput = !hideSearch && <Input
+    aria-label={searchHint ?? `Search ${title}`}
+    title={searchHint}
+    placeholder="Search..."
+    value={searchValue ?? globalFilter}
+    onChange={(e) => {
+      if (onSearchChange) onSearchChange(e.target.value);
+      else setGlobalFilter(e.target.value);
+      if (pagination.pageIndex !== 0) {
+        setPagination((p) => ({ ...p, pageIndex: 0 }));
+      }
+    }}
+    className="h-8 w-full sm:w-[220px]"
+  />;
+
   return (
-    <div className="space-y-4 min-w-0" data-mobile-list={!!mobileLayout}>
+    <div className={cn("space-y-4 min-w-0", compact && "compact-register")} data-mobile-list={!!mobileLayout}>
       {/* Header row */}
       {!hideHeader && <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h1 className={hideMobileTitle ? "sr-only" : "text-lg font-semibold"}>{title}</h1>
@@ -278,7 +313,7 @@ export function EntityTable<TData>({
         ) : onCreateNew ? (
           <Button
             onClick={onCreateNew}
-            className="bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-600 text-white w-full sm:w-auto"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring w-full sm:w-auto"
           >
             <Plus className="mr-2 h-4 w-4" />
             Create New
@@ -287,10 +322,9 @@ export function EntityTable<TData>({
       </div>}
 
       {/* Card */}
-      <div className="rounded-md border bg-card p-4 space-y-4 overflow-hidden flex flex-col">
+      <div className="rounded-xl border border-border/70 bg-card p-4 space-y-4 overflow-hidden flex flex-col shadow-card">
         {/* Toolbar */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          {/* Left */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground whitespace-nowrap">
               Show
@@ -320,22 +354,14 @@ export function EntityTable<TData>({
 
             {toolbarFilters}
 
-            {!hideTransferButtons && <>
-            {/* Export */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={handleExport}
-              disabled={!onExport}
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
+            {!hideTransferButtons && onExport && (
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleExport}>
+                <Download className="h-3.5 w-3.5" />
+                Export
+              </Button>
+            )}
 
-            {/* Import */}
-            {!hideImportButton && <>
+            {!hideTransferButtons && !hideImportButton && onImport && <>
               <input
                 ref={importRef}
                 type="file"
@@ -343,37 +369,24 @@ export function EntityTable<TData>({
                 className="hidden"
                 onChange={handleFileChange}
               />
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={handleImportClick}
-                disabled={!onImport}
-              >
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleImportClick}>
                 <Upload className="h-3.5 w-3.5" />
                 Import
               </Button>
             </>}
-            </>}
+
+            {onClearFilters && <Button type="button" variant="ghost" size="sm" onClick={onClearFilters}>Clear filters</Button>}
           </div>
 
-          {/* Right: search */}
-          {!hideSearch && <Input
-            aria-label={searchPlaceholder ?? `Search ${title}`}
-            placeholder={searchPlaceholder ?? "Search..."}
-            value={searchValue ?? globalFilter}
-            onChange={(e) => {
-              if (onSearchChange) onSearchChange(e.target.value);
-              else setGlobalFilter(e.target.value);
-              if (pagination.pageIndex !== 0) {
-                setPagination((p) => ({ ...p, pageIndex: 0 }));
-              }
-            }}
-            className={cn("h-8 w-full", searchPlaceholder ? "sm:w-[270px]" : "sm:w-[220px]")}
-          />}
+          {searchInput}
         </div>
 
         {belowToolbar}
+
+        {selectionActions && table.getSelectedRowModel().rows.length > 0 && selectionActions(
+          table.getSelectedRowModel().rows.map((row) => row.original),
+          () => table.resetRowSelection(),
+        )}
 
         {mobileLayout && <div className="space-y-3 md:hidden">
           <label className="flex flex-wrap items-center gap-2 text-sm">Sort by
@@ -383,7 +396,7 @@ export function EntityTable<TData>({
             </SelectContent></Select>
             {sorting.length > 0 && <Button variant="outline" onClick={() => setSorting([{ ...sorting[0], desc: !sorting[0].desc }])}>{sorting[0].desc ? "Descending" : "Ascending"}</Button>}
           </label>
-          {loading ? <div className="flex justify-center py-10"><LogoLoader label="Loading records…" size={48} /></div> : !table.getRowModel().rows.length ? <div className="py-8 text-center text-muted-foreground">{emptyState}</div> : table.getRowModel().rows.map(row => {
+          {loading ? <div className="space-y-2 p-2"><span role="status" className="sr-only">Loading records…</span>{Array.from({ length: pagination.pageSize }, (_, i) => <div key={i} aria-hidden="true" className="space-y-2 rounded-xl border p-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-1/2" /></div>)}</div> : !table.getRowModel().rows.length ? <div className="py-8 text-center text-muted-foreground">{emptyState}</div> : table.getRowModel().rows.map(row => {
             const cells = row.getVisibleCells();
             const field = (cell: typeof cells[number]) => <div key={cell.id} className="min-w-0 space-y-1"><dt className="text-xs text-muted-foreground">{mobileLayout.labels[cell.column.id] ?? cell.column.id}</dt><dd className="break-words text-sm [overflow-wrap:anywhere]">{flexRender(cell.column.columnDef.cell, cell.getContext())}</dd></div>;
             const statusCell = cells.find(cell => cell.column.id === "status");
@@ -407,9 +420,9 @@ export function EntityTable<TData>({
                     const canSort = sortableHeaders && !header.isPlaceholder && header.column.getCanSort();
                     const direction = canSort ? header.column.getIsSorted() : false;
                     return (
-                      <TableHead key={header.id} className="font-semibold" aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : undefined}>
+                      <TableHead key={header.id} className={cn("font-medium text-muted-foreground", (header.column.columnDef.meta as ColumnMeta)?.className)} aria-sort={direction ? (direction === "asc" ? "ascending" : "descending") : undefined}>
                         {canSort ? (
-                          <Button type="button" variant="ghost" size="sm" className="h-auto gap-1.5 whitespace-normal px-0 py-2 text-left font-semibold" onClick={() => header.column.toggleSorting()}>
+                          <Button type="button" variant="ghost" size="sm" className="h-auto gap-1.5 whitespace-normal px-0 py-2 text-left font-medium" onClick={() => header.column.toggleSorting()}>
                             {label}
                             {direction === "asc" ? <ArrowUp aria-hidden="true" /> : direction === "desc" ? <ArrowDown aria-hidden="true" /> : <ArrowUpDown aria-hidden="true" />}
                           </Button>
@@ -422,14 +435,20 @@ export function EntityTable<TData>({
             </TableHeader>
             <TableBody>
               {loading ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={allColumns.length}
-                    className="h-32 text-center text-muted-foreground"
-                  >
-                    <LogoLoader label="Loading records…" size={48} />
-                  </TableCell>
-                </TableRow>
+                <>
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={allColumns.length} className="p-0">
+                      <span role="status" className="sr-only">Loading records…</span>
+                    </TableCell>
+                  </TableRow>
+                  {Array.from({ length: pagination.pageSize }, (_, i) => (
+                    <TableRow key={i} aria-hidden="true" className="h-9 hover:bg-transparent">
+                      {allColumns.map((_, c) => (
+                        <TableCell key={c}><Skeleton className="h-3" style={{ width: `${55 + ((i * 7 + c * 13) % 40)}%` }} /></TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </>
               ) : table.getRowModel().rows.length ? (
                 table.getRowModel().rows.map((row) => (
                   <TableRow
@@ -438,7 +457,7 @@ export function EntityTable<TData>({
                     className={`${onRowClick ? "cursor-pointer" : ""} ${getRowClassName?.(row.original) ?? ""}`}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
+                      <TableCell key={cell.id} className={(cell.column.columnDef.meta as ColumnMeta)?.className}>
                         {flexRender(
                           cell.column.columnDef.cell,
                           cell.getContext(),
@@ -498,7 +517,7 @@ export function EntityTable<TData>({
                   type="button"
                   variant={pageIndex === p ? "default" : "outline"}
                   size="icon"
-                  className={`${mobileLayout ? "hidden md:inline-flex " : ""}h-8 w-8 flex-shrink-0 ${pageIndex === p ? "bg-blue-600 text-white hover:bg-blue-700" : ""}`}
+                  className={`${mobileLayout ? "hidden md:inline-flex " : ""}h-8 w-8 flex-shrink-0 ${pageIndex === p ? "bg-primary text-primary-foreground hover:bg-primary/90" : ""}`}
                   onClick={() =>
                     handlePageClick(() => table.setPageIndex(p))
                   }

@@ -10,7 +10,8 @@ export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const file = formData.get("signature") as File | null;
-    const username = (formData.get("username") as string) || session.username;
+    // Always the signed-in user: a client-supplied username would let anyone replace another person's signature.
+    const username = session.username;
 
     if (!file) {
       return NextResponse.json(

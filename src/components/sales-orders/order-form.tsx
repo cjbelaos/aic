@@ -181,7 +181,7 @@ export function OrderForm({ initial, options, submitLabel, onSubmit, onCancel, c
 
       {onCreateFromQuotation ? (
         <Card className="gap-4">
-          <CardHeader><CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-blue-600" />Quotation Number</CardTitle><p className="text-sm text-muted-foreground">Select an existing quotation, or enter an external quotation number that has no internal record. Each selected quotation has one active Sales Order; selecting it again opens the existing order instead of creating a duplicate.</p></CardHeader>
+          <CardHeader><CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-primary" />Quotation Number</CardTitle><p className="text-sm text-muted-foreground">Select an existing quotation, or enter an external quotation number that has no internal record. Each selected quotation has one active Sales Order; selecting it again opens the existing order instead of creating a duplicate.</p></CardHeader>
           <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
             {header.quotationSource === "EXTERNAL" ? (
               <Field label={EXTERNAL_QUOTATION_FIELD_LABEL} required className="min-w-0 flex-1">
@@ -215,7 +215,7 @@ export function OrderForm({ initial, options, submitLabel, onSubmit, onCancel, c
       ) : null}
 
       <Card className="gap-4">
-        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><ShoppingCart className="h-4 w-4 text-blue-600" />Order information</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><ShoppingCart className="h-4 w-4 text-primary" />Order information</CardTitle></CardHeader>
         <CardContent className="space-y-5">
           <div className="grid gap-4 md:grid-cols-12">
             <Field label="Customer" required className="md:col-span-6"><SearchableSelect value={header.customerId} onValueChange={(value) => patchHeader({ customerId: value })} options={options.customers.map((customer) => ({ value: customer.customerId, label: customer.companyName }))} placeholder="Select customer…" searchPlaceholder="Search customer…" /></Field>
@@ -243,7 +243,7 @@ export function OrderForm({ initial, options, submitLabel, onSubmit, onCancel, c
       {enableReferenceUploads ? (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-blue-600" />Reference documents</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4 text-primary" />Reference documents</CardTitle>
             <p className="text-sm text-muted-foreground">For an internal quotation, its saved PDF is used automatically. You can attach the customer&apos;s PO when creating the order.</p>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
@@ -274,9 +274,9 @@ export function OrderForm({ initial, options, submitLabel, onSubmit, onCancel, c
         {creationChoices ? (
           <>
             <Button type="button" variant="outline" disabled={submitting || lines.length === 0} onClick={() => void submit("DRAFT")}>{submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Save Draft</Button>
-            <Button type="button" className="bg-blue-600 text-white hover:bg-blue-700 focus-visible:ring-blue-600" disabled={submitting || lines.length === 0} onClick={() => void submit("CONFIRMED")}>{submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Create Confirmed Order</Button>
+            <Button type="button" className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring" disabled={submitting || lines.length === 0} onClick={() => void submit("CONFIRMED")}>{submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Create Confirmed Order</Button>
           </>
-        ) : <Button type="submit" className="bg-blue-600 text-white hover:bg-blue-700 focus-visible:ring-blue-600" disabled={submitting || lines.length === 0}>{submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{submitting ? "Saving…" : submitLabel}</Button>}
+        ) : <Button type="submit" className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring" disabled={submitting || lines.length === 0}>{submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{submitting ? "Saving…" : submitLabel}</Button>}
       </div>
     </form>
   );

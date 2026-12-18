@@ -60,8 +60,8 @@ export function InvoiceItemsTally({ orderId, items, discountSettings, invoiceKin
             <span>Billed on other invoices: <span className="text-foreground">{peso(tally.billedElsewhere)}</span></span>
             <span>Remaining to bill: <span className="text-foreground">{peso(tally.remaining)}</span></span>
           </div>
-          {tally.status === "match" && <p className="text-emerald-600 dark:text-emerald-400">✓ Tallied: this invoice matches the remaining balance.</p>}
-          {tally.status === "under" && <p className="text-amber-600 dark:text-amber-400">This invoice is {peso(-tally.difference)} below the remaining balance (partial billing).</p>}
+          {tally.status === "match" && <p className="text-success">✓ Tallied: this invoice matches the remaining balance.</p>}
+          {tally.status === "under" && <p className="text-warning">This invoice is {peso(-tally.difference)} below the remaining balance (partial billing).</p>}
           {tally.status === "over" && <p role="alert" className="text-destructive">This invoice is {peso(tally.difference)} over the remaining balance and can&apos;t be saved.</p>}
         </div>
       )}

@@ -49,7 +49,7 @@ export function PurchaseRequestDetailDialog({ pr, onClose, onChanged }: { pr: Pr
           <DialogTitle className="flex flex-wrap items-center gap-2">
             {pr.prNo || "Draft purchase request"}
             <Badge variant="secondary">{PR_STATUS_LABELS[pr.derivedStatus]}</Badge>
-            {warn && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-400">{warn}</Badge>}
+            {warn && <Badge variant="outline" className="border-warning/40 text-warning">{warn}</Badge>}
           </DialogTitle>
           <DialogDescription>{[prReferenceLabel(pr), pr.customerNameSnapshot].filter((v) => v && v !== "—").join(" · ") || "No sales order or contract"}</DialogDescription>
         </DialogHeader>

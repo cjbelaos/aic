@@ -1,11 +1,13 @@
-import { recordServiceInvoiceScan } from "@/lib/serviceInvoiceSheets";
+import { recordServiceInvoiceScan, readInvoiceItemRows } from "@/lib/serviceInvoiceSheets";
 import { trackerWarningAfterScan } from "@/lib/documentHandoverSheets";
 import { NextRequest, NextResponse } from "next/server";
-import { trashReplacedScan, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
+import { trashReplacedScan, trashLeftoverScans, SERVICE_INVOICE_SCAN_KEY, noDateWarning, scanCustomerName } from "@/lib/scannedCopyDrive";
 import { scanExtension, scannedCopyFileName } from "@/lib/scannedCopyFileName";
 import { Readable } from "stream";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { canUploadScans, SCAN_UPLOAD_FORBIDDEN_MESSAGE } from "@/lib/scanUploadAccess";
+import { categoryForInvoice, isPmsCategory } from "@/lib/serviceInvoiceFilters";
+import { readInvoiceCategoryLookup } from "@/lib/invoiceCategoryLookup";
 import { getDriveUploadClient } from "@/lib/googleSheets";
 import { findRecordRow } from "@/lib/recordRow";
 import { isPostgresBackend } from "@/lib/db/postgres";
@@ -79,11 +81,39 @@ export async function POST(req: NextRequest) {
       );
     }
     const customerName = await scanCustomerName(String(invoiceRow[2] ?? "").trim());
-    let previousScan: string | undefined;
+    let metadata: { scannedFileLink?: unknown; manualCategories?: string[] } = {};
     try {
-      previousScan = String(JSON.parse(String(invoiceRow[19] || "{}")).scannedFileLink || "") || undefined;
+      metadata = JSON.parse(String(invoiceRow[19] || "{}")) ?? {};
     } catch {
-      previousScan = undefined;
+      // Legacy plain-text status in T.
+    }
+    const previousScan = String(metadata.scannedFileLink || "") || undefined;
+
+    // A PMS invoice's name carries the billed period, read from its lines. Decided as the
+    // register does; if that fails the scan is still saved, without the tag.
+    let pmsLines: string[] | undefined;
+    let pmsCheckFailed = false;
+    try {
+      const drNumber = parseInt(String(invoiceRow[11] ?? ""), 10) || undefined;
+      const salesOrderId = String(invoiceRow[18] ?? "").trim() || undefined;
+      // Only a DR or Sales Order link needs the Sales Order tabs (Sheets read quota).
+      const { categories, deliveryLinks } = drNumber || salesOrderId
+        ? await readInvoiceCategoryLookup(drNumber != null)
+        : { categories: new Map<string, string>(), deliveryLinks: new Map<number, string>() };
+      const category = categoryForInvoice({
+        contractId: String(invoiceRow[10] ?? "").trim() || undefined,
+        drNumber,
+        salesOrderId,
+        manualCategories: Array.isArray(metadata.manualCategories) ? metadata.manualCategories : undefined,
+      }, categories, deliveryLinks);
+      if (isPmsCategory(category)) {
+        pmsLines = (await readInvoiceItemRows())
+          .filter((row) => String(row[0] ?? "").trim() === invoiceNo)
+          .map((row) => String(row[1] ?? ""));
+      }
+    } catch (pmsError) {
+      pmsCheckFailed = true;
+      console.warn("Could not check the invoice for PMS:", pmsError);
     }
     const legacyLink = String(invoiceRow[9] ?? "").trim() || undefined;
     const { name: fileName, usedToday } = scannedCopyFileName({
@@ -92,6 +122,7 @@ export async function POST(req: NextRequest) {
       number: invoiceNo,
       customer: customerName,
       extension: scanExtension(file.name, file.type),
+      pmsLines,
     });
 
     // 2. Upload the scanned file to Drive.
@@ -103,12 +134,13 @@ export async function POST(req: NextRequest) {
         name: fileName,
         parents: [scanFolderId],
         mimeType: file.type || "application/octet-stream",
+        appProperties: { [SERVICE_INVOICE_SCAN_KEY]: invoiceNo },
       },
       media: {
         mimeType: file.type || "application/octet-stream",
         body: Readable.from(buffer),
       },
-      fields: "id, webViewLink",
+      fields: "id, webViewLink, createdTime",
     });
 
     const fileId = uploadedFile.data.id || "";
@@ -132,11 +164,15 @@ export async function POST(req: NextRequest) {
     // Follow-up steps never undo the saved scan; they come back as warnings.
     const warnings: string[] = [];
     if (usedToday) warnings.push(noDateWarning("Service Invoice"));
+    if (pmsCheckFailed) warnings.push("Could not check whether this is a PMS invoice, so the file name has no PMS tag.");
     // Older scans are known only by the SI-SCANNED_ name on the J link; J may also be a generated PDF.
     const replaceWarning = previousScan
       ? await trashReplacedScan(drive, previousScan)
       : await trashReplacedScan(drive, legacyLink, { onlyIfNamePrefix: "SI-SCANNED_" });
     if (replaceWarning) warnings.push(replaceWarning);
+    // An upload that stored its file but failed to save it left no link to replace.
+    const leftoverWarning = await trashLeftoverScans(drive, SERVICE_INVOICE_SCAN_KEY, invoiceNo, { id: fileId, createdTime: uploadedFile.data.createdTime ?? "" });
+    if (leftoverWarning) warnings.push(leftoverWarning);
 
     // The signed copy is back: receive and verify it in the Document Tracker.
     const trackerWarning = await trackerWarningAfterScan({

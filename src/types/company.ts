@@ -12,6 +12,11 @@ export interface Company {
   latitude: number | undefined;
   longitude: number | undefined;
   status: "active" | "inactive";
+  // Audit log (Companies columns J:M). Empty on rows made before logging began.
+  createdBy?: string;
+  createdAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export type CreateCompanyPayload = Omit<Company, "id" | "row">;

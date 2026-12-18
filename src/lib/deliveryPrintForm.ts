@@ -53,13 +53,40 @@ export function billingCompanyOptions(
 
 export interface DeliveredToParty { name: string; address: string; tin: string }
 
-/** Who the "Delivered to" block names: the FOR client on the Golden East form, else the DR's company. */
+/** True when `branchName` is "<parentName> - <branch>": a branch of the same business, not a separate client. */
+export function isSameNameBranch(parentName: string | undefined, branchName: string | undefined): boolean {
+  const parent = (parentName ?? "").trim().toUpperCase();
+  const branch = (branchName ?? "").trim().toUpperCase();
+  return !!parent && branch.startsWith(`${parent} - `);
+}
+
+/** Who the "Delivered to" block names: a same-name branch prints the company's name at the branch's
+ *  address; else the FOR client on the Golden East form, and the DR's company otherwise. */
 export function deliveredToParty(
   dr: { companyName: string; address: string; tin: string; forCompanyName?: string; forCompanyAddress?: string; forCompanyTin?: string },
   form: DeliveryReceiptPrintForm,
 ): DeliveredToParty {
+  if (isSameNameBranch(dr.companyName, dr.forCompanyName)) {
+    return { name: dr.companyName, address: dr.forCompanyAddress || dr.address, tin: dr.forCompanyTin || dr.tin };
+  }
   if (form === "golden-east" && dr.forCompanyName) {
     return { name: dr.forCompanyName, address: dr.forCompanyAddress || "", tin: dr.forCompanyTin || "" };
   }
   return { name: dr.companyName, address: dr.address, tin: dr.tin };
+}
+
+type PartyRecord = { companyId: string; companyName: string; address?: string; tin?: string; billingCompanyId?: string };
+
+/** Address and TIN a service invoice prints under its billing customer's name: the same-name
+ *  branch's when the invoice's DR was FOR one (`drCompanyId` is set only then), else the customer's. */
+export function billedPartyDetails(
+  customer: PartyRecord | undefined,
+  companies: PartyRecord[],
+  context?: { serviceCompanyId?: string; drCompanyId?: string },
+): { address: string; tin: string } {
+  const branch = customer && context?.drCompanyId === customer.companyId
+    ? companies.find((c) => c.companyId === context.serviceCompanyId && c.billingCompanyId === customer.companyId
+      && isSameNameBranch(customer.companyName, c.companyName))
+    : undefined;
+  return { address: branch?.address || customer?.address || "", tin: branch?.tin || customer?.tin || "" };
 }

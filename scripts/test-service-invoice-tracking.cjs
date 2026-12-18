@@ -26,8 +26,9 @@ async function main() {
   let row=Array(21).fill(''); row[0]='1001';row[1]='2026-10-02';row[2]='c1';row[3]='Admin';row[8]='created';row[12]='tech';row[13]='Technician';row[20]='TR_NUMBER';
   row[19]=JSON.stringify({manualCategories:['Parts'],status:'COMPLETED',fulfillmentIds:['f1'],custom:'preserve'});
   let writes=[]; let filesRead=0; let fixtureRows;
+  let invoiceRowFixture, itemFixture, lookup=async()=>({categories:new Map(),deliveryLinks:new Map()});
   const sheets={spreadsheets:{values:{
-    get:async({range})=>({data:{values:range.endsWith('A2:A')?(fixtureRows||[row]).map(item=>[item[0]]):range.endsWith('A2:U')?(fixtureRows||[row]):range.endsWith('T2')?[[row[19]]]:range.endsWith('T3')?[['{}']]:range.startsWith('ServiceInvoiceItems')?[]:[row]}}),
+    get:async({range})=>invoiceRowFixture&&range.startsWith('ServiceInvoices!A')&&range.endsWith('T2')?{data:{values:[invoiceRowFixture]}}:itemFixture&&range.startsWith('ServiceInvoiceItems')?{data:{values:itemFixture}}:({data:{values:range.endsWith('A2:A')?(fixtureRows||[row]).map(item=>[item[0]]):range.endsWith('A2:U')?(fixtureRows||[row]):range.endsWith('T2')?[[row[19]]]:range.endsWith('T3')?[['{}']]:range.startsWith('ServiceInvoiceItems')?[]:[row]}}),
     batchUpdate:async(request)=>{writes.push(request);for(const entry of request.requestBody.data){if(entry.range.endsWith('T2'))row[19]=entry.values[0][0];if(entry.range.endsWith('G2:I2'))row[8]=entry.values[0][2];if(entry.range.endsWith('J2'))row[9]=entry.values[0][0];}},
     update:async(request)=>{writes.push(request);if(request.range.endsWith('A2:U2'))row=request.requestBody.values[0];},
   }}};
@@ -37,6 +38,7 @@ async function main() {
     '@/lib/googleSheets':{getSheetsClient:async()=>sheets,getDatabaseSpreadsheetId:async()=>'fixture',getDriveUploadClient:async()=>drive},
     '@/lib/serviceInvoiceFilters':filters,
     '@/lib/companySheets':{getCompanies:async()=>[]},
+    '@/lib/userSheets':{getUsers:async()=>[]},
     '@/lib/documentHandoverSheets':{getDocumentHandovers:async()=>[]},
   });
   await storage.updateServiceInvoicePayment('1001','partial','admin');
@@ -92,8 +94,11 @@ async function main() {
   const upload=load('src/app/api/service-invoices/upload-scanned/route.ts',{
     '@/lib/auth/session':{requireAuthenticatedSession:async()=>session},
     '@/lib/googleSheets':{getSheetsClient:async()=>sheets,getDatabaseSpreadsheetId:async()=>'fixture',getDriveUploadClient:async()=>({files:{create:async({requestBody})=>{uploadedName=requestBody.name;return {data:{id:'newscan'}};}},permissions:{create:async()=>{}}})},
+    '@/lib/scanUploadAccess':{canUploadScans:async()=>true,SCAN_UPLOAD_FORBIDDEN_MESSAGE:'no'},
+    '@/lib/serviceInvoiceFilters':filters,
+    '@/lib/invoiceCategoryLookup':{readInvoiceCategoryLookup:(links)=>lookup(links)},
     '@/lib/scannedCopyFileName':load('src/lib/scannedCopyFileName.ts'),
-    '@/lib/scannedCopyDrive':{scanCustomerName:async(id)=>id,trashReplacedScan:async()=>undefined,noDateWarning:(label)=>`no date ${label}`},
+    '@/lib/scannedCopyDrive':{scanCustomerName:async(id)=>id,trashReplacedScan:async()=>undefined,trashLeftoverScans:async()=>undefined,SERVICE_INVOICE_SCAN_KEY:'serviceInvoiceScan',noDateWarning:(label)=>`no date ${label}`},
     '@/lib/serviceInvoiceSheets':{recordServiceInvoiceScan:async(no,link,actor)=>{scanSaved={no,link,actor};}},
     '@/lib/documentHandoverSheets':{trackerWarningAfterScan:async(input)=>{trackerStep=input;return undefined;}},
     '@/lib/companySheets':{getCompanies:async()=>[]},
@@ -101,14 +106,69 @@ async function main() {
   const form=new FormData();form.append('invoiceNo','1002');form.append('file',new File(['PDF fixture'],'scan.pdf',{type:'application/pdf'}));
   assert.equal((await upload.POST(new Request('http://test',{method:'POST',body:form}))).status,200);
   assert.deepEqual(scanSaved,{no:'1002',link:'https://drive.google.com/file/d/newscan/view',actor:'admin'});
-  // Scans are named SR-{MM}-{DD}-{YYYY}-{No.}-{Customer}; this fixture row has no date or customer.
-  assert.match(uploadedName,/^SR-\d{2}-\d{2}-\d{4}-1002\.pdf$/);
+  assert.match(uploadedName,/^SR-1002 \(\d{2}-\d{2}-\d{4}\)\.pdf$/);
   // The saved scan then returns its Document Tracker entry as the uploader.
   assert.equal(trackerStep.documentType,'service_invoice');assert.equal(trackerStep.documentNumber,'1002');assert.equal(trackerStep.actor,session);
   let posted;
   const service=load('src/lib/services/service-invoice.service.ts',{axios:{post:async(_url,data)=>{posted=data;return {data:{fileLink:'scan'}};}}}).default;
   await service.uploadScanned('1002',new File(['PDF fixture'],'scan.pdf',{type:'application/pdf'}));
   assert.equal(posted.get('invoiceNo'),'1002');
+  // Contract and manual PMS need no Sales Order or DR reads.
+  lookup=async()=>{throw new Error('lookup not needed');};
+  const uploadAs=async({contractId='',drNumber='',metadata={},lines=[]})=>{
+    invoiceRowFixture=Array(21).fill('');
+    Object.assign(invoiceRowFixture,{0:'1002',1:'2026-10-10',2:'c1',10:contractId,11:drNumber,19:JSON.stringify(metadata)});
+    itemFixture=lines.map(line=>['1002',line]);
+    itemFixture.push(['9999','PMS FOR THE MONTH OF JANUARY 2020']);
+    const body=new FormData();body.append('invoiceNo','1002');body.append('file',new File(['PDF'],'scan.pdf',{type:'application/pdf'}));
+    return (await upload.POST(new Request('http://test',{method:'POST',body}))).json();
+  };
+  await uploadAs({contractId:'CON-1',lines:['PMS FOR THE MONTH OF SEPTEMBER 2026']});
+  assert.equal(uploadedName,'SR-1002-c1 (PMS SEP 2026) (10-10-2026).pdf');
+  await uploadAs({metadata:{manualCategories:['PMS']}});
+  assert.equal(uploadedName,'SR-1002-c1 (PMS OCT 2026) (10-10-2026).pdf');
+  lookup=async(links)=>{assert.equal(links,true);return {categories:new Map([['so1','Parts / PMS']]),deliveryLinks:new Map([[5,'so1']])};};
+  await uploadAs({drNumber:'5'});
+  assert.equal(uploadedName,'SR-1002-c1 (PMS OCT 2026) (10-10-2026).pdf');
+  lookup=async()=>{throw new Error('Sheets quota');};
+  const degraded=await uploadAs({drNumber:'5'});
+  assert.equal(uploadedName,'SR-1002-c1 (10-10-2026).pdf');
+  assert.equal(degraded.success,true);assert.match(degraded.statusWarning,/PMS tag/);
+  // A scan that reached Drive but was never saved on the invoice goes to the trash with the next upload.
+  const stored=[]; let clock=0; let saveFails=true;
+  const fakeDrive={
+    files:{
+      create:async({requestBody})=>{const file={id:'f'+(++clock),name:requestBody.name,appProperties:requestBody.appProperties,createdTime:'2026-12-14T0'+clock+':00:00.000Z',trashed:false};stored.push(file);return {data:{id:file.id,createdTime:file.createdTime}};},
+      list:async({q})=>{const [,key,value]=/key='([^']+)' and value='([^']+)'/.exec(q);return {data:{files:stored.filter(file=>!file.trashed&&file.appProperties?.[key]===value)}};},
+      get:async({fileId})=>({data:stored.find(file=>file.id===fileId)}),
+      update:async({fileId,requestBody})=>{Object.assign(stored.find(file=>file.id===fileId),requestBody);return {data:{}};},
+    },
+    permissions:{create:async()=>{}},
+  };
+  const retryRoute=load('src/app/api/service-invoices/upload-scanned/route.ts',{
+    '@/lib/auth/session':{requireAuthenticatedSession:async()=>session},
+    '@/lib/googleSheets':{getSheetsClient:async()=>sheets,getDatabaseSpreadsheetId:async()=>'fixture',getDriveUploadClient:async()=>fakeDrive},
+    '@/lib/scanUploadAccess':{canUploadScans:async()=>true,SCAN_UPLOAD_FORBIDDEN_MESSAGE:'no'},
+    '@/lib/serviceInvoiceFilters':filters,
+    '@/lib/invoiceCategoryLookup':{readInvoiceCategoryLookup:async()=>({categories:new Map(),deliveryLinks:new Map()})},
+    '@/lib/scannedCopyFileName':load('src/lib/scannedCopyFileName.ts'),
+    '@/lib/scannedCopyDrive':load('src/lib/scannedCopyDrive.ts',{'@/lib/companySheets':{getCompanies:async()=>[]},'@/lib/scannedCopyFileName':load('src/lib/scannedCopyFileName.ts')}),
+    '@/lib/serviceInvoiceSheets':{recordServiceInvoiceScan:async()=>{if(saveFails)throw new Error('Sheets quota');}},
+    '@/lib/documentHandoverSheets':{trackerWarningAfterScan:async()=>undefined},
+  });
+  const send=()=>{const body=new FormData();body.append('invoiceNo','1002');body.append('file',new File(['PDF'],'scan.pdf',{type:'application/pdf'}));return retryRoute.POST(new Request('http://test',{method:'POST',body}));};
+  invoiceRowFixture=Array(21).fill(''); Object.assign(invoiceRowFixture,{0:'1002',1:'2026-10-10',2:'c1'}); itemFixture=undefined;
+  stored.push({id:'hand',name:'SR-1002-BY HAND.pdf',createdTime:'2026-01-01T00:00:00.000Z',trashed:false});
+  stored.push({id:'other',name:'another invoice',appProperties:{serviceInvoiceScan:'9999'},createdTime:'2026-01-01T00:00:00.000Z',trashed:false});
+  assert.equal((await send()).status,500);
+  saveFails=false;
+  assert.equal((await send()).status,200);
+  assert.deepEqual(stored.map(file=>[file.id,file.trashed]),[['hand',false],['other',false],['f1',true],['f2',false]]);
+  // A newer file, from an upload running at the same moment, is left alone.
+  stored.push({id:'newer',name:'concurrent',appProperties:{serviceInvoiceScan:'1002'},createdTime:'2027-01-01T00:00:00.000Z',trashed:false});
+  assert.equal((await send()).status,200);
+  assert.equal(stored.find(file=>file.id==='newer').trashed,false);
+  assert.equal(stored.find(file=>file.id==='f2').trashed,true);
   const report=summary.buildServiceInvoiceSummaryReport([{...combo,invoiceNo:'1001',companyName:'Acme',createdAt:'2026-10-02T00:00:00Z',items:[{quantity:2,unitPrice:100}]}],'all');
   assert.equal(report.paymentTotals.partial.amount,200);assert.equal(report.scannedTotals.scanned.count,1);assert.equal(report.categories[0].category,'Parts / Consumables');
   console.log('PASS tracking history, legacy Paid/scans, category combinations, admin payment gate, paid cancellation/void/delete protection, reasons, preserved scan evidence and report totals');

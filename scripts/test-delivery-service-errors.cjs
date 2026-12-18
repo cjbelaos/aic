@@ -9,7 +9,7 @@ const compiled = ts.transpileModule(fs.readFileSync('src/lib/services/delivery.s
 }).outputText;
 const fixture = { exports: {} };
 let failure;
-const client = { isAxiosError: axios.isAxiosError, post: async () => { throw failure; }, put: async () => { throw failure; }, delete: async () => { throw failure; } };
+const client = { isAxiosError: axios.isAxiosError, get: async () => { throw failure; }, post: async () => { throw failure; }, put: async () => { throw failure; }, delete: async () => { throw failure; } };
 new Function('require', 'module', 'exports', compiled)((id) => {
   if (id === 'axios') return client;
   if (id === 'sonner') return { toast: {} };
@@ -20,6 +20,9 @@ new Function('require', 'module', 'exports', compiled)((id) => {
   const originalError = console.error;
   console.error = () => {};
   try {
+    failure = new Error('Network Error');
+    assert.deepEqual(await fixture.exports.default.getAll(), []);
+    await assert.rejects(() => fixture.exports.default.getAll({ throwOnError: true }), (error) => error === failure);
     for (const action of [() => fixture.exports.default.createAndPopulateSheet({}), () => fixture.exports.default.update(123, {}), () => fixture.exports.default.delete(123)]) {
       for (const message of ['Enter a TR Number, or switch the reference to a Sales Order.', "Delivery line 1 exceeds the selected Sales Order line's remaining quantity (0)."] ) {
         failure = new axios.AxiosError('Request failed with status code 422', 'ERR_BAD_REQUEST', undefined, undefined, { status: 422, data: { error: message } });

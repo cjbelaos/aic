@@ -1,5 +1,6 @@
 import { google, sheets_v4, drive_v3 } from "googleapis";
 import { existsSync, readFileSync } from "fs";
+import { AsyncLocalStorage } from "async_hooks";
 
 /** Service-account email for this project's Google Sheets/Drive access. */
 const SERVICE_ACCOUNT_EMAIL =
@@ -193,6 +194,87 @@ export function guardAppends(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
   return sheets;
 }
 
+// Google allows a limited number of Sheets reads per minute, and the whole app shares
+// that allowance through one account. Reads over the limit wait and try again; screens
+// that only display data can also share identical reads for a few seconds.
+
+const SHARE_MS = 10_000;
+// Kept under the 30 second request timeout in apiClient.
+const RETRY_DELAYS_MS = [2000, 4000, 8000, 10000];
+const BUSY_MESSAGE = "Google Sheets is busy. Wait a minute, then try again.";
+
+const sharing = new AsyncLocalStorage<true>();
+const sharedReads = new Map<string, { at: number; response: Promise<{ data: unknown }> }>();
+
+/** For display-only reads. Never wrap a read that decides where or what to write. */
+export function withSharedReads<T>(run: () => Promise<T>): Promise<T> {
+  return sharing.run(true, run);
+}
+
+function isOverLimit(error: unknown): boolean {
+  const { code, status, message } = (error ?? {}) as { code?: unknown; status?: unknown; message?: unknown };
+  return Number(code) === 429 || Number(status) === 429 || /quota exceeded|rate ?limit/i.test(String(message ?? ""));
+}
+
+type SheetsCall = (params: object, options?: object) => Promise<{ data: unknown }>;
+
+export function guardReads(sheets: sheets_v4.Sheets, delays: number[] = RETRY_DELAYS_MS): sheets_v4.Sheets {
+  // The library's own quick retries of 429 only spend more of the allowance.
+  const readOptions = { retryConfig: { statusCodesToRetry: [[100, 199], [408, 408], [500, 599]] } };
+
+  const retried = async (call: SheetsCall, params: object, options?: object) => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await call(params, { ...readOptions, ...options });
+      } catch (error) {
+        if (!isOverLimit(error)) throw error;
+        if (attempt >= delays.length) throw Object.assign(new Error(BUSY_MESSAGE, { cause: error }), { status: 429 });
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  };
+
+  const read = (target: object, method: string) => {
+    const methods = target as Record<string, SheetsCall | undefined>;
+    const call = methods[method]?.bind(target);
+    if (!call) return;
+    methods[method] = async (params, options) => {
+      if (!sharing.getStore()) return retried(call, params, options);
+      const key = `${method}:${JSON.stringify(params)}`;
+      let entry = sharedReads.get(key);
+      if (!entry || Date.now() - entry.at > SHARE_MS) {
+        const created = { at: Date.now(), response: retried(call, params, options) };
+        entry = created;
+        sharedReads.set(key, created);
+        created.response.catch(() => { if (sharedReads.get(key) === created) sharedReads.delete(key); });
+      }
+      const response = await entry.response;
+      return { ...response, data: structuredClone(response.data) };
+    };
+  };
+
+  const write = (target: object, method: string) => {
+    const methods = target as Record<string, SheetsCall | undefined>;
+    const call = methods[method]?.bind(target);
+    if (!call) return;
+    methods[method] = async (params, options) => {
+      sharedReads.clear();
+      try {
+        return await call(params, options);
+      } finally {
+        sharedReads.clear();
+      }
+    };
+  };
+
+  const { spreadsheets } = sheets;
+  read(spreadsheets, "get");
+  write(spreadsheets, "batchUpdate");
+  for (const method of ["get", "batchGet"]) read(spreadsheets.values, method);
+  for (const method of ["append", "update", "batchUpdate", "clear", "batchClear"]) write(spreadsheets.values, method);
+  return sheets;
+}
+
 /**
  * On Supabase the Sheets are the live production records, not this app's database. Reads are
  * allowed; every write is refused, so a path not yet moved to PostgreSQL fails instead of
@@ -216,7 +298,7 @@ function protectLiveSheets(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
  */
 export async function getSheetsClient() {
   const auth = await createOAuth2Client();
-  return protectLiveSheets(guardAppends(google.sheets({ version: "v4", auth })));
+  return protectLiveSheets(guardAppends(guardReads(google.sheets({ version: "v4", auth }))));
 }
 
 /**
@@ -228,7 +310,7 @@ export async function getSheetsAndDriveClient(): Promise<{
 }> {
   const auth = await createOAuth2Client();
   return {
-    sheets: protectLiveSheets(guardAppends(google.sheets({ version: "v4", auth }))),
+    sheets: protectLiveSheets(guardAppends(guardReads(google.sheets({ version: "v4", auth })))),
     drive: protectExistingDriveFiles(google.drive({ version: "v3", auth })),
   };
 }

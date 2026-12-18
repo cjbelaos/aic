@@ -9,13 +9,17 @@ import {
 import { CreateServiceInvoicePayload } from "@/types/serviceInvoice";
 import { getUserById } from "@/lib/userSheets";
 import { manualCategoryLabel } from "@/lib/serviceInvoiceFilters";
+import { withSharedReads } from "@/lib/googleSheets";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET() {
   const session = await requireAuthenticatedSession();
   if (session instanceof Response) return session;
 
   try {
-    const invoices = await getServiceInvoices();
+    const invoices = await withSharedReads(() => getServiceInvoices());
     if (!invoices.length) return NextResponse.json([], { status: 200 });
     return NextResponse.json(invoices.map((invoice) => {
       const category = manualCategoryLabel(invoice.manualCategories ?? []);

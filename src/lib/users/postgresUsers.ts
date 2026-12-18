@@ -13,10 +13,10 @@ type UserRow = {
   password_hash: string | null; salt: string | null; user_role_id: number | null;
   department_id: number | null; position_id: number | null; created_at: Date | null;
   last_login: Date | null; signature: string | null; requires_approval: string | null;
-  contact_number: string | null;
+  contact_number: string | null; status: string | null; avatar: string | null;
 };
 
-const COLUMNS = "user_id, username, full_name, email, password_hash, salt, user_role_id, department_id, position_id, created_at, last_login, signature, requires_approval, contact_number";
+const COLUMNS = "user_id, username, full_name, email, password_hash, salt, user_role_id, department_id, position_id, created_at, last_login, signature, requires_approval, contact_number, status, avatar";
 
 /** Sheets stored these as "YYYY-MM-DD HH:MM:SS" (UTC). */
 function sheetTimestamp(value: Date | null): string {
@@ -45,6 +45,9 @@ function toUser(row: UserRow): User {
     signature: (row.signature ?? "").trim() || undefined,
     requiresApproval: requiresApproval(row.requires_approval),
     contactNumber: (row.contact_number ?? "").trim(),
+    // Users!O: only INACTIVE deactivates; empty means active.
+    active: (row.status ?? "").trim().toUpperCase() !== "INACTIVE",
+    avatar: (row.avatar ?? "").trim() || undefined,
   };
 }
 
@@ -67,10 +70,10 @@ export async function listUsers(): Promise<User[]> {
 export async function insertUser(user: User): Promise<void> {
   try {
     await withTransaction(await actor(), (client) => client.query(
-      `insert into aic.users (user_id, username, full_name, email, password_hash, salt, user_role_id, department_id, position_id, signature, requires_approval, contact_number)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      `insert into aic.users (user_id, username, full_name, email, password_hash, salt, user_role_id, department_id, position_id, signature, requires_approval, contact_number, status, avatar)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [user.userId, user.username, user.fullName, user.email, user.passwordHash, user.salt, user.userRoleId,
-        ref(user.departmentId), ref(user.positionId), user.signature || null, user.requiresApproval ? "YES" : "NO", user.contactNumber || null],
+        ref(user.departmentId), ref(user.positionId), user.signature || null, user.requiresApproval ? "YES" : "NO", user.contactNumber || null, user.active ? null : "INACTIVE", user.avatar || null],
     ));
   } catch (error) {
     if (pgErrorCode(error) === "23505") throw new Error("Username already exists.");
@@ -82,10 +85,10 @@ export async function saveUser(user: User): Promise<void> {
   try {
     const result = await withTransaction(await actor(), (client) => client.query(
       `update aic.users set username = $2, full_name = $3, email = $4, password_hash = $5, salt = $6, user_role_id = $7,
-         department_id = $8, position_id = $9, signature = $10, requires_approval = $11, contact_number = $12
+         department_id = $8, position_id = $9, signature = $10, requires_approval = $11, contact_number = $12, status = $13, avatar = $14
        where user_id = $1`,
       [user.userId, user.username, user.fullName, user.email, user.passwordHash, user.salt, user.userRoleId,
-        ref(user.departmentId), ref(user.positionId), user.signature || null, user.requiresApproval ? "YES" : "NO", user.contactNumber || null],
+        ref(user.departmentId), ref(user.positionId), user.signature || null, user.requiresApproval ? "YES" : "NO", user.contactNumber || null, user.active ? null : "INACTIVE", user.avatar || null],
     ));
     if (result.rowCount === 0) throw new Error(`User not found with ID: ${user.userId}`);
   } catch (error) {

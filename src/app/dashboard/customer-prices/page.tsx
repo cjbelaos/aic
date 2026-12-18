@@ -99,7 +99,7 @@ const columns: ColumnDef<CustomerPrice>[] = [
     cell: ({ row }) => {
       const value = row.original.pricePerUnit;
       return (
-        <span className="text-blue-600">
+        <span className="text-primary">
           {value.toLocaleString("en-PH", {
             style: "currency",
             currency: "PHP",
@@ -347,7 +347,7 @@ export default function CustomerPricesPage() {
             <Button
               onClick={handleSave}
               disabled={saving}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editTarget ? "Update" : "Create"}

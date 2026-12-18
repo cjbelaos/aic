@@ -88,11 +88,11 @@ function SummaryCard({
   const bgMap: Record<string, string> = {
     default: "bg-card",
     success:
-      "bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-800",
+      "bg-tint-green dark:bg-tint-green border-success/40 dark:border-success/40",
     warning:
-      "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800",
+      "bg-tint-amber dark:bg-tint-amber border-warning/40",
     destructive:
-      "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800",
+      "bg-destructive/10 dark:bg-destructive/10 border-destructive/40 dark:border-destructive/40",
   };
   return (
     <Card className={bgMap[variant]}>
@@ -261,7 +261,7 @@ export default function TechnicianEarningsPage() {
   }
 
   return (
-    <div className="p-3 sm:p-6 space-y-6">
+    <div className="space-y-6">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight">
@@ -532,7 +532,7 @@ export default function TechnicianEarningsPage() {
                           <TableCell className="text-right tabular-nums font-semibold">{fmt(t.srTotal)}</TableCell>
                           <TableCell className="text-right tabular-nums">{fmt(t.ftiTotal)}</TableCell>
                           <TableCell className="text-right tabular-nums">{fmt(t.liquidationTotal)}</TableCell>
-                          <TableCell className={`text-right tabular-nums font-semibold ${t.net >= 0 ? "text-green-700" : "text-red-700"}`}>{fmt(t.net)}</TableCell>
+                          <TableCell className={`text-right tabular-nums font-semibold ${t.net >= 0 ? "text-success" : "text-destructive"}`}>{fmt(t.net)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

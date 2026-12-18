@@ -171,7 +171,7 @@ function buildLocationColumns(
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 text-blue-600 hover:text-blue-800"
+              className="h-7 w-7 text-primary hover:text-primary"
               onClick={() => onConfigure(row.original)}
               title="Configure address & coordinates"
             >
@@ -547,7 +547,7 @@ export default function LocationAddressesPage() {
             <Button
               onClick={handleSave}
               disabled={saving}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editTarget ? "Update" : "Create"}

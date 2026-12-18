@@ -20,14 +20,14 @@ export const TABLES = [
   { tab: "Departments", table: "departments", pk: "department_id", cols: "DepartmentId:i DepartmentName:t" },
   { tab: "Positions", table: "positions", pk: "position_id", cols: "PositionId:i PositionTitle:t" },
   { tab: "Users", table: "users", pk: "user_id", unique: ["username"], secret: ["password_hash", "salt"],
-    cols: "UserId:t Username:t FullName:t Email:t Password_Hash:t Salt:t UserRoleId:i DepartmentId:i PositionId:i Created_At:ca Last_Login:ts Signature:t RequiresApproval:t ContactNumber:t" },
+    cols: "UserId:t Username:t FullName:t Email:t Password_Hash:t Salt:t UserRoleId:i DepartmentId:i PositionId:i Created_At:ca Last_Login:ts Signature:t RequiresApproval:t ContactNumber:t #14=status:t #15=avatar:t" },
   { tab: "UserApprovers", table: "user_approvers", pk: "config_id",
     cols: "ConfigId:t DepartmentId:i RequesterUserId:t ApproverUserId:t ApprovalLevel:i ApprovalType:t" },
   { tab: "UserFuelPerKm", table: "user_fuel_per_km", pk: "user_id", cols: "UserId:t KmPerLiter:n" },
 
   // ── master data ────────────────────────────────────────────
   { tab: "Companies", table: "companies", pk: "company_id",
-    cols: "CompanyId:t CompanyType:t CompanyName:t TIN:t Address:t Latitude:n Longitude:n Status:t BillingCompanyId:t" },
+    cols: "CompanyId:t CompanyType:t CompanyName:t TIN:t Address:t Latitude:n Longitude:n Status:t BillingCompanyId:t #9:cb #10:ca #11:ub #12:ua" },
   // Contact IDs were cont_<rowCount+1>, so a delete let the next contact reuse a live ID. Nothing
   // references contacts by ID, so a later duplicate is kept under "<id>~r<sourceRow>" instead of rejected.
   { tab: "CompanyContacts", table: "company_contacts", pk: "contact_id", rekeyDuplicates: true,

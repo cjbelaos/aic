@@ -61,7 +61,8 @@ export interface ItemLedger {
 export interface BacklogCustomer {
   companyId: string;
   companyName: string;
-  owedQty: number;
+  owedQty: number; // all units added up; only for sorting
+  owed: { unit: string; qty: number }[];
   overduePeriods: number;
   oldestOverdue: string; // "YYYY-MM", "" when nothing is overdue yet
   agreementCount: number; // agreements with something owed

@@ -14,6 +14,7 @@ import {
   getDriveUploadClient,
 } from "@/lib/googleSheets";
 import { getCustomers, getCompanies } from "@/lib/companySheets";
+import { billedPartyDetails } from "./deliveryPrintForm";
 import {
   type InvoicePaymentStatus,
   CreateServiceInvoicePayload,
@@ -22,7 +23,7 @@ import {
   ServiceInvoiceItem,
 } from "@/types/serviceInvoice";
 import { replaceChildRowsInPlace } from "@/lib/sheetChildRows";
-import { getUserById } from "@/lib/userSheets";
+import { getUserById, getUsers } from "@/lib/userSheets";
 import { getDeliveryReceipts, resolveDeliveryReceiptDeliveredBy, resolveDeliveryReceiptReferences } from "@/lib/deliverySheets";
 import { ensureAutomaticDocumentHandover } from "@/lib/documentHandoverSheets";
 import { getOrderDetail, postFulfillments, type Actor } from "@/lib/salesOrders/service";
@@ -71,6 +72,18 @@ export function createInvoiceRepository(invoiceKind: "service" | "sales") {
     const site = dr.forCompanyId ? (await getCompanies()).find(c => c.companyId === dr.forCompanyId) : undefined;
     if (site) return { version: 1, serviceCompanyId: site.companyId, serviceCompanyName: site.companyName, drCompanyId: dr.companyId };
     return { version: 1, serviceCompanyId: dr.companyId, serviceCompanyName: dr.companyName };
+  }
+  /** The center a DR-less Service Invoice is for. It prints as "Service location" and owns the contract / Sales Order. */
+  async function serviceContextForLocation(customerId: string, locationId: string): Promise<ServiceInvoiceContext> {
+    const center = (await getCompanies()).find(c => c.companyId === locationId);
+    if (!center || center.billingCompanyId !== customerId || center.status !== "active") throw new InvoiceBillingError("The service location must be an active center billed through the customer.");
+    return { version: 1, serviceCompanyId: center.companyId, serviceCompanyName: center.companyName };
+  }
+  /** A center that is billed through a registered company is never the customer: the registered company is. */
+  function assertNotBilledThroughAnother(customer: { companyName: string; billingCompanyId?: string }, companies: { companyId: string; companyName: string }[]) {
+    if (invoiceKind !== "service" || !customer.billingCompanyId) return;
+    const registered = companies.find(c => c.companyId === customer.billingCompanyId)?.companyName ?? customer.billingCompanyId;
+    throw new InvoiceBillingError(`Bill ${registered} and set ${customer.companyName} as the service location.`);
   }
   async function resolveInvoicePic(id: string | undefined) {
     if (!id?.trim()) throw new InvoiceBillingError("Assigned PIC is required for invoice delivery.");
@@ -341,6 +354,7 @@ type ManualCompletionData = InvoiceTrackingData & {
   billingMode?: InvoiceBillingMode;
   billingHistory?: Array<{ fromContractId: string; toContractId: string; billingMode: InvoiceBillingMode; changedBy: string; changedAt: string }>;
   manualCategories?: string[];
+  withholdingApplied?: boolean;
   replacesInvoiceNo?: string;
   replacementInvoiceNo?: string;
   status?: "COMPLETED" | "REVERSED";
@@ -615,6 +629,7 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
     }
 
     const companies = await getCompanies().catch(() => []);
+    const userNames = new Map((await getUsers().catch(() => [])).map((user) => [user.userId, user.fullName?.trim()]));
 
     const summaries = invRows
       .map((row) => {
@@ -670,6 +685,7 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
           items: itemsByInvoice.get(invoiceNo) || [],
           discountSettings: discountData?.discountSettings,
           discountAmount: discountData?.discountAmount,
+          withholdingApplied: manualCompletion.withholdingApplied,
         };
       })
       .filter((d): d is NonNullable<typeof d> => d != null)
@@ -680,6 +696,8 @@ async function getServiceInvoices(): Promise<ServiceInvoiceSummary[]> {
         return {
           ...data,
           companyName: company?.companyName || data.customerId,
+          createdByName: userNames.get(data.createdBy ?? "") || data.preparedBy || data.createdBy,
+          updatedByName: userNames.get(data.updatedBy ?? "") || data.updatedBy,
         } as ServiceInvoiceSummary;
       })
       .sort((a, b) => {
@@ -877,14 +895,17 @@ async function processServiceInvoiceImpl(
       if (taken) throw new Error(`Invoice No. "${invoiceNo}" already exists. Please check the number on the paper.`);
     }
 
-    const serviceContext = invoiceKind === "service" ? (copyExistingBilling ? copiedServiceContext : await serviceContextForDr(payload.drNumber)) : undefined;
+    const serviceContext = invoiceKind === "service"
+      ? (copyExistingBilling ? copiedServiceContext
+        : payload.drNumber || !payload.serviceLocationId ? await serviceContextForDr(payload.drNumber) : await serviceContextForLocation(payload.customerId, payload.serviceLocationId))
+      : undefined;
     const customers = await getCustomers();
     const company = customers.find((c) => c.companyId === payload.customerId);
     if (!company)
       throw new Error(`Customer "${payload.customerId}" not found.`);
+    if (!copyExistingBilling) assertNotBilledThroughAnother(company, customers);
     const companyName = company.companyName;
-    const address = company.address || "";
-    const tin = company.tin || "";
+    const { address, tin } = billedPartyDetails(company, customers, serviceContext);
 
     const assignedPic = invoiceKind === "service" || (copyExistingBilling && !payload.assignedPicUserId) ? { assignedPicUserId: "", assignedPicName: "" } : await resolveInvoicePic(payload.assignedPicUserId);
     const createdAt = new Date().toISOString();
@@ -945,7 +966,7 @@ async function processServiceInvoiceImpl(
       references.poNo, // Q: PONumber
       references.trNo, // R: TRNumber
       references.salesOrderId || "", // S: direct SalesOrderId
-      JSON.stringify({ serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), discountData, billingMode: billing.billingMode, manualCategories: billing.manualCategories }), // T: metadata
+      JSON.stringify({ serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), discountData, withholdingApplied: payload.withholdingApplied === true, billingMode: billing.billingMode, manualCategories: billing.manualCategories }), // T: metadata
       payload.referenceMode || "SALES_ORDER", // U: ReferenceMode
     ];
     if (headerRow.length !== SERVICE_INVOICES_HEADERS.length) {
@@ -1071,6 +1092,7 @@ async function processServiceInvoiceImpl(
       items: payload.items,
       discountSettings: discountData.discountSettings,
       discountAmount: discountData.discountAmount,
+      withholdingApplied: payload.withholdingApplied === true,
       status: payload.status || "created",
 
       contractId: payload.contractId,
@@ -1157,9 +1179,16 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
     const itemRows = await findInvoiceItemRows(sheets, spreadsheetId, invoiceNo);
     const copiedItems = itemRows.map(({ rowData }) => ({ description: String(rowData[1] ?? ""), quantity: Number(rowData[2]) || 0, unitPrice: Number(rowData[3]) || 0, productId: String(rowData[5] ?? "") || undefined, productCategoryId: String(rowData[6] ?? "") || undefined }));
     hydrateInvoiceDiscount(copiedItems, invoiceDiscountSnapshot(metadata.discountData));
+    // A center billed through a registered company is re-billed to that company; the center becomes the service location.
+    const companies = await getCompanies();
+    const originalCustomer = companies.find((c) => c.companyId === String(row[2] ?? ""));
+    const registered = originalCustomer?.billingCompanyId ? companies.find((c) => c.companyId === originalCustomer.billingCompanyId) : undefined;
+    const copiedContext = registered && originalCustomer
+      ? { version: 1 as const, serviceCompanyId: originalCustomer.companyId, serviceCompanyName: originalCustomer.companyName, ...metadata.serviceContext }
+      : metadata.serviceContext;
     const replacement = await processServiceInvoice({
       invoiceNo: "", status: "draft", date: String(row[1] ?? ""),
-      customerId: String(row[2] ?? ""), preparedBy: String(row[3] ?? ""),
+      customerId: registered?.companyId ?? String(row[2] ?? ""), preparedBy: String(row[3] ?? ""),
       items: copiedItems,
       contractId: String(row[10] ?? ""), drNumber: Number(row[11]) || undefined,
       billingMode: metadata.billingMode ?? (row[10] ? "PMS_CONTRACT" : "REGULAR"),
@@ -1168,8 +1197,9 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
       assignedTechnicianUserId: String(row[12] ?? "") || undefined,
       referenceMode: row[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER",
       discountSettings: invoiceDiscountSnapshot(metadata.discountData)?.discountSettings,
+      withholdingApplied: metadata.withholdingApplied !== false,
       poNo: String(row[16] ?? ""), trNo: String(row[17] ?? ""), salesOrderId: String(row[18] ?? "") || undefined,
-    }, userId, true, metadata.serviceContext);
+    }, userId, true, copiedContext);
     replacementNo = replacement.invoiceNo;
   }
   const replacementRowNumber = await findInvoiceRow(sheets, spreadsheetId, replacementNo);
@@ -1307,7 +1337,12 @@ async function updateServiceInvoiceImpl(
       : undefined;
     const serviceContext = invoiceKind === "service" && currentMetadata.serviceContext
       ? (linkedDrNumber === Number(currentRow[11]) ? currentMetadata.serviceContext : await serviceContextForDr(linkedDrNumber)) : undefined;
-    if (serviceContext && payload.customerId && payload.customerId !== String(currentRow[2]) && !(await getCustomers()).some(c => c.companyId === payload.customerId && c.status === "active")) throw new InvoiceBillingError("Choose an active billing customer.");
+    if (serviceContext && payload.customerId && payload.customerId !== String(currentRow[2])) {
+      const customers = await getCustomers();
+      const chosen = customers.find(c => c.companyId === payload.customerId && c.status === "active");
+      if (!chosen) throw new InvoiceBillingError("Choose an active billing customer.");
+      assertNotBilledThroughAnother(chosen, customers);
+    }
     const references = await resolveInvoiceReferences({
       drNumber: linkedDrNumber,
       referenceMode: payload.referenceMode ?? (currentRow[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER"),
@@ -1335,6 +1370,8 @@ async function updateServiceInvoiceImpl(
       : validateBilling({ date: payload.date ?? String(currentRow[1] ?? "").trim(), billingMode, contractId, customerId: serviceOwnerCompanyId(serviceContext) ?? payload.customerId ?? String(currentRow[2] ?? ""), salesOrderId: references.salesOrderId, drNumber: linkedDrNumber, manualCategories: payload.manualCategories ?? currentMetadata.manualCategories, items: discountItems }, contractId ? (await getContracts()).find(contract => contract.id === contractId) : undefined, oldStatus !== "draft" && contractId === String(currentRow[10] ?? ""));
     const billingHistory = [...(currentMetadata.billingHistory ?? [])];
     if (billing.contractId !== String(currentRow[10] ?? "")) billingHistory.push({ fromContractId: String(currentRow[10] ?? ""), toContractId: billing.contractId, billingMode: billing.billingMode, changedBy: userId, changedAt: updatedAt });
+    // Only drafts and created invoices can change it; invoices saved before the option existed keep withholding.
+    const withholdingApplied = ["draft", "created"].includes(newStatus) && payload.withholdingApplied !== undefined ? payload.withholdingApplied : currentMetadata.withholdingApplied as boolean | undefined;
     const previousDiscount = invoiceDiscountSnapshot(currentMetadata.discountData);
     if (!payload.items) hydrateInvoiceDiscount(discountItems, previousDiscount);
     let discountData = ["draft", "created"].includes(newStatus)
@@ -1408,7 +1445,7 @@ async function updateServiceInvoiceImpl(
       references.poNo, // Q: PONumber
       references.trNo, // R: TRNumber
       references.salesOrderId || "", // S: direct SalesOrderId
-      JSON.stringify({ ...currentMetadata, serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), billingMode: billing.billingMode, manualCategories: billing.manualCategories, billingHistory, discountData, paymentStatus: paymentStatusFor(oldStatus, currentMetadata), ...(newStatus === "void" ? { statusReason, statusHistory: [...(Array.isArray(currentMetadata.statusHistory) ? currentMetadata.statusHistory : []), { status: "void", reason: statusReason!, changedBy: userId, changedAt: updatedAt }] } : {}) }), // T: metadata
+      JSON.stringify({ ...currentMetadata, serviceContext, ...(invoiceKind === "sales" ? assignedPic : {}), billingMode: billing.billingMode, manualCategories: billing.manualCategories, billingHistory, discountData, withholdingApplied, paymentStatus: paymentStatusFor(oldStatus, currentMetadata), ...(newStatus === "void" ? { statusReason, statusHistory: [...(Array.isArray(currentMetadata.statusHistory) ? currentMetadata.statusHistory : []), { status: "void", reason: statusReason!, changedBy: userId, changedAt: updatedAt }] } : {}) }), // T: metadata
       payload.referenceMode ?? (currentRow[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER"), // U: ReferenceMode
     ];
 
@@ -1592,6 +1629,7 @@ async function updateServiceInvoiceImpl(
       items: discountItems,
       discountSettings: finalDiscount?.discountSettings,
       discountAmount: finalDiscount?.discountAmount,
+      withholdingApplied,
     };
   } catch (error) {
     console.error("Failed to update service invoice:", error);
@@ -1743,8 +1781,7 @@ async function populateAndExportServiceInvoiceFormPdf(
     (c) => c.companyId === customerId || c.id === customerId,
   );
   const companyName = company?.companyName || customerId;
-  const address = company?.address || "";
-  const tin = company?.tin || "";
+  const { address, tin } = billedPartyDetails(company, customers, parseInvoiceMetadata(invRow[19]).serviceContext);
 
   const preparedBy = await resolvePreparedByTitle(createdBy, preparedByHeader);
 

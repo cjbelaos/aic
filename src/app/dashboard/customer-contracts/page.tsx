@@ -213,6 +213,7 @@ const EMPTY_FORM: CustomerContractFormState = {
 /* ── Grouped Customer Data Structure for Display ────────── */
 interface GroupedCustomerContract extends ContractWithItems {
   companyName: string; // Denormalized for display
+  forCompanyName?: string; // FOR client's name, shown under the customer
 }
 
 /* ── List display helpers ───────────────────────────────── */
@@ -230,7 +231,7 @@ const formatDay = (iso?: string) => (iso && ISO_DAY.test(iso) ? dayFormatter.for
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const STATUS_DOT: Record<ContractStatus, string> = {
-  Active: "bg-emerald-500",
+  Active: "bg-success",
   Expired: "bg-rose-500",
   Closed: "bg-muted-foreground/50",
   Inactive: "bg-muted-foreground/50",
@@ -241,8 +242,9 @@ function ContractClientName({ contract, today }: { contract: GroupedCustomerCont
   return (
     <div className="max-w-64 space-y-1 whitespace-normal">
       <span className="block break-words text-sm font-semibold leading-snug">{contract.companyName}</span>
+      {contract.forCompanyName && <span className="block break-words text-xs text-muted-foreground">FOR: {contract.forCompanyName}</span>}
       {pending && (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-warning">
           <FileClock className="size-3.5" aria-hidden />
           Paperwork pending
         </span>
@@ -258,7 +260,7 @@ function ContractTerm({ contract, today }: { contract: GroupedCustomerContract; 
     <div className="space-y-0.5 text-sm">
       <span className="block whitespace-nowrap">{formatDay(contract.startDate)} – {isContinuous(contract) ? "Ongoing" : formatDay(contract.endDate)}</span>
       {daysLeft !== null && status === "Active" && daysLeft <= RENEWAL_WINDOW_DAYS && (
-        <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">
+        <span className="block text-xs font-medium text-warning">
           {daysLeft === 0 ? "Ends today" : `Ends in ${plural(daysLeft, "day")}`}
         </span>
       )}
@@ -328,6 +330,7 @@ export default function CustomerContractsPage() {
     return data.map((contract) => ({
       ...contract,
       companyName: companyMap.get(contract.companyId) || "Unknown",
+      forCompanyName: contract.forCompanyId ? companyMap.get(contract.forCompanyId) || contract.forCompanyId : undefined,
       items: contract.items.filter((item) => item.contractId === contract.id),
     }));
   }, [data, companyMap]);
@@ -1203,7 +1206,7 @@ export default function CustomerContractsPage() {
               {continuous ? (
                 <div className="space-y-1.5">
                   <Label>End Date</Label>
-                  <p className="flex h-9 items-center text-sm text-muted-foreground">Ongoing until cancelled</p>
+                  <p className="flex h-9 md:h-8 items-center text-sm text-muted-foreground">Ongoing until cancelled</p>
                 </div>
               ) : <div className="space-y-1.5">
                 <Label htmlFor="cc-end-date">End Date *</Label>

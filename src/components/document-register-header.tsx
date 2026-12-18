@@ -2,23 +2,40 @@
 
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { statusTone } from "@/lib/statusTone";
 
-export function DocumentRegisterHeader({ eyebrow, title, description, actions, cards, loading = false }: {
-  eyebrow: string;
+type Tint = "blue" | "sky" | "green" | "slate";
+
+const TINT: Record<Tint, string> = {
+  blue: "bg-tint-blue text-tint-blue-foreground",
+  sky: "bg-tint-sky text-tint-sky-foreground",
+  green: "bg-tint-green text-tint-green-foreground",
+  slate: "bg-tint-slate text-tint-slate-foreground",
+};
+
+/** Tile tint follows the same tone as the row badge, so a status keeps its colour everywhere. */
+function tintFor(label: string): Tint {
+  if (label.toLowerCase() === "total") return "blue";
+  const tone = statusTone(label);
+  return tone === "success" ? "green" : tone === "info" ? "sky" : tone === "default" ? "blue" : "slate";
+}
+
+/** Status tiles beside the actions; the app bar already shows the title. */
+export function DocumentRegisterHeader({ title, actions, cards, loading = false }: {
   title: string;
-  description: string;
   actions: ReactNode;
-  cards: { label: string; count: number; selected: boolean; onClick: () => void }[];
+  cards: { label: string; count: number; amount?: string; selected: boolean; onClick: () => void }[];
   loading?: boolean;
 }) {
-  return <section aria-label={`${title} overview`} className="rounded-lg border bg-card p-4 sm:p-5">
-    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">{eyebrow}</p>
-    <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
-      <div><h1 className="text-2xl font-semibold tracking-tight">{title}</h1><p className="text-sm text-muted-foreground">{description}</p></div>
-      <div className="flex w-full flex-wrap gap-2 sm:w-auto">{actions}</div>
+  return <section aria-label={`${title} overview`} className="flex flex-wrap items-center justify-between gap-3">
+    <h1 className="sr-only">{title}</h1>
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by document status" aria-busy={loading}>
+      {cards.map(card => <button key={card.label} type="button" disabled={loading} aria-pressed={card.selected} onClick={card.onClick} className={cn("flex min-w-20 flex-col items-start gap-1 rounded-xl px-3 py-2 text-left transition-[transform,box-shadow] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", "border border-border/40", TINT[tintFor(card.label)], card.selected ? "shadow-card ring-2 ring-primary" : "hover:-translate-y-px hover:shadow-card")}>
+        <span className="text-xs opacity-80">{card.label}</span>
+        <strong className="text-xl leading-none font-semibold tabular-nums">{loading ? "—" : card.count}</strong>
+        {card.amount && !loading && <span className="text-xs tabular-nums opacity-80">{card.amount}</span>}
+      </button>)}
     </div>
-    <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3" aria-label="Filter by document status" aria-busy={loading}>
-      {cards.map(card => <button key={card.label} type="button" disabled={loading} aria-pressed={card.selected} onClick={card.onClick} className={cn("min-w-0 rounded-md border px-3 py-2 text-left transition-colors sm:min-w-28 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", card.selected ? "border-ring bg-muted" : "border-transparent bg-muted/60 hover:bg-muted")}><span className="block text-xs text-muted-foreground">{card.label}</span><strong className="text-xl tabular-nums">{loading ? "—" : card.count}</strong></button>)}
-    </div>
+    <div className="flex flex-wrap gap-2">{actions}</div>
   </section>;
 }

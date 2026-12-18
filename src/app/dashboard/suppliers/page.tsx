@@ -104,7 +104,7 @@ const columns: ColumnDef<Company>[] = [
       </Button>
     ),
     cell: ({ row }) => (
-      <span className="text-blue-600 font-medium">
+      <span className="text-primary font-medium">
         {row.original.companyName}
       </span>
     ),
@@ -164,7 +164,7 @@ const columns: ColumnDef<Company>[] = [
       <Button
         variant="ghost"
         size="sm"
-        className="gap-1.5 h-8 text-blue-600 hover:text-blue-700"
+        className="gap-1.5 h-8 text-primary hover:text-primary"
         onClick={() => openContactsFor?.(row.original)}
       >
         <Users className="h-4 w-4" />
@@ -494,7 +494,7 @@ export default function SuppliersPage() {
             <Button
               onClick={handleSave}
               disabled={saving}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {editTarget ? "Update" : "Create"}

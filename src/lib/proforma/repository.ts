@@ -46,6 +46,22 @@ export async function writeProforma(invoice: ProformaInvoice): Promise<void> {
   if (String(values[17]).length > 49000) throw new ProformaError("The invoice has too much item text. Shorten the descriptions.");
   await sheets.spreadsheets.values.update({ spreadsheetId, range: `${PROFORMA_TAB}!A${rowNumber}:AB${rowNumber}`, valueInputOption: "RAW", requestBody: { values: [values] } });
 }
+/** Removes the record's row. Call only inside withProformaLock. */
+export async function deleteProforma(id: string): Promise<void> {
+  if (isPostgresBackend()) {
+    const rows = await txQuery<{ id: string }>("delete from aic.proforma_invoices where id = $1 returning id", [id]);
+    if (!rows.length) throw new ProformaError("Proforma Invoice not found.", 404);
+    return;
+  }
+  const sheets = await getSheetsClient();
+  const spreadsheetId = await getDatabaseSpreadsheetId();
+  const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" });
+  const sheetId = metadata.data.sheets?.find(sheet => sheet.properties?.title === PROFORMA_TAB)?.properties?.sheetId;
+  const ids = (await sheets.spreadsheets.values.get({ spreadsheetId, range: `${PROFORMA_TAB}!A2:A` })).data.values ?? [];
+  const index = ids.findIndex(row => row[0] === id);
+  if (sheetId == null || index < 0) throw new ProformaError("Proforma Invoice not found.", 404);
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: index + 1, endIndex: index + 2 } } }] } });
+}
 /** addSheet's unique title is an atomic cross-instance mutex. Never steal a lock
  * on a timer: an orphaned lock must be inspected and removed by an administrator. */
 export async function withProformaLock<T>(action: () => Promise<T>): Promise<T> {

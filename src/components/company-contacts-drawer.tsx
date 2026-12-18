@@ -165,7 +165,7 @@ export function CompanyContactsDrawer({
           {!showForm && (
             <Button
               onClick={openCreate}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+              className="w-full bg-primary hover:bg-primary/90 text-primary-foreground"
               disabled={!company || loading}
             >
               <Plus className="mr-2 h-4 w-4" /> Add Contact
@@ -231,7 +231,7 @@ export function CompanyContactsDrawer({
                 <Button
                   onClick={handleSave}
                   disabled={saving}
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+                  className="flex-1 bg-primary hover:bg-primary/90 text-primary-foreground"
                 >
                   {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {editTarget ? "Update" : "Create"}

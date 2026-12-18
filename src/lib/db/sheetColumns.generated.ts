@@ -103,7 +103,9 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       "Last_Login": "coalesce(to_char(last_login at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '')",
       "Signature": "coalesce(signature::text, '')",
       "RequiresApproval": "coalesce(requires_approval::text, '')",
-      "ContactNumber": "coalesce(contact_number::text, '')"
+      "ContactNumber": "coalesce(contact_number::text, '')",
+      "#14": "coalesce(status::text, '')",
+      "#15": "coalesce(avatar::text, '')"
     },
     "targets": {
       "UserId": {
@@ -162,6 +164,14 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       },
       "ContactNumber": {
         "column": "contact_number",
+        "type": "text"
+      },
+      "#14": {
+        "column": "status",
+        "type": "text"
+      },
+      "#15": {
+        "column": "avatar",
         "type": "text"
       }
     }
@@ -257,7 +267,11 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       "Latitude": "coalesce(latitude::text, '')",
       "Longitude": "coalesce(longitude::text, '')",
       "Status": "coalesce(status::text, '')",
-      "BillingCompanyId": "coalesce(billing_company_id::text, import_raw->>'BillingCompanyId', '')"
+      "BillingCompanyId": "coalesce(billing_company_id::text, import_raw->>'BillingCompanyId', '')",
+      "#9": "coalesce(created_by::text, '')",
+      "#10": "coalesce(to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "#11": "coalesce(updated_by::text, '')",
+      "#12": "coalesce(to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
     },
     "targets": {
       "CompanyId": {
@@ -295,6 +309,24 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       "BillingCompanyId": {
         "column": "billing_company_id",
         "type": "text"
+      },
+      "#9": {
+        "column": "created_by",
+        "type": "text"
+      },
+      "#10": {
+        "column": "created_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "#11": {
+        "column": "updated_by",
+        "type": "text"
+      },
+      "#12": {
+        "column": "updated_at",
+        "type": "timestamptz",
+        "clock": "iso"
       }
     }
   },

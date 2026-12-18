@@ -52,17 +52,6 @@ export const userService = {
   },
 
   /**
-   * Deletes a user profile (DELETE)
-   */
-  async deleteUser(id: string): Promise<void> {
-    try {
-      await api.delete(`/users/${id}`);
-    } catch (error: any) {
-      throw new Error(error.response?.data?.error || "Failed to delete user.");
-    }
-  },
-
-  /**
    * Terminates active authorization session
    */
   async logout(): Promise<void> {

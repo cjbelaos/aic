@@ -10,6 +10,8 @@ export interface AuthUser {
   userId?: string;
   userName: string;
   fullName?: string;
+  /** Drive file ID of the profile picture, if any. */
+  avatar?: string | null;
   userRoleId?: number;
   departmentId?: number | null;
   positionId?: number | null;

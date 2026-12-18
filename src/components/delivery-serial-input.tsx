@@ -35,7 +35,7 @@ export function DeliverySerialInput({
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
-      {shortfall && <p className="text-xs text-amber-600 dark:text-amber-400">{shortfall.label}</p>}
+      {shortfall && <p className="text-xs text-warning">{shortfall.label}</p>}
       {count > quantity && <p className="text-xs text-muted-foreground">More serials than quantity</p>}
     </div>
   );

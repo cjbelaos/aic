@@ -10,6 +10,10 @@ import { getQuotationByRefNo } from "@/lib/quotationSheets";
 import { getProducts } from "@/lib/productSheets";
 import { getProductCategories, getProductUnits } from "@/lib/productReferenceSheets";
 import { bindNewCatalogLines } from "@/lib/salesOrders/catalogBinding";
+import { withSharedReads } from "@/lib/googleSheets";
+
+// Reads over the Google Sheets limit wait and retry.
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
   const auth = await requireSalesPermission("so.view");
@@ -17,7 +21,7 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const query = url.searchParams;
-    const result = await listOrders({
+    const result = await withSharedReads(() => listOrders({
       page: Number.parseInt(query.get("page") ?? "1"),
       pageSize: Number.parseInt(query.get("pageSize") ?? "15"),
       q: query.get("q") ?? undefined,
@@ -30,7 +34,7 @@ export async function GET(request: Request) {
       dateTo: query.get("dateTo") ?? undefined,
       overdue: query.get("overdue") === "true",
       view: (query.get("view") === "services" ? "services" : "all"),
-    });
+    }));
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     return salesErrorResponse(error);
@@ -62,6 +66,7 @@ export async function POST(request: Request) {
       ...recommender,
       commandId: input.commandId,
       billingType: input.billingType,
+      discountSettings: input.discountSettings,
       initialStatus: input.initialStatus,
       sourceQuotationNo: input.sourceQuotationNo,
       quotationSource: input.quotationSource,

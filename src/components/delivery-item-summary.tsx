@@ -22,13 +22,13 @@ export function DeliveryItemSerialTags({
   const shortfall = serialShortfall({ requiresSerial: requiresSerial(item), quantity: item.quantity, serialCount: serials.length });
   if (!serials.length && !shortfall) return null;
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-      {serials.length > 0 && <span className="text-muted-foreground">S/N: {formatSerialCell(serials)}</span>}
+    <div className="serial-tags mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+      {serials.length > 0 && <span className="text-muted-foreground" title={formatSerialCell(serials)}>S/N: {formatSerialCell(serials)}</span>}
       {warranty && (
         <span
           className={
             warranty.state === "active"
-              ? "rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+              ? "rounded bg-tint-green px-1.5 py-0.5 text-success dark:bg-tint-green dark:text-success"
               : "rounded bg-muted px-1.5 py-0.5 text-muted-foreground"
           }
         >
@@ -36,7 +36,7 @@ export function DeliveryItemSerialTags({
         </span>
       )}
       {shortfall && (
-        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+        <span className="rounded bg-tint-amber px-1.5 py-0.5 text-warning dark:bg-tint-amber dark:text-warning">
           {shortfall.label}
         </span>
       )}
@@ -52,6 +52,7 @@ export function DeliveryItemSummary({
   requiresSerial,
   limit,
   nameFor,
+  onMore,
 }: {
   items: DeliveryItem[];
   date: string;
@@ -59,22 +60,27 @@ export function DeliveryItemSummary({
   requiresSerial: RequiresSerial;
   limit?: number;
   nameFor?: (item: DeliveryItem) => string;
+  /** Turns "+N more" into a button. */
+  onMore?: () => void;
 }) {
   if (!items.length) return <span className="text-xs text-muted-foreground">No items</span>;
   const shown = limit ? items.slice(0, limit) : items;
   const hidden = items.length - shown.length;
   return (
-    <div className="min-w-[12rem] max-w-[22rem] space-y-1 text-sm">
+    <div className="min-w-0 space-y-0.5 text-sm">
       {shown.map((item, index) => (
         <div key={item.deliveryReceiptItemId ?? index}>
-          <div className="truncate">
-            <span className="tabular-nums text-muted-foreground">{item.quantity}×</span>{" "}
-            {nameFor?.(item) || item.description || item.productCode || "—"}
+          <div className="flex items-baseline gap-1.5">
+            <div className="min-w-0 truncate" title={nameFor?.(item) || item.description || item.productCode}>
+              <span className="tabular-nums text-muted-foreground">{item.quantity}×</span>{" "}
+              {nameFor?.(item) || item.description || item.productCode || "—"}
+            </div>
+            {onMore && hidden > 0 && index === shown.length - 1 && <button type="button" onClick={onMore} className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">+{hidden} more</button>}
           </div>
           <DeliveryItemSerialTags item={item} date={date} status={status} requiresSerial={requiresSerial} />
         </div>
       ))}
-      {hidden > 0 && <div className="text-xs text-muted-foreground">+{hidden} more</div>}
+      {hidden > 0 && !onMore && <div className="text-xs text-muted-foreground">+{hidden} more</div>}
     </div>
   );
 }

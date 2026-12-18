@@ -5,7 +5,9 @@
 
 import assert from "node:assert/strict";
 import {
+  billedPartyDetails,
   billingCompanyOptions,
+  isSameNameBranch,
   deliveredToParty,
   defaultDeliveryReceiptPrintForm,
   forCompanyOptions,
@@ -75,3 +77,38 @@ console.log("billing-company options tests passed.");
   assert.deepEqual(deliveredToParty({ ...noFor, forCompanyName: "PRIMELUCK RENAL CARE INC." }, "golden-east"), { name: "PRIMELUCK RENAL CARE INC.", address: "", tin: "" });
 }
 console.log("delivered-to tests passed.");
+
+// Same-name branch: "<PARENT> - <BRANCH>" prints the parent's name with the branch's address.
+{
+  const NAME = "SAMPLE MEDICAL CENTER INC.";
+  assert.equal(isSameNameBranch(NAME, `${NAME} - STA. CRUZ`), true);
+  assert.equal(isSameNameBranch(NAME, `  ${NAME.toLowerCase()} - Sta. Cruz `), true);
+  assert.equal(isSameNameBranch(NAME, NAME), false);
+  assert.equal(isSameNameBranch(NAME, `${NAME} - `), false);
+  assert.equal(isSameNameBranch("HEMOTEK RENAL CENTER INC", "HEMOTEK RENAL CENTER INC. - CANDON"), false);
+  assert.equal(isSameNameBranch("", " - STA. CRUZ"), false);
+
+  const dr = { companyName: NAME, address: "PASAY CITY", tin: "000-000-000-00002",
+    forCompanyName: `${NAME} - STA. CRUZ`, forCompanyAddress: "STA. CRUZ, MANILA", forCompanyTin: "" };
+  for (const form of ["aerich", "golden-east"] as const) {
+    assert.deepEqual(deliveredToParty(dr, form), { name: NAME, address: "STA. CRUZ, MANILA", tin: "000-000-000-00002" });
+  }
+  assert.deepEqual(deliveredToParty({ ...dr, forCompanyAddress: undefined, forCompanyTin: "999" }, "aerich"), { name: NAME, address: "PASAY CITY", tin: "999" });
+
+  const parent = { companyId: "COMP-130", companyName: NAME, address: "PASAY CITY", tin: "000-000-000-00002" };
+  const branch = { companyId: "COMP-400", companyName: `${NAME} - STA. CRUZ`, address: "STA. CRUZ, MANILA", tin: "", billingCompanyId: "COMP-130" };
+  const other = { companyId: "COMP-24", companyName: "B.BRAUN", address: "MAKATI", tin: "111" };
+  const all = [parent, branch, other];
+  const context = { serviceCompanyId: "COMP-400", drCompanyId: "COMP-130" };
+  const unchanged = { address: "PASAY CITY", tin: "000-000-000-00002" };
+  assert.deepEqual(billedPartyDetails(parent, all, context), { address: "STA. CRUZ, MANILA", tin: "000-000-000-00002" });
+  assert.deepEqual(billedPartyDetails(parent, all, undefined), unchanged);
+  // HEMOTEK shape: the branch is the DR company, so there is no drCompanyId.
+  assert.deepEqual(billedPartyDetails(parent, all, { serviceCompanyId: "COMP-400" }), unchanged);
+  // Billing customer changed on the invoice: the branch address stays behind.
+  assert.deepEqual(billedPartyDetails(other, all, context), { address: "MAKATI", tin: "111" });
+  // Not billed to the parent: not its branch.
+  assert.deepEqual(billedPartyDetails(parent, [parent, { ...branch, billingCompanyId: "" }], context), unchanged);
+  assert.deepEqual(billedPartyDetails(undefined, all, context), { address: "", tin: "" });
+}
+console.log("same-name branch tests passed.");

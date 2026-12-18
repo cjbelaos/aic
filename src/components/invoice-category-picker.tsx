@@ -14,7 +14,7 @@ export function InvoiceCategoryPicker({ values, onChange, disabled = false, cate
   return <div role="group" aria-label="Invoice category" className="min-w-0 max-w-full space-y-1.5">
     <Label htmlFor={id}>Invoice category</Label>
     <Popover open={open && !disabled} onOpenChange={setOpen}>
-      <PopoverAnchor asChild><div className="flex min-h-9 flex-wrap items-center gap-1 rounded-md border border-input py-1 pr-2 pl-2.5 shadow-xs dark:bg-input/30 dark:hover:bg-input/50">
+      <PopoverAnchor asChild><div className="flex min-h-9 md:min-h-8 flex-wrap items-center gap-1 rounded-md border border-input py-1 pr-2 pl-2.5 shadow-xs dark:bg-input/30 dark:hover:bg-input/50">
         {values.map(value => <button key={value} type="button" disabled={disabled} aria-label={`Remove ${value}`} onClick={() => onChange(values.filter(category => category !== value))} className="inline-flex items-center gap-1 rounded-sm bg-secondary px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">{value}<X className="size-3" aria-hidden="true" /></button>)}
         <PopoverTrigger asChild><button id={id} type="button" disabled={disabled} aria-label="Select invoice categories" className="flex min-h-6 min-w-20 flex-1 items-center justify-between gap-2 text-sm focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"><span className="text-muted-foreground">{values.length ? "Add category" : "Select categories"}</span><ChevronDown className="size-4 shrink-0 text-muted-foreground" /></button></PopoverTrigger>
       </div></PopoverAnchor>

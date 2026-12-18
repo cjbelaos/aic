@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyPassword } from "@/lib/password";
+import { passwordFingerprint, verifyPassword } from "@/lib/password";
 import { getUserByUsername, updateLastLogin } from "@/lib/userSheets";
 import { isAccessAllowed, setSessionCookie } from "@/lib/auth/session";
 import { isSuperAdminUserId } from "@/lib/auth/superAdmin";
@@ -40,6 +40,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!user.active) {
+      return NextResponse.json(
+        {
+          isSuccess: false,
+          errorMessages: ["This account is deactivated. Contact an administrator."],
+        },
+        { status: 403 },
+      );
+    }
+
     await updateLastLogin(user.userId);
 
     await setSessionCookie({
@@ -51,6 +61,7 @@ export async function POST(request: Request) {
       departmentId: user.departmentId,
       positionId: user.positionId,
       fullName: user.fullName,
+      pwv: passwordFingerprint(user.passwordHash, user.salt),
     });
 
     return NextResponse.json({

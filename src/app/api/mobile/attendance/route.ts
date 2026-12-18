@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getBearerToken, verifyMobileToken } from "@/lib/jwt";
+import { isUserDeactivated } from "@/lib/userSheets";
 import { recordAttendance } from "@/lib/attendance";
 
 /**
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     }
 
     const payload = verifyMobileToken(token);
-    if (!payload) {
+    if (!payload || (await isUserDeactivated(payload.userId))) {
       return NextResponse.json(
         { error: "Invalid or expired token." },
         { status: 401 },

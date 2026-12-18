@@ -15,17 +15,19 @@ const session = { userId: 'chris', fullName: 'Chris John Belaos' };
 const names = load('src/lib/scannedCopyFileName.ts');
 const companies = { getCompanies: async () => [{ companyId: 'C1', companyName: 'Honorable Dungca' }] };
 
-function route(receipt, calls, { completeFails = false, columnsFail = false, oldScanName = 'DR-SCANNED_4030_1_scan.pdf', renameFails = false } = {}) {
+function route(receipt, calls, { completeFails = false, columnsFail = false, allowed = true, oldScanName = 'DR-SCANNED_4030_1_scan.pdf', renameFails = false, leftovers = [] } = {}) {
   return load('src/app/api/deliveries/upload-scanned/route.ts', {
     '@/lib/scannedCopyFileName': names,
     '@/lib/scannedCopyDrive': load('src/lib/scannedCopyDrive.ts', { '@/lib/companySheets': companies, '@/lib/scannedCopyFileName': names }),
     '@/lib/auth/session': { requireAuthenticatedSession: async () => session },
+    '@/lib/scanUploadAccess': { canUploadScans: async () => allowed, SCAN_UPLOAD_FORBIDDEN_MESSAGE: 'Forbidden.' },
     '@/lib/googleSheets': {
       getDriveUploadClient: async () => ({
         files: {
-          create: async (req) => { calls.uploadParents = req.requestBody.parents; calls.uploadName = req.requestBody.name; return { data: { id: 'scan1' } }; },
+          create: async (req) => { calls.uploadParents = req.requestBody.parents; calls.uploadName = req.requestBody.name; calls.tags = req.requestBody.appProperties; return { data: { id: 'scan1', createdTime: '2026-12-14T02:00:00.000Z' } }; },
+          list: async ({ q }) => { calls.query = q; return { data: { files: leftovers } }; },
           get: async ({ fileId }) => { calls.oldScanRead = fileId; return { data: { name: oldScanName, trashed: false } }; },
-          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.trashed = { fileId, trashed: requestBody.trashed }; },
+          update: async ({ fileId, requestBody }) => { if (renameFails) throw new Error('no access'); calls.trashed = { fileId, trashed: requestBody.trashed }; (calls.trashedIds ??= []).push(fileId); },
         },
         permissions: { create: async () => {} },
       }),
@@ -51,9 +53,10 @@ function route(receipt, calls, { completeFails = false, columnsFail = false, old
   });
 }
 
-function request(drNumber) {
+function request(drNumber, expectedScan) {
   const form = new FormData();
   form.append('drNumber', drNumber);
+  if (expectedScan !== undefined) form.append('expectedScan', expectedScan);
   form.append('file', new File(['PDF'], 'DR 4030.pdf', { type: 'application/pdf' }));
   return new Request('http://test', { method: 'POST', body: form });
 }
@@ -63,7 +66,7 @@ async function main() {
 
   // Saved into the year of the DR's delivery date, recorded, completed, and returned in the tracker.
   const calls = {};
-  const res = await route(receipt, calls).POST(request('4030'));
+  const res = await route(receipt, calls).POST(request('4030', ''));
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.fileLink, 'https://drive.google.com/file/d/scan1/view');
@@ -82,11 +85,30 @@ async function main() {
   assert.equal(calls.trashed, undefined);
   assert.equal(body.statusWarning, undefined);
 
+  // Someone below Manager can't upload: refused before anything is written.
+  const forbidden = {};
+  assert.equal((await route(receipt, forbidden, { allowed: false }).POST(request('4030', ''))).status, 403);
+  assert.deepEqual(forbidden, {});
+
   // Replacing a scan moves the old Drive file to the trash.
+  const oldScanLink = 'https://drive.google.com/file/d/old1/view';
   const replacing = {};
-  const replaced = await (await route({ ...receipt, scannedFileLink: 'https://drive.google.com/file/d/old1/view' }, replacing).POST(request('4030'))).json();
+  const replaced = await (await route({ ...receipt, scannedFileLink: oldScanLink }, replacing).POST(request('4030', oldScanLink))).json();
   assert.equal(replaced.success, true);
   assert.deepEqual(replacing.trashed, { fileId: 'old1', trashed: true });
+
+  // An earlier upload that never got saved on the DR is trashed too; a newer one is left.
+  const retried = {};
+  const leftovers = [{ id: 'orphan', createdTime: '2026-12-14T01:00:00.000Z' }, { id: 'scan1', createdTime: '2026-12-14T02:00:00.000Z' }, { id: 'concurrent', createdTime: '2026-12-14T03:00:00.000Z' }];
+  assert.equal((await route(receipt, retried, { leftovers }).POST(request('4030', ''))).status, 200);
+  assert.deepEqual(retried.tags, { deliveryReceiptScan: '4030' });
+  assert.match(retried.query, /key='deliveryReceiptScan' and value='4030'/);
+  assert.deepEqual(retried.trashedIds, ['orphan']);
+
+  // A scan added since review must not be replaced by a stale confirmation.
+  const stale = {};
+  assert.equal((await route({ ...receipt, scannedFileLink: oldScanLink }, stale).POST(request('4030', ''))).status, 409);
+  assert.deepEqual(stale, {});
 
   // An old file that can't be trashed still saves the new scan, with a warning.
   const stuck = {};
@@ -124,7 +146,7 @@ async function main() {
   console.log('dr scan upload: ok');
 }
 
-function trackerModule(rows, writes, { receiver = true, admin = true } = {}) {
+function trackerModule(rows, writes) {
   const sheets = { spreadsheets: { values: {
     get: async () => ({ data: { values: rows } }),
     append: async (req) => { writes.append = req.requestBody.values[0]; },
@@ -133,8 +155,6 @@ function trackerModule(rows, writes, { receiver = true, admin = true } = {}) {
   return load('src/lib/documentHandoverSheets.ts', {
     '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'fixture' },
     '@/lib/userSheets': { getUserById: async () => null },
-    '@/lib/documentHandoverWorkflow': { canReceiveAndVerifyDocuments: () => false, isAfterSalesDocumentReceiver: () => receiver },
-    '@/lib/auth/session': { isAdminUser: () => admin },
     '@/lib/documentScanReturn': load('src/lib/documentScanReturn.ts'),
   });
 }
@@ -173,12 +193,6 @@ async function trackerTests() {
   assert.equal(row[13], 'Created from scanned copy upload');
   assert.deepEqual([row[15], row[18]], ['chris', 'chris']);
 
-  // Someone who can't receive and verify: nothing written, scan keeps a warning.
-  writes = {};
-  const limited = trackerModule([entry('h2', 'delivery_receipt', '4030', 'handed_over')], writes, { receiver: false });
-  assert.equal(await limited.returnDocumentFromScan(input), 'not_permitted');
-  assert.match(await limited.trackerWarningAfterScan(input), /not updated/);
-  assert.deepEqual(writes, {});
 }
 
 /** The live tab stopped at AA (27 columns): writing AB:AD failed with "exceeds grid limits". */
