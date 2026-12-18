@@ -1,3 +1,11 @@
+## Update 2026-12-18: resume here
+
+`origin/main` (3bb957a) is merged into `migration/supabase`. Staging project `yxevopwnqrbxoekclbda` had been paused; it was restored and is ACTIVE_HEALTHY.
+
+- **Ported to PostgreSQL:** user status (deactivate) and avatar (migration `20261218090000_user_status_avatar.sql`, applied); company audit columns CreatedBy/CreatedAt/UpdatedBy/UpdatedAt (Companies J:M, mapped by index); proforma delete and tracker import; proforma numbers no longer read the live tracker on staging; leftover-scan trashing skipped on staging.
+- **Data:** fresh snapshot `tmp/migration/snapshot-20261218` (81 tabs, 18,526 rows) imported with `--replace`; verify-import and reconcile pass. Live DeliveryReceipts row 513 skipped earlier (see 2026-12-07) is not re-checked here.
+- **Tests:** all `test:*` pass except `test:sales-invoices` (fails on main too). Fixed stale tests: user-access (A:P), users-postgres (deactivate not delete), company-audit and zero-sheets harness stubs.
+- **Not done:** tracker syncs (still off on staging); the Sheets-era `deleteUser` was removed on main, so `removeUser` in `postgresUsers.ts` is unused.
 # Claude handoff for the AIC Supabase migration
 
 ## Update 2026-12-10: resume here

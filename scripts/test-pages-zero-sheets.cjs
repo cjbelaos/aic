@@ -21,7 +21,7 @@ const refuse = (name) => async () => { (/drive/i.test(name) ? driveCalls : googl
 const cookieJar = new Map();
 class NextResponse { static json(body, init = {}) { return { status: init.status ?? 200, json: async () => body }; } static next() { return { status: 200 }; } }
 const mocks = {
-  '@/lib/googleSheets': new Proxy({}, { get: (_t, name) => (name === '__esModule' ? false : refuse(String(name))) }),
+  '@/lib/googleSheets': new Proxy({}, { get: (_t, name) => (name === '__esModule' ? false : name === 'withSharedReads' ? (run) => run() /* wraps reads, makes no call itself */ : refuse(String(name))) }),
   'googleapis': { google: new Proxy({}, { get: (_t, name) => { googleCalls.push(`googleapis.${String(name)}`); throw new Error('googleapis used'); } }) },
   'next/headers': { cookies: async () => ({ get: (name) => (cookieJar.has(name) ? { value: cookieJar.get(name) } : undefined), set: () => {}, delete: () => {} }), headers: async () => new Headers() },
   'next/server': { NextResponse },

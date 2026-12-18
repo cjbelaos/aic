@@ -44,7 +44,7 @@ async function main() {
   let store = fresh()("src/lib/userSheets.ts");
   assert.deepEqual((await store.getUsers()).map((u) => u.active), [true, true, false]);
   await store.updateUser("b", { active: false });
-  assert.equal(written.range, "Users!A3:O3");
+  assert.equal(written.range, "Users!A3:P3");
   assert.equal(written.values[14], "INACTIVE");
   await store.updateUser("b", { fullName: "Renamed" });
   assert.equal(written.values[14], "INACTIVE", "other edits keep the status");

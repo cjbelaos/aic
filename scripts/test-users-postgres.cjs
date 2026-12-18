@@ -71,12 +71,16 @@ async function main() {
     const [login] = await db.dbQuery('select last_login is not null as set, updated_by from aic.users where user_id = $1', [createdId]);
     assert.deepEqual(login, { set: true, updated_by: createdId });
 
-    const [busy] = await db.dbQuery('select user_id from aic.fti_requests where user_id is not null limit 1');
-    if (busy) await assert.rejects(users.deleteUser(busy.user_id), /can't be deleted/);
-
-    await users.deleteUser(createdId);
-    createdId = undefined;
-    assert.equal(await users.getUserById(created.userId), null);
+    // Users are deactivated, not deleted (main a461e9f); status and avatar round-trip through aic.users.
+    assert.equal((await users.getUserById(createdId)).active, true);
+    await users.updateUser(createdId, { active: false, avatar: 'drive-file-1' });
+    const off = await users.getUserById(createdId);
+    assert.equal(off.active, false);
+    assert.equal(off.avatar, 'drive-file-1');
+    await users.updateUser(createdId, { active: true, avatar: '' });
+    const on = await users.getUserById(createdId);
+    assert.equal(on.active, true);
+    assert.equal(on.avatar, undefined);
     console.log('Users on PostgreSQL integration tests passed.');
   } finally {
     if (createdId) await db.withTransaction(actorId, (c) => c.query('delete from aic.users where user_id = $1', [createdId]));
