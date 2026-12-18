@@ -1,5 +1,7 @@
 ## Update 2026-12-18: resume here
 
+**Next: the Sheets mirror.** Spec `docs/superpowers/specs/2026-12-18-sheets-mirror-design.md` (approved), plan `docs/superpowers/plans/2026-12-18-sheets-mirror.md` (10 tasks, awaiting Chris's review and choice of execution method). Needs from Chris: copies of every live workbook (IDs), and whether Vercel allows a 10-minute cron. aic-staging redeploy not done (no Vercel access here).
+
 `origin/main` (3bb957a) is merged into `migration/supabase`. Staging project `yxevopwnqrbxoekclbda` had been paused; it was restored and is ACTIVE_HEALTHY.
 
 - **Ported to PostgreSQL:** user status (deactivate) and avatar (migration `20261218090000_user_status_avatar.sql`, applied); company audit columns CreatedBy/CreatedAt/UpdatedBy/UpdatedAt (Companies J:M, mapped by index); proforma delete and tracker import; proforma numbers no longer read the live tracker on staging; leftover-scan trashing skipped on staging.
