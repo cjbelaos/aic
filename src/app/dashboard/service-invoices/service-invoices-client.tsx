@@ -402,13 +402,13 @@ export default function ServiceInvoicesClient({
       return response.json();
     }, 10_000),
   }));
-  /** Each DR's signed-scan link (empty when unscanned), for the DR shown under the customer. */
-  const [drScans, setDrScans] = useState<ReadonlyMap<number, string>>(() => new Map());
+  /** Each DR's signed-scan link (empty when unscanned) and Sales Order, for the references shown under the customer. */
+  const [drRefs, setDrRefs] = useState<ReadonlyMap<number, { scan: string; salesOrderId?: string; salesOrderNo?: string }>>(() => new Map());
   useEffect(() => {
     let cancelled = false;
     lists.drs.get().then((drs) => {
-      if (!cancelled) setDrScans(new Map(drs.map((dr) => [dr.drNumber, dr.scannedFileLink ?? ""])));
-    }).catch(() => { /* The DR number still shows; only its scan state is unknown. */ });
+      if (!cancelled) setDrRefs(new Map(drs.map((dr) => [dr.drNumber, { scan: dr.scannedFileLink ?? "", salesOrderId: dr.salesOrderId, salesOrderNo: dr.salesOrderNo }])));
+    }).catch(() => { /* The DR number still shows; only its scan state and Sales Order are unknown. */ });
     return () => { cancelled = true; };
   }, [lists, invoices]);
   /** Edit dialog: inline errors after a failed save, plus a discard guard. */
@@ -1056,25 +1056,51 @@ export default function ServiceInvoicesClient({
               ) : (
                 <span className="text-xs text-muted-foreground">{label}</span>
               )}
-              {invoice.drNumber != null && (
-                <span className="flex items-center gap-0.5 text-xs text-muted-foreground">
-                  <button
-                    type="button"
-                    className="rounded-sm underline decoration-dotted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    title={`Open DR #${invoice.drNumber}`}
-                    aria-label={`Open linked DR ${invoice.drNumber}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      router.push(`/dashboard/delivery-releases?view=${invoice.drNumber}`);
-                    }}
-                  >
-                    DR {invoice.drNumber}
-                  </button>
-                  {drScans.has(invoice.drNumber) && (
-                    <ScanStatus compact link={drScans.get(invoice.drNumber) || undefined} label={`Open signed scan for DR ${invoice.drNumber}`} />
-                  )}
-                </span>
-              )}
+              {(() => {
+                const dr = invoice.drNumber != null ? drRefs.get(invoice.drNumber) : undefined;
+                // The invoice's own Sales Order link wins; otherwise it comes through its DR.
+                const orderId = invoice.salesOrderId || dr?.salesOrderId;
+                const ownNo = /^AIC-SO-/i.test(invoice.trNo ?? "") ? invoice.trNo : undefined;
+                const orderNo = invoice.salesOrderId ? ownNo : dr?.salesOrderNo || ownNo;
+                if (invoice.drNumber == null && !orderId) return null;
+                const linkClass = "rounded-sm underline decoration-dotted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+                return (
+                  <span className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+                    {invoice.drNumber != null && (
+                      <>
+                        <button
+                          type="button"
+                          className={linkClass}
+                          title={`Open DR #${invoice.drNumber}`}
+                          aria-label={`Open linked DR ${invoice.drNumber}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            router.push(`/dashboard/delivery-releases?view=${invoice.drNumber}`);
+                          }}
+                        >
+                          DR {invoice.drNumber}
+                        </button>
+                        {dr && <ScanStatus compact link={dr.scan || undefined} label={`Open signed scan for DR ${invoice.drNumber}`} />}
+                      </>
+                    )}
+                    {invoice.drNumber != null && orderId && <span aria-hidden>·</span>}
+                    {orderId && (
+                      <button
+                        type="button"
+                        className={linkClass}
+                        title={orderNo ? `Open Sales Order ${orderNo}` : "Open Sales Order"}
+                        aria-label={orderNo ? `Open linked Sales Order ${orderNo}` : "Open linked Sales Order"}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          router.push(`/dashboard/sales-orders/${orderId}`);
+                        }}
+                      >
+                        SO{orderNo ? ` ${/^AIC-SO-\d{4}-(\d+)$/i.exec(orderNo)?.[1] ?? orderNo}` : ""}
+                      </button>
+                    )}
+                  </span>
+                );
+              })()}
             </div>
           );
         },
@@ -1403,7 +1429,7 @@ export default function ServiceInvoicesClient({
       viewOnly,
       reportTypeLabelFor,
       router,
-      drScans,
+      drRefs,
     ],
   );
   /* When arriving with ?viewDR=<dr#>, only show the Service Invoices (SRs)
