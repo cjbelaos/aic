@@ -16,10 +16,11 @@ function credentialsMatch(header: string | null, expected: string): boolean {
   return supplied.length === wanted.length && timingSafeEqual(supplied, wanted);
 }
 
-/** Vercel cron calls the side-effects runner with `Authorization: Bearer $CRON_SECRET`; only that GET may skip the gate. */
+const CRON_PATHS = ["/api/jobs/side-effects", "/api/jobs/mirror"];
+/** Vercel cron calls the side-effects runner and the Sheets mirror with `Authorization: Bearer $CRON_SECRET`; only that GET may skip the gate. */
 function isCronRequest(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
-  if (!secret || request.method !== "GET" || request.nextUrl?.pathname !== "/api/jobs/side-effects") return false;
+  if (!secret || request.method !== "GET" || !CRON_PATHS.includes(request.nextUrl?.pathname ?? "")) return false;
   const supplied = Buffer.from(request.headers.get("authorization") ?? "");
   const wanted = Buffer.from(`Bearer ${secret}`);
   return supplied.length === wanted.length && timingSafeEqual(supplied, wanted);

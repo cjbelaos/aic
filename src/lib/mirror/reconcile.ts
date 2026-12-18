@@ -148,10 +148,21 @@ export async function reconcileTab(tab: string, io: SheetIO = sheetsIO()): Promi
 }
 
 /** `paceMs` waits between tabs: Google allows about 60 reads a minute per account. */
-export async function reconcileAll(io: SheetIO = sheetsIO(), paceMs = 0): Promise<Record<string, ReconcileResult>> {
+export async function reconcileAll(
+  io: SheetIO = sheetsIO(),
+  paceMs = 0,
+  /** staleHours: only tabs not reconciled for that long. budgetMs: stop starting new tabs after this long; the rest wait for the next call. */
+  options: { staleHours?: number; budgetMs?: number } = {},
+): Promise<Record<string, ReconcileResult>> {
   const held = await tryExclusive("aic:mirror", async () => {
     const out: Record<string, ReconcileResult> = {};
+    const started = Date.now();
+    const stale = options.staleHours === undefined ? null : new Set((await dbQuery<{ tab: string }>(
+      "select t.tab from unnest($1::text[]) as t(tab) left join aic.mirror_state s on s.tab = t.tab where s.last_reconcile_at is null or s.last_reconcile_at < now() - ($2::int * interval '1 hour')",
+      [mirrorTabs().map((t) => t.tab), options.staleHours])).map((r) => r.tab));
     for (const { tab } of mirrorTabs()) {
+      if (stale && !stale.has(tab)) continue;
+      if (options.budgetMs !== undefined && Date.now() - started > options.budgetMs) break;
       if (paceMs && Object.keys(out).length) await new Promise((resolve) => setTimeout(resolve, paceMs));
       try {
         out[tab] = await reconcileOne(tab, io);

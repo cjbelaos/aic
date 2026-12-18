@@ -35,6 +35,7 @@ import {
   ArrowLeftRight,
   PackageMinus,
   BadgeCheck,
+  RefreshCw,
 } from "lucide-react";
 import {
   Sidebar,
@@ -291,6 +292,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
         { href: "/dashboard/users", label: "User Management", icon: UserCog },
         { href: "/dashboard/user-approvers", label: "User Approvers", icon: ShieldCheck },
         { href: "/dashboard/positions", label: "Positions", icon: BriefcaseBusiness },
+        ...(isAdmin ? [{ href: "/dashboard/admin/mirror", label: "Sheets Mirror", icon: RefreshCw }] : []),
     ] },
     { label: "Expenses", items: [
         { href: "/dashboard/expense-liquidation", label: "Expense Liquidation", icon: Receipt },

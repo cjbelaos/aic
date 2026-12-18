@@ -38,6 +38,9 @@ function main() {
   const at = (path, auth, method = 'GET') => ({ ...request(auth), method, nextUrl: new URL(`http://t${path}`) });
   assert.equal(proxy(at('/api/jobs/side-effects', 'Bearer cron-secret-value')).status, 200, 'cron blocked by the gate');
   assert.equal(proxy(at('/api/jobs/side-effects', 'Bearer wrong')).status, 401);
+  assert.equal(proxy(at('/api/jobs/mirror', 'Bearer cron-secret-value')).status, 200, 'mirror cron blocked by the gate');
+  assert.equal(proxy(at('/api/jobs/mirror', 'Bearer wrong')).status, 401);
+  assert.equal(proxy(at('/api/admin/mirror', 'Bearer cron-secret-value')).status, 401, 'cron secret opened the admin mirror API');
   assert.equal(proxy(at('/api/jobs/side-effects', 'Bearer cron-secret-value', 'POST')).status, 401, 'cron secret only opens the cron GET');
   assert.equal(proxy(at('/api/deliveries', 'Bearer cron-secret-value')).status, 401, 'cron secret opened another path');
   delete process.env.CRON_SECRET;
