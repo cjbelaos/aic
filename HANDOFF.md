@@ -1,6 +1,6 @@
 ## Update 2026-12-18: resume here
 
-**Next: the Sheets mirror.** Spec `docs/superpowers/specs/2026-12-18-sheets-mirror-design.md` (approved), plan `docs/superpowers/plans/2026-12-18-sheets-mirror.md` (10 tasks, awaiting Chris's review and choice of execution method). Needs from Chris: copies of every live workbook (IDs), and whether Vercel allows a 10-minute cron. aic-staging redeploy not done (no Vercel access here).
+**Sheets mirror: built (Tasks 1 to 8), not yet rehearsed.** Spec `docs/superpowers/specs/2026-12-18-sheets-mirror-design.md`, plan `docs/superpowers/plans/2026-12-18-sheets-mirror.md`, inventory and flags `docs/superpowers/migration/06-mirror-inventory.md`. Code in `src/lib/mirror/` (registry, render, plan, io, worker, reconcile, trackers, status), routes `/api/jobs/mirror` (cron) and `/api/admin/mirror`, page `/dashboard/admin/mirror`. **Task 9 (rehearsal on copies) is blocked on Chris:** a Drive copy of every live workbook (Database; Sales Order Tracker, which is also the Client Directory file; Service Invoice and Proforma tracker) and their IDs for `MIRROR_SPREADSHEET_IDS`, plus a separate copy for `PROFORMA_TRACKER_SPREADSHEET_ID` if wanted. Also whether Vercel allows the 10-minute cron (else GitHub Actions calling the route with the Bearer `CRON_SECRET`). Things the rehearsal must check: numbers land as text cells (RAW writes) and accounting SUM formulas; first reconcile rewrites about 250 timestamp cells, JSON cells and lat/long once; FTI and Newflow workbooks are not mirrored; Toll Matrix Table is skipped. aic-staging redeploy not done (no Vercel access here).
 
 `origin/main` (3bb957a) is merged into `migration/supabase`. Staging project `yxevopwnqrbxoekclbda` had been paused; it was restored and is ACTIVE_HEALTHY.
 
@@ -51,6 +51,7 @@ Chris wants users to try the Supabase version with live data (a trial only: stag
 - The FTI PDF job holds the FTI lock while it renders and uploads, so a concurrent FTI save waits.
 - Confirm return-for-revision for approved FTIs and liquidations (plan section 5; not found in a quick search).
 - Not tried on staging: bulk product rename.
+- **Sheets mirror cutover** (after Task 9 passes on copies): set `MIRROR_SPREADSHEET_IDS` and the per-workbook IDs (`GOOGLE_SHEET_ID_DATABASE`, `SERVICE_INVOICE_TRACKER_SPREADSHEET_ID`, `SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID`, `SALES_ORDER_DESTINATION_SPREADSHEET_ID`, `PROFORMA_TRACKER_SPREADSHEET_ID`) to the live files and set `CRON_SECRET`; take the final import and seed the row map (`seedRowMap` per tab) together just before switching; run `reconcileAll` from the admin page and require zero differences; only then enable the cron in `vercel.json`; keep the old Sheets-mode deployment ready for rollback; Supabase Pro, or a keep-alive and daily backup (the free tier pauses after a week and has no backups).
 
 ## Update 2026-12-07
 

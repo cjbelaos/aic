@@ -41,3 +41,10 @@ Task 7 confirms which of these tabs the three writers target, and reads the exac
 ## Tabs whose data does not start at row 2
 
 All mirrored database tabs have their header on row 1. Tabs with another header row are not mirrored: ServiceInvoiceForm (2, skipped), FTIentry (2), Report (2), FTIprint (4), Sales Order Entry (2), Dashboard (3).
+
+## Build notes (18 Dec 2026)
+
+- Tasks 1 to 8 are built and tested against the staging database and in-memory workbooks. Rehearsal on copies of the live files (Task 9) has not run; its result is appended here when it does.
+- Not mirrored on purpose: Toll Matrix Table (positional grid), the FTI and Newflow workbooks, the six tabs the plan lists.
+- A tab missing from a workbook (`ProductRenames`, `ProductRenameRows`) is created with its headers on the first write.
+- Values are written RAW, so numbers become text cells; check accounting formulas during the rehearsal.
