@@ -73,6 +73,8 @@
     "test:mirror-capture": "node --env-file=.env.local scripts/test-mirror-capture.cjs",
     "test:mirror-render": "node --env-file=.env.local scripts/test-mirror-render.cjs",
     "test:mirror-plan": "node scripts/test-mirror-plan.cjs",
+    "test:mirror-worker": "node --env-file=.env.local scripts/test-mirror-worker.cjs",
+    "test:mirror-io": "node scripts/test-mirror-io.cjs",
     "test:db-transaction": "node --env-file=.env.local scripts/test-db-transaction.cjs",
     "test:db-idempotency": "node --env-file=.env.local scripts/test-db-idempotency.cjs",
     "test:db-outbox-sequences": "node --env-file=.env.local scripts/test-db-outbox-sequences.cjs",

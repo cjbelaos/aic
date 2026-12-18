@@ -37,6 +37,7 @@ Chris wants users to try the Supabase version with live data (a trial only: stag
 ### State of the build
 
 - Done 10 Dec: test-site banner and email block (`src/lib/staging.ts`); Sheets writes refused (`protectLiveSheets`); quotations, contracts, contract items and notes on PostgreSQL; DR, purchase order and FTI PDF saves (`src/lib/drivePdf.ts`).
+- Sheets mirror: `MIRROR_SPREADSHEET_IDS` (comma list) names the only spreadsheets the mirror may write; any other write stays refused on PostgreSQL. Set it to copies until the Task 9 rehearsal passes. Per-workbook IDs: `GOOGLE_SHEET_ID_DATABASE`, `SERVICE_INVOICE_TRACKER_SPREADSHEET_ID`, `SALES_ORDER_DESTINATION_SPREADSHEET_ID`, `SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID`, `PROFORMA_TRACKER_SPREADSHEET_ID`; `CRON_SECRET` for the cron route.
 - Drive on PostgreSQL: no update or delete; new files and copies go only to `STAGING_DRIVE_FOLDER_ID`.
 - Tests: `tsc` and build pass; 55 suites passed in the last full run and the two FTI failures it found were fixed and rerun. Still failing: `test:sales-invoices` (also on `main`) and one `test:quotation-writes-postgres` case (item 4). `test:invoice-writes-postgres` was left out. In a worktree run PostgreSQL suites with `node --env-file=C:/Users/chris/aic/.env.local scripts/<test>.cjs`.
 

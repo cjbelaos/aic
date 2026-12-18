@@ -275,6 +275,22 @@ export function guardReads(sheets: sheets_v4.Sheets, delays: number[] = RETRY_DE
   return sheets;
 }
 
+const mirrorWindow = new AsyncLocalStorage<true>();
+
+/**
+ * Runs `run` with Sheets writes allowed for the Sheets mirror: inside it, a write on PostgreSQL goes
+ * through only when its spreadsheet is listed in MIRROR_SPREADSHEET_IDS (comma separated). Everything
+ * else, and every other code path, stays refused by protectLiveSheets.
+ */
+export function withMirrorWrites<T>(run: () => Promise<T>): Promise<T> {
+  return mirrorWindow.run(true, run);
+}
+
+function mirrorMayWrite(spreadsheetId: string | undefined): boolean {
+  if (!mirrorWindow.getStore() || !spreadsheetId) return false;
+  return (process.env.MIRROR_SPREADSHEET_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean).includes(spreadsheetId);
+}
+
 /**
  * On Supabase the Sheets are the live production records, not this app's database. Reads are
  * allowed; every write is refused, so a path not yet moved to PostgreSQL fails instead of
@@ -284,7 +300,16 @@ function protectLiveSheets(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
   if (process.env.DATA_BACKEND !== "postgres") return sheets;
   const refuse = (target: object | undefined, operations: string[]) => {
     for (const operation of operations) {
-      if (target) Object.assign(target, { [operation]: async () => { throw new Error("Saving to Google Sheets is turned off on the test site."); } });
+      if (!target) continue;
+      const methods = target as Record<string, ((params: { spreadsheetId?: string }, options?: object) => Promise<unknown>) | undefined>;
+      const original = methods[operation]?.bind(target);
+      // The Sheets mirror is the one sanctioned writer, and only for the files named in MIRROR_SPREADSHEET_IDS.
+      Object.assign(target, {
+        [operation]: async (params: { spreadsheetId?: string }, options?: object) => {
+          if (original && mirrorMayWrite(params?.spreadsheetId)) return original(params, options);
+          throw new Error("Saving to Google Sheets is turned off on the test site.");
+        },
+      });
     }
   };
   refuse(sheets.spreadsheets, ["batchUpdate", "create"]);

@@ -48,6 +48,23 @@ async function main() {
   }
   assert.deepEqual([...new Set(calls)].sort(), ['get', 'values.batchGet', 'values.get']);
 
+  // The Sheets mirror may write only inside its window and only to the files listed in MIRROR_SPREADSHEET_IDS.
+  process.env.DATA_BACKEND = 'postgres';
+  process.env.MIRROR_SPREADSHEET_IDS = 'mirror-copy-1, mirror-copy-2';
+  for (const sheets of await clients()) {
+    const write = (id) => sheets.spreadsheets.values.update({ spreadsheetId: id, range: 'T!A:B' });
+    await assert.rejects(write('mirror-copy-1'), /turned off/); // outside the window
+    await googleSheets.withMirrorWrites(async () => {
+      await assert.rejects(write('live-file'), /turned off/); // not a listed file
+      await assert.rejects(sheets.spreadsheets.values.update({}), /turned off/); // no file named
+      await write('mirror-copy-2');
+      await sheets.spreadsheets.batchUpdate({ spreadsheetId: 'mirror-copy-1' });
+    });
+    await assert.rejects(write('mirror-copy-1'), /turned off/); // the window closed
+  }
+  assert.deepEqual(calls.slice(-4), ['values.update', 'batchUpdate', 'values.update', 'batchUpdate']);
+  delete process.env.MIRROR_SPREADSHEET_IDS;
+
   // Production on Google Sheets still writes.
   calls.length = 0;
   delete process.env.DATA_BACKEND;

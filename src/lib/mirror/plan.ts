@@ -6,8 +6,10 @@
 export interface BatchPlan {
   /** `values` leaves out the protected columns: write each run of unprotected cells with `updateRuns`. */
   updates: { row: number; values: string[] }[];
-  /** Full-width rows, written below `lastRow` in order. */
+  /** Full-width rows, written in order on the rows below `lastRow`. */
   appends: string[][];
+  /** The last row in use before the batch. */
+  lastRow: number;
   /** Row numbers, largest first. */
   deletes: number[];
   protectedColumns: number[];
@@ -64,7 +66,7 @@ export function planBatch(input: PlanInput): PlanResult {
   appendKeys.forEach((key, i) => rowAfter.set(key, shift(input.lastRow + 1 + i)));
 
   return {
-    plan: { updates, appends, deletes, protectedColumns: [...protectedColumns] },
+    plan: { updates, appends, lastRow: input.lastRow, deletes, protectedColumns: [...protectedColumns] },
     rowAfter,
     lastRowAfter: input.lastRow + appends.length - deletes.length,
     deferredKeys,
@@ -85,4 +87,22 @@ export function updateRuns(values: string[], protectedColumns: number[]): { star
     source++;
   }
   return runs;
+}
+
+/** Applies a plan to an in-memory grid (rows are 1-based; `grid[0]` is row 1). Used by the test double. */
+export function applyPlanToGrid(grid: string[][], plan: BatchPlan): string[][] {
+  const out = grid.map((row) => [...row]);
+  const put = (row: number, startCol: number, cells: string[]) => {
+    while (out.length < row) out.push([]);
+    const target = out[row - 1];
+    while (target.length < startCol) target.push("");
+    cells.forEach((cell, i) => { target[startCol + i] = cell; });
+  };
+  for (const update of plan.updates) for (const run of updateRuns(update.values, plan.protectedColumns)) put(update.row, run.startCol, run.values);
+  plan.appends.forEach((values, i) => {
+    const kept = values.filter((_, col) => !plan.protectedColumns.includes(col));
+    for (const run of updateRuns(kept, plan.protectedColumns)) put(plan.lastRow + 1 + i, run.startCol, run.values);
+  });
+  for (const row of plan.deletes) out.splice(row - 1, 1);
+  return out;
 }

@@ -2,7 +2,7 @@
 // Mirror batch planning (plan 2026-12-18-sheets-mirror Task 4).  node scripts/test-mirror-plan.cjs
 const assert = require('node:assert/strict');
 const { createHarness, run } = require('./lib/ts-harness.cjs');
-const { planBatch, updateRuns } = createHarness().load('src/lib/mirror/plan.ts');
+const { planBatch, updateRuns, applyPlanToGrid } = createHarness().load('src/lib/mirror/plan.ts');
 
 const base = (o) => ({ rendered: new Map(), dirtyKeys: [], rowOf: new Map(), lastRow: 10, protectedColumns: [], maxRows: 500, ...o });
 const R = (o) => (o instanceof Map ? o : new Map(Object.entries(o)));
@@ -35,7 +35,7 @@ run('mirror-plan', [
   }],
   ['created and deleted in one cycle writes nothing', () => {
     const r = planBatch(base({ dirtyKeys: ['ghost'] }));
-    assert.deepEqual(r.plan, { updates: [], appends: [], deletes: [], protectedColumns: [] });
+    assert.deepEqual(r.plan, { updates: [], appends: [], lastRow: 10, deletes: [], protectedColumns: [] });
     assert.deepEqual(r.noopKeys, ['ghost']);
   }],
   ['deleted and re-created in one cycle updates in place', () => {
@@ -56,6 +56,11 @@ run('mirror-plan', [
     assert.equal(r.plan.appends.length, 3);
     assert.deepEqual(r.deferredKeys, ['d', 'e']);
     assert.ok(!r.rowAfter.has('d'));
+  }],
+  ['a plan applied to a grid gives the expected rows', () => {
+    const grid = [['h'], ['a', '1', 'F1'], ['b', '2', 'F2'], ['c', '3', 'F3']];
+    const r = planBatch({ rendered: R({ a: ['a', 'A', 'x'], d: ['d', '4', 'y'] }), dirtyKeys: ['a', 'b', 'd'], rowOf: R({ a: 2, b: 3, c: 4 }), lastRow: 4, protectedColumns: [2], maxRows: 50 });
+    assert.deepEqual(applyPlanToGrid(grid, r.plan), [['h'], ['a', 'A', 'F1'], ['c', '3', 'F3'], ['d', '4']]);
   }],
   ['two copies of one key plan one operation', () => {
     const r = planBatch(base({ dirtyKeys: ['a', 'a'], rendered: R({ a: ['a'] }) }));
