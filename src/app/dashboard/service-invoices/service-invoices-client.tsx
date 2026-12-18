@@ -402,6 +402,15 @@ export default function ServiceInvoicesClient({
       return response.json();
     }, 10_000),
   }));
+  /** Each DR's signed-scan link (empty when unscanned), for the DR shown under the customer. */
+  const [drScans, setDrScans] = useState<ReadonlyMap<number, string>>(() => new Map());
+  useEffect(() => {
+    let cancelled = false;
+    lists.drs.get().then((drs) => {
+      if (!cancelled) setDrScans(new Map(drs.map((dr) => [dr.drNumber, dr.scannedFileLink ?? ""])));
+    }).catch(() => { /* The DR number still shows; only its scan state is unknown. */ });
+    return () => { cancelled = true; };
+  }, [lists, invoices]);
   /** Edit dialog: inline errors after a failed save, plus a discard guard. */
   const [editShowErrors, setEditShowErrors] = useState(false);
   const [editDiscardOpen, setEditDiscardOpen] = useState(false);
@@ -1047,6 +1056,25 @@ export default function ServiceInvoicesClient({
               ) : (
                 <span className="text-xs text-muted-foreground">{label}</span>
               )}
+              {invoice.drNumber != null && (
+                <span className="flex items-center gap-0.5 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    className="rounded-sm underline decoration-dotted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    title={`Open DR #${invoice.drNumber}`}
+                    aria-label={`Open linked DR ${invoice.drNumber}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      router.push(`/dashboard/delivery-releases?view=${invoice.drNumber}`);
+                    }}
+                  >
+                    DR {invoice.drNumber}
+                  </button>
+                  {drScans.has(invoice.drNumber) && (
+                    <ScanStatus compact link={drScans.get(invoice.drNumber) || undefined} label={`Open signed scan for DR ${invoice.drNumber}`} />
+                  )}
+                </span>
+              )}
             </div>
           );
         },
@@ -1375,6 +1403,7 @@ export default function ServiceInvoicesClient({
       viewOnly,
       reportTypeLabelFor,
       router,
+      drScans,
     ],
   );
   /* When arriving with ?viewDR=<dr#>, only show the Service Invoices (SRs)
