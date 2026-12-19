@@ -127,6 +127,16 @@ export async function seedRowMap(tab: string, io: SheetIO = sheetsIO()): Promise
   return { matched: rows.size, unmatched: rendered.length - rows.size };
 }
 
+/**
+ * Decision (Chris, 19 Dec 2026): delivery receipt item rows whose delivery receipt does not exist (left over from
+ * the Sheets days) stay on the Sheet. They are not extras, so they are not counted and never deleted.
+ */
+async function withoutKeptRows(tab: string, sheet: string[][], extraRows: number[]): Promise<number[]> {
+  if (tab !== "DeliveryReceiptItems" || !extraRows.length) return extraRows;
+  const known = new Set((await dbQuery<{ n: string }>("select dr_number::text as n from aic.delivery_receipts")).map((r) => r.n));
+  return extraRows.filter((row) => known.has(String(sheet[row - 1]?.[0] ?? "")));
+}
+
 async function reconcileOne(tab: string, io: SheetIO, options: ReconcileOptions = {}): Promise<ReconcileResult> {
   const { protectedColumns } = mirrorTab(tab);
   const skip = new Set(protectedColumns);
@@ -134,7 +144,9 @@ async function reconcileOne(tab: string, io: SheetIO, options: ReconcileOptions 
   const sheet = await io.readTab(spreadsheetOf(tab), tab);
   const rendered = await renderAll(tab);
   const placed = await placedRows(tab);
-  const { rows, extraRows } = matchSheet(tab, sheet, rendered, placed);
+  const matched = matchSheet(tab, sheet, rendered, placed);
+  const { rows } = matched;
+  const extraRows = await withoutKeptRows(tab, sheet, matched.extraRows);
 
   const result: ReconcileResult = { compared: rendered.length, missing: 0, extra: extraRows.length, changed: 0, moved: 0, fixed: false };
   const updates: BatchPlan["updates"] = [];

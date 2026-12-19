@@ -17,7 +17,7 @@ const { SHEET_COLUMNS } = h.load('src/lib/db/sheetColumns.generated.ts');
 
 const ID = 'fake-database';
 const P = 'zz-mirror-reconcile-';
-const fake = createFakeSheets(plan, { headers: { Miscellaneous: SHEET_COLUMNS.Miscellaneous.headers, MOA: SHEET_COLUMNS.MOA.headers } });
+const fake = createFakeSheets(plan, { headers: { Miscellaneous: SHEET_COLUMNS.Miscellaneous.headers, MOA: SHEET_COLUMNS.MOA.headers, DeliveryReceiptItems: SHEET_COLUMNS.DeliveryReceiptItems.headers } });
 const write = (sql, params) => db.inTransaction('test:mirror-reconcile', () => db.txQuery(sql, params));
 const ZEROS = { missing: 0, extra: 0, changed: 0, moved: 0 };
 const counts = (r) => ({ missing: r.missing, extra: r.extra, changed: r.changed, moved: r.moved });
@@ -150,6 +150,21 @@ async function fresh(tab) {
       assert.deepEqual(counts(r), ZEROS);
       assert.equal(fake.rows(ID, 'MOA').length, before);
     }],
+    // Chris, 19 Dec 2026: item rows whose delivery receipt is gone stay on the Sheet; other extra rows are still removed.
+    ['an item row whose delivery receipt does not exist is kept; an extra row of a real delivery receipt is removed', async () => {
+      const all = await fresh('DeliveryReceiptItems');
+      const width = SHEET_COLUMNS.DeliveryReceiptItems.headers.length;
+      const real = all[0].values[0];
+      const orphan = Array(width).fill(''); orphan[0] = 'zz-no-such-dr'; orphan[1] = '1'; orphan[3] = 'ORPHAN';
+      const extra = Array(width).fill(''); extra[0] = real; extra[1] = '999'; extra[3] = 'EXTRA';
+      const grid = fake.rows(ID, 'DeliveryReceiptItems'); grid.push(orphan, extra);
+      fake.seed(ID, 'DeliveryReceiptItems', grid);
+      const r = await reconcileTab('DeliveryReceiptItems', fake.io);
+      assert.deepEqual([r.extra, r.fixed], [1, true]);
+      const after = fake.rows(ID, 'DeliveryReceiptItems');
+      assert.ok(after.some((x) => x[3] === 'ORPHAN') && !after.some((x) => x[3] === 'EXTRA'));
+      assert.deepEqual(counts(await reconcileTab('DeliveryReceiptItems', fake.io)), ZEROS);
+    }],
     // Rehearsal finding: Sheets shows a number to about 10 digits, the database keeps the whole value.
     ['a number the Sheet shows rounded is the same cell; a different number is not, and text is compared exactly', async () => {
       const iLat = SHEET_COLUMNS.Companies.headers.indexOf('Latitude');
@@ -165,7 +180,7 @@ async function fresh(tab) {
     }],
   ]).finally(async () => {
     await write('delete from aic.miscellaneous where code like $1', [`${P}%`]);
-    for (const tab of ['Miscellaneous', 'MOA']) for (const t of ['aic.mirror_rows', 'aic.mirror_dirty', 'aic.mirror_state']) await write(`delete from ${t} where tab = $1`, [tab]);
+    for (const tab of ['Miscellaneous', 'MOA', 'DeliveryReceiptItems']) for (const t of ['aic.mirror_rows', 'aic.mirror_dirty', 'aic.mirror_state']) await write(`delete from ${t} where tab = $1`, [tab]);
     await closePool();
   });
 })();
