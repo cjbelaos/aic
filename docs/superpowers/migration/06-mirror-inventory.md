@@ -78,3 +78,10 @@ Copies of the Database (85 tabs), Sales Order Tracker and Client Directory (one 
 - A document the tracker writer leaves alone is no longer visible as an error. A later change to one of the 9 hand-typed proformas in the app does not reach its tracker row (the Sheets build refused that save with an error). Keep that?
 
 **Notes for cutover:** run no test suite against the production database (they reset row maps and queues; the rehearsal database needed a re-seed after each run). Take the final import first so drift and extras are gone; a first write only fixes what differs. The two JSON/timestamp normalisations rewrite thousands of cells once.
+
+## Staging cutover rehearsal (19 Dec 2026)
+
+Decisions (Chris): keep the 106 orphan DR item rows (the mirror leaves item rows whose DR does not exist, commit e31c4a1); accept that 9 hand-typed proforma tracker rows are never overwritten.
+
+Sequence run against staging and the three copies: fresh read-only snapshot of the live Database workbook (81 tabs, 18,635 rows, 6 s), import with --replace (81 tables, 17,421 rows, 106 orphans excluded, 14 s, verify-import clean), seed (17,328 matched, 0 unmatched), write (109 missing, 15 changed fixed; about 6.5 min), dry check: 80 of 80 tabs clean. Staged create, edit and delete and the tracker writers pass; types check shows numbers and dates stored as values (Liquidations.ReturnDate: 5 text cells, MOA dates 4 text cells: live text, not mirror output).
+Total rehearsal time excluding the write: about 1 minute; the first write after cutover takes about 6.5 min (paced reads).
