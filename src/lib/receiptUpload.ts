@@ -77,8 +77,8 @@ export async function uploadReceiptFile(params: {
  * so the Drive upload and sheet record succeed or fail together.
  */
 export async function deleteReceiptFile(fileId: string): Promise<void> {
-  // Staging never deletes a Drive file; the receipt simply stays there.
-  if (!fileId || process.env.DATA_BACKEND === "postgres") return;
+  // The test site never deletes a Drive file; the receipt simply stays there. Production (APP_ENV=production) does.
+  if (!fileId || (process.env.DATA_BACKEND === "postgres" && process.env.APP_ENV !== "production")) return;
   const drive = await getDriveUploadClient();
   const metadata = await drive.files.get({ fileId, fields: "properties" });
   if (metadata.data.properties?.purpose === "liquidation-return") {

@@ -20,7 +20,7 @@ export async function trashReplacedScan(
 ): Promise<string | undefined> {
   const fileId = link ? driveFileIdFromLink(link) : null;
   // Staging keeps the earlier file as it is: it may be the live copy of an imported record.
-  if (!fileId || process.env.DATA_BACKEND === "postgres") return undefined;
+  if (!fileId || (process.env.DATA_BACKEND === "postgres" && process.env.APP_ENV !== "production")) return undefined;
   try {
     const file = await drive.files.get({ fileId, fields: "name,trashed", supportsAllDrives: true });
     if (file.data.trashed) return undefined;
@@ -51,7 +51,7 @@ export async function trashLeftoverScans(
   keep: { id: string; createdTime: string },
 ): Promise<string | undefined> {
   // Staging keeps earlier files as they are: they may be live copies of imported records.
-  if (process.env.DATA_BACKEND === "postgres") return undefined;
+  if (process.env.DATA_BACKEND === "postgres" && process.env.APP_ENV !== "production") return undefined;
   try {
     const escaped = value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const found = await drive.files.list({

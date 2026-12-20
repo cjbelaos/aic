@@ -3,11 +3,11 @@ import type { drive_v3 } from "googleapis";
 
 /**
  * True on the Supabase build while it is a test site: stored links point at real documents, so no
- * existing Drive file may be changed. Go-live changes this together with protectExistingDriveFiles in
+ * existing Drive file may be changed. Lifts when APP_ENV=production; keep in step with protectExistingDriveFiles in
  * googleSheets.ts (which stays import-free so scripts can load it alone).
  */
 export function driveIsRestricted(): boolean {
-  return process.env.DATA_BACKEND === "postgres";
+  return process.env.DATA_BACKEND === "postgres" && process.env.APP_ENV !== "production";
 }
 
 /**

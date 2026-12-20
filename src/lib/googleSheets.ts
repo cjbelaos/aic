@@ -381,12 +381,12 @@ export async function getDriveUploadClient(): Promise<drive_v3.Drive> {
  * files, and it signs in to Drive as a real user. It never changes or deletes one, and new files
  * and copies go only to STAGING_DRIVE_FOLDER_ID, whatever folder the caller asked for (several are
  * live folders written into the code). Without that folder, uploading is refused.
- * Production on Supabase must remove this guard and change driveIsRestricted in drivePdf.ts
- * (see HANDOFF.md, cutover).
+ * It lifts when APP_ENV=production (keep driveIsRestricted in drivePdf.ts in step).
  * The env vars are read directly so scripts can load this module without the database layer.
  */
 function protectExistingDriveFiles(drive: drive_v3.Drive): drive_v3.Drive {
-  if (process.env.DATA_BACKEND !== "postgres") return drive;
+  // Production on Supabase (APP_ENV=production) edits and deletes its own Drive files, as the Sheets build did.
+  if (process.env.DATA_BACKEND !== "postgres" || process.env.APP_ENV === "production") return drive;
   for (const operation of ["update", "delete"] as const) {
     Object.assign(drive.files, {
       [operation]: async () => { throw new Error(`Changing or deleting an existing Drive file is turned off on staging (files.${operation}).`); },

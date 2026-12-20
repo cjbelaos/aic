@@ -57,6 +57,23 @@ async function main() {
     assert.deepEqual(calls.map(([name]) => name), ['list', 'get']);
   }
 
+  // Production on Supabase (APP_ENV=production) works on live Drive files like the Sheets build: the guard is lifted.
+  const drivePdf = lib.load('src/lib/drivePdf.ts');
+  delete process.env.APP_ENV;
+  assert.equal(drivePdf.driveIsRestricted(), true, 'the test site keeps Drive restricted');
+  process.env.DATA_BACKEND = 'postgres';
+  process.env.APP_ENV = 'production';
+  assert.equal(drivePdf.driveIsRestricted(), false, 'production lifts the restriction');
+  for (const drive of await clients()) {
+    calls.length = 0;
+    await drive.files.create(upload());
+    await drive.files.update({});
+    await drive.files.delete({});
+    assert.deepEqual(calls.map(([name]) => name), ['create', 'update', 'delete']);
+    assert.deepEqual(calls[0][1].requestBody.parents, ['live-folder'], 'uploads keep their own folder');
+  }
+  delete process.env.APP_ENV;
+
   // Production on Google Sheets is unaffected.
   delete process.env.DATA_BACKEND;
   for (const drive of await clients()) {
