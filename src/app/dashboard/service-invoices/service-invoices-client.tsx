@@ -3843,7 +3843,7 @@ export default function ServiceInvoicesClient({
                       variant={"destructive" in option && option.destructive ? "destructive" : "outline"}
                       disabled={option.disabled}
                       onClick={option.run}
-                      className="h-auto w-full flex-col items-start gap-1 whitespace-normal px-4 py-3 text-left"
+                      className="h-auto min-h-0 w-full flex-col items-start justify-start gap-1 whitespace-normal px-4 py-3 text-left md:h-auto"
                     >
                       <span className="font-medium">{option.title}</span>
                       <span className={`text-sm font-normal ${"destructive" in option && option.destructive ? "opacity-90" : "text-muted-foreground"}`}>

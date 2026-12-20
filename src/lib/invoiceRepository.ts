@@ -1197,7 +1197,8 @@ async function cancelAndCreateCorrectedServiceInvoice(invoiceNo: string, userId:
       assignedTechnicianUserId: String(row[12] ?? "") || undefined,
       referenceMode: row[20] === "TR_NUMBER" ? "TR_NUMBER" : "SALES_ORDER",
       discountSettings: invoiceDiscountSnapshot(metadata.discountData)?.discountSettings,
-      withholdingApplied: metadata.withholdingApplied !== false,
+      // A corrected copy starts without withholding tax unless the original explicitly had it: invoices saved before the option existed have no value and must not carry it over.
+      withholdingApplied: metadata.withholdingApplied === true,
       poNo: String(row[16] ?? ""), trNo: String(row[17] ?? ""), salesOrderId: String(row[18] ?? "") || undefined,
     }, userId, true, copiedContext);
     replacementNo = replacement.invoiceNo;

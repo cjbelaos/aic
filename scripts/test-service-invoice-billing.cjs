@@ -170,6 +170,7 @@ async function main() {
     await assert.rejects(storage.cancelAndCreateCorrectedServiceInvoice("1721", "tester", "Addressed to the center"), error => error === stop);
     assert.equal(writes[0][2], regular.customerId, "The copy is billed to the registered company");
     assert.deepEqual(JSON.parse(writes[0][19]).serviceContext, { version: 1, serviceCompanyId: center.companyId, serviceCompanyName: center.companyName }, "The old customer becomes the service location");
+    assert.equal(JSON.parse(writes[0][19]).withholdingApplied, false, "A copy of an invoice saved before the option existed starts without withholding tax");
     row = savedRow;
     writes = [];
     row[8] = "draft";
