@@ -180,6 +180,7 @@ async function main() {
       "@/lib/googleSheets": google,
       "@/lib/auth/session": auth,
       "@/lib/scanUploadAccess": load("src/lib/scanUploadAccess.ts", { "@/lib/auth/session": auth }),
+      "@/lib/recordRow": load("src/lib/recordRow.ts", { "@/lib/googleSheets": google }),
       "@/lib/salesInvoiceSheets": sales,
       "@/lib/documentHandoverSheets": tracker,
       "@/lib/scannedCopyDrive": { ...load("src/lib/scannedCopyDrive.ts", { "@/lib/scannedCopyFileName": load("src/lib/scannedCopyFileName.ts") }), scanCustomerName: async () => "Fixture Customer", trashReplacedScan: async () => undefined },
