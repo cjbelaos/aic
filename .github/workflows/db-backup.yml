@@ -1,0 +1,62 @@
+# Daily Supabase backup (pg_dump) and keep-alive. The free plan has no backups and pauses a
+# project after a week without activity; this job queries the database every day, which
+# counts as activity, then stores a compressed dump as a workflow artifact for 14 days.
+# Needs: repository secret BACKUP_DATABASE_URL (the Supabase "Session pooler" or direct
+# connection string of the database to protect, with a role that can read every table).
+# Leave the secret unset and the job does nothing. The dump contains personal and financial
+# data: keep the repository private and restrict who can open the Actions tab.
+# Restore: gunzip -c aic-YYYY-MM-DD.sql.gz | psql "$TARGET_URL"
+name: Database backup
+
+on:
+  schedule:
+    - cron: "30 18 * * *" # 02:30 Philippine time
+  workflow_dispatch:
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+    steps:
+      - name: Check configuration
+        id: cfg
+        run: |
+          if [ -z "$BACKUP_DATABASE_URL" ]; then echo "BACKUP_DATABASE_URL not set; nothing to do."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the PostgreSQL 17 client
+        if: steps.cfg.outputs.skip != 'true'
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Keep-alive and row count
+        if: steps.cfg.outputs.skip != 'true'
+        run: /usr/lib/postgresql/17/bin/psql "$BACKUP_DATABASE_URL" -v ON_ERROR_STOP=1 -At -c "select 'alive', now(), (select count(*) from information_schema.tables where table_schema in ('aic'))"
+
+      - name: Dump
+        if: steps.cfg.outputs.skip != 'true'
+        run: |
+          set -o pipefail
+          /usr/lib/postgresql/17/bin/pg_dump "$BACKUP_DATABASE_URL" --no-owner --no-privileges --schema=aic --schema=supabase_migrations \
+            | gzip -9 > "aic-$(date -u +%F).sql.gz"
+          ls -l aic-*.sql.gz
+          # An empty or tiny dump means the connection or the role is wrong.
+          test "$(stat -c %s aic-*.sql.gz)" -gt 100000
+
+      - name: Store the dump
+        if: steps.cfg.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aic-db-backup
+          path: aic-*.sql.gz
+          retention-days: 14
+          if-no-files-found: error
