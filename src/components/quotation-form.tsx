@@ -294,6 +294,8 @@ export function QuotationForm({
 
   /** Turns on inline error highlighting after the first failed save attempt. */
   const [showErrors, setShowErrors] = useState(false);
+  // Which button was pressed, so only that one shows the spinner while the parent reports isSaving (the next click overwrites it).
+  const [activeSave, setActiveSave] = useState<"draft" | "numbered" | "preview" | null>(null);
   /** Lines whose optional notes box has been opened (lines with saved notes always show it). */
   const [openNotes, setOpenNotes] = useState<Set<string>>(new Set());
 
@@ -769,11 +771,13 @@ export function QuotationForm({
 
   const handleSaveAndPreview = () => {
     if (!validateBeforeSave()) return;
+    setActiveSave("preview");
     onSubmit(getPayload("SAVED"));
   };
 
   const handleSaveDraft = (numbered = false) => {
     if (!validateBeforeSave()) return;
+    setActiveSave(numbered ? "numbered" : "draft");
     const payload = getPayload(
       numbered || !isDraftQuotationReference(quotationNo) ? "SAVED" : "DRAFT",
     );
@@ -1106,7 +1110,7 @@ export function QuotationForm({
         variant="outline"
         className="gap-2"
       >
-        {isSaving ? (
+        {isSaving && activeSave === "draft" ? (
           <Loader2 className="h-4 w-4 animate-spin" />
         ) : (
           <Save className="h-4 w-4" />
@@ -1118,7 +1122,9 @@ export function QuotationForm({
           onClick={() => handleSaveDraft(true)}
           disabled={isSaving}
           variant="outline"
+          className="gap-2"
         >
+          {isSaving && activeSave === "numbered" && <Loader2 className="h-4 w-4 animate-spin" />}
           Save with number
         </Button>
       )}
@@ -1855,7 +1861,7 @@ export function QuotationForm({
               disabled={isSaving}
               className="gap-2"
             >
-              {isSaving ? (
+              {isSaving && activeSave === "preview" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Eye className="h-4 w-4" />
