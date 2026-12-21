@@ -197,7 +197,63 @@ function testBudget() {
   assert.ok(b.cashReturns(q, dec, 'ALL').lines.every((l) => l.state === 'UNAVAILABLE'));
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget]];
+function testInsights() {
+  const i = mod('insights'), m = model(), b = mod('budget');
+  assert.deepEqual(i.compare(500, 0), { change: 500, pct: null });
+  assert.deepEqual(i.compare(150, 100), { change: 50, pct: 50 });
+  assert.deepEqual(i.compare(50, 100), { change: -50, pct: -50 });
+  const input = fx();
+  const { rows } = m.buildRows(input, 'ALL');
+  const cur = m.selectRows(rows, filt({ basis: 'APPROVAL' })).approved;
+  const budget = b.budgetVsActual(input, filt(), 'ALL'), returns = b.cashReturns(input, filt(), 'ALL');
+  const ins = i.buildInsights({ current: cur, baseline: null, budget, returns });
+  const byId = Object.fromEntries(ins.map((x) => [x.id, x]));
+  assert.match(byId.TOP_SPENDER.text, /Ana/);
+  assert.match(byId.TOP_CATEGORY.text, /FUEL|PARK/);
+  assert.match(byId.FUEL_SHARE.text, /61\.5%/); // 800 of 1300
+  assert.ok(!byId.MOVEMENT);
+  assert.ok(ins.every((x) => x.supportingReceiptIds.length > 0));
+  const withBase = i.buildInsights({ current: cur, baseline: [], budget, returns });
+  assert.match(withBase.find((x) => x.id === 'MOVEMENT').text, /no baseline/);
+  // audit flags
+  const a = [
+    { receiptItemId: 'a', date: '2026-12-01', centavos: 100, references: ['SI-1'], imageUrl: 'x' },
+    { receiptItemId: 'b', date: '2026-12-01', centavos: 100, references: ['si-1'], imageUrl: '' },
+    { receiptItemId: 'c', date: '2026-12-02', centavos: 100, references: ['SI-1'], imageUrl: 'x' },
+    { receiptItemId: 'd', date: '2026-12-01', centavos: 100, references: [], imageUrl: 'x' },
+    { receiptItemId: 'e', date: '2026-12-01', centavos: 100, references: [], imageUrl: 'x' },
+  ];
+  const flags = i.auditFlags(a);
+  assert.deepEqual(flags.filter((f) => f.kind === 'MISSING_IMAGE').map((f) => f.receiptItemIds[0]), ['b']);
+  const dup = flags.filter((f) => f.kind === 'DUPLICATE_REFERENCE');
+  assert.equal(dup.length, 1);
+  assert.deepEqual(dup[0].receiptItemIds, ['a', 'b']);
+}
+
+function testAccess() {
+  const { resolveExpenseScope: r } = mod('access');
+  assert.equal(r({ superAdmin: true, positionTitle: '', departmentId: 1 }), 'ALL');
+  for (const t of ['CEO', 'CFO', 'COO', 'Chief Financial Officer']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 9 }), 'ALL');
+  assert.deepEqual(r({ superAdmin: false, positionTitle: 'Manager', departmentId: 1 }), { departmentIds: [1] });
+  for (const t of ['Technician', '', 'Sales Rep']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 1 }), null);
+  const { buildReport } = mod('report');
+  const base = { input: fx(), today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: false, filters: filt() };
+  assert.equal(buildReport({ ...base, scope: { departmentIds: [1] } }).summary.totalCentavos, 50000);
+  const other = buildReport({ ...base, scope: { departmentIds: [1] }, filters: filt({ departmentIds: [2] }) });
+  assert.equal(other.summary.totalCentavos, 0);
+  assert.equal(other.receipts.length, 0);
+  assert.equal(buildReport({ ...base, scope: { departmentIds: [2] } }).summary.totalCentavos, 0);
+  const all = buildReport({ ...base, scope: 'ALL', isSuperAdmin: true });
+  assert.ok(all.quality);
+  assert.equal(buildReport({ ...base, scope: 'ALL' }).quality, undefined);
+  // previous period is Nov 1-21 (elapsed days), so the Nov 30 receipt is outside it: zero baseline, no percentage
+  assert.equal(all.previous.totalCentavos, 0);
+  assert.deepEqual(all.compare.totalCentavos, { change: 50000, pct: null });
+  const none = buildReport({ ...base, scope: 'ALL', comparison: 'NONE' });
+  assert.equal(none.previous, null);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   for (const [name, fn] of sections) { fn(); console.log('ok', name); }
