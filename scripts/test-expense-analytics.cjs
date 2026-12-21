@@ -373,7 +373,42 @@ function testRequests() {
   assert.deepEqual(pick('current', 'summary', []), ['EXECUTIVE_SUMMARY', 'TRENDS', 'COMPARISON']);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests]];
+const SHARE = () => ({
+  departmentIds: [1], range: { from: '2026-12-01', to: '2026-12-31' }, defaultRange: { from: '2026-12-01', to: '2026-12-31' },
+  basis: 'RECEIPT', source: 'ALL', comparison: 'NONE', allowPeriodChange: false, grouping: 'EMPLOYEE',
+  employeeDetail: true, descriptions: true, receipts: false, receiptLinks: false, excel: true, pdf: true, print: true,
+});
+function testShareCore() {
+  const c = mod('sharing/core');
+  const t1 = c.generateToken(), t2 = c.generateToken();
+  assert.match(t1, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(t1, t2);
+  assert.match(c.digestToken(t1), /^[0-9a-f]{64}$/);
+  assert.notEqual(c.digestToken(t1), c.digestToken(t2));
+  const now = new Date('2026-12-21T00:00:00Z');
+  assert.equal(c.defaultExpiry('SNAPSHOT', now).toISOString(), '2026-12-28T00:00:00.000Z');
+  assert.equal(c.defaultExpiry('LIVE', now).toISOString(), '2026-12-28T00:00:00.000Z');
+  assert.equal(c.defaultExpiry('EXECUTIVE', now).toISOString(), '2027-01-20T00:00:00.000Z');
+  const masked = c.maskInput(fx(), { ...SHARE(), employeeDetail: false, descriptions: false });
+  assert.deepEqual(masked.users.map((u) => u.fullName), ['Employee 1', 'Employee 2']);
+  assert.ok(masked.users.every((u) => !['u1', 'u2'].includes(u.userId)));
+  assert.ok(masked.liquidations.every((l) => !['u1', 'u2'].includes(l.userId)));
+  assert.ok(masked.receipts.every((r) => r.description === ''));
+  assert.equal(c.maskInput(fx(), SHARE()).users[0].fullName, 'Ana');
+  const model = reportFor({});
+  model.quality = { unresolvedOwners: 1, badAmounts: 1 };
+  const clean = c.sanitizeModel(model, SHARE());
+  assert.equal(clean.quality, undefined);
+  assert.ok(clean.receipts.every((r) => r.imageUrl === '[hidden]'));
+  assert.ok(c.sanitizeModel(model, { ...SHARE(), receiptLinks: true }).receipts.every((r) => r.imageUrl === 'img'));
+  const s = SHARE();
+  assert.equal(c.checkRequestedScope(s, { departmentIds: [2] }), false);
+  assert.equal(c.checkRequestedScope(s, { range: { from: '2026-11-30', to: '2026-12-05' } }), false);
+  assert.equal(c.checkRequestedScope(s, { range: { from: '2026-12-05', to: '2026-12-01' } }), false);
+  assert.equal(c.checkRequestedScope(s, { departmentIds: [1], range: { from: '2026-12-05', to: '2026-12-10' } }), true);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {
