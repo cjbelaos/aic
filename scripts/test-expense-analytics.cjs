@@ -500,7 +500,15 @@ async function testShareService() {
   assert.equal(/Ana|Ben|"u1"|"u2"/.test(json), false);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService]];
+function testDriveId() {
+  const { driveFileId } = load(D + 'sharing/http.ts', { 'next/server': { NextResponse: {} } });
+  assert.equal(driveFileId('https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=drivesdk'), '1AbCdEfGhIjKlMn');
+  assert.equal(driveFileId('https://drive.google.com/open?id=1AbCdEfGhIjKlMn'), '1AbCdEfGhIjKlMn');
+  assert.equal(driveFileId('https://example.com/x.png'), null);
+  assert.equal(driveFileId(''), null);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService], ['drive id', testDriveId]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {
