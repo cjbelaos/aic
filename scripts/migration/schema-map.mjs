@@ -49,6 +49,9 @@ export const TABLES = [
     cols: "Warehouse ID=warehouse_id:t CompanyId:t Code:t Name:t Address lines=address_lines:t City / Province / Postal code=city_province_postal:t Contact person / phone=contact_person_phone:t Active status=active:b Sort order=sort_order:i CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
   { tab: "Vehicles", table: "vehicles", pk: "vehicle_id",
     cols: "VehicleId:t Make & Model=make_model:t License Plate=license_plate:t Year:i Current Mileage=current_mileage:n Last PMS Date=last_pms_date:d Next PMS Date=next_pms_date:d Next PMS Mileage=next_pms_mileage:n Registration Expiry=registration_expiry:d Insurance Expiry=insurance_expiry:d Status:t CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
+  // Vehicle Schedule (Admin Team); the mirror creates the tab on first use.
+  { tab: "VehicleBookings", table: "vehicle_bookings", pk: "booking_id", optionalTab: true,
+    cols: "BookingId:t VehicleId:t StartAt:ts EndAt:ts DepartmentId:i AssignedUserIds:t Purpose:t Notes:t CreatedBy:cb CreatedAt:ca UpdatedBy:ub UpdatedAt:ua" },
   { tab: "Miscellaneous", table: "miscellaneous", pk: "code", cols: "Code:t Description:t" },
   { tab: "DeliveredByNames", table: "delivered_by_names", pk: "delivery_option_id",
     cols: "DeliveryOptionId:t DisplayName:t Type:t Active:b Notes:t" },
@@ -246,6 +249,7 @@ export const FOREIGN_KEYS = [
   ["receipt_items.liquidation_id", "liquidations"],
   ["scheduled_collections.company_id", "companies"], ["collection_history.company_id", "companies"],
   ["attendance.user_id", "users"], ["field_work_logs.user_id", "users"],
+  ["vehicle_bookings.vehicle_id", "vehicles"], ["vehicle_bookings.department_id", "departments"],
 ];
 
 // Indexes for the register list/search paths (plan §4); FK columns are indexed automatically by the generator.

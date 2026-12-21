@@ -57,6 +57,7 @@
     "test:company-audit": "node scripts/test-company-audit.cjs",
     "test:service-invoice-tracker": "node scripts/test-service-invoice-tracker.cjs",
     "test:expense-analytics": "node scripts/test-expense-analytics.cjs",
+    "test:vehicle-schedule": "node scripts/test-vehicle-schedule.cjs",
     "test:sales-invoice-tracker": "node scripts/test-sales-invoice-tracker.cjs",
     "verify:service-report-schema": "node --env-file=.env.local scripts/verify-service-report-schema.mjs",
     "backfill:service-report-types": "node --env-file=.env.local scripts/backfill-service-report-types.mjs",
