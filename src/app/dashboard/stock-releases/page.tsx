@@ -127,7 +127,7 @@ export default function StockReleasesPage() {
 
   return (
     <>
-      <div className="min-w-0 space-y-4 p-3 sm:p-6">
+      <div className="min-w-0 space-y-6">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
             <Label className="text-xs">From date</Label>

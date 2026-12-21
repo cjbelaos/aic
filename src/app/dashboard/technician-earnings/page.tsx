@@ -264,7 +264,7 @@ export default function TechnicianEarningsPage() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
+        <h1 className="sr-only">
           Technician Earnings
         </h1>
         <p className="text-sm text-muted-foreground">

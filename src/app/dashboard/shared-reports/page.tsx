@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Copy } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
@@ -75,9 +75,9 @@ export default function Page() {
   if (!links) return <PageLoader label="Loading shared reports…" />;
 
   return (
-    <div className="space-y-3 p-4">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-lg font-semibold">Shared Reports</h1>
+        <h1 className="sr-only">Shared Reports</h1>
         <p className="text-[11px] text-muted-foreground">Create links from Expense Analytics → Share. View counts do not establish who viewed a report.</p>
       </div>
       {failed && (
@@ -86,7 +86,7 @@ export default function Page() {
           <Button size="sm" variant="outline" onClick={() => void load()}>Try again</Button>
         </div>
       )}
-      <div className="overflow-x-auto rounded-md border">
+      <div className="overflow-x-auto rounded-xl border border-border/70 bg-card p-4 shadow-card">
         <Table>
           <TableHeader><TableRow>
             {["Name", "Type", "Status", "Expires", "Views", "First access", "Last access", ""].map((h) => <TableHead key={h || "actions"} className={`text-[10px] ${h === "First access" ? "hidden md:table-cell" : ""}`}>{h || <span className="sr-only">Actions</span>}</TableHead>)}
@@ -122,7 +122,7 @@ export default function Page() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={() => { if (revoking) void act(revoking.id, { action: "revoke" }, "Link revoked."); setRevoking(null); }}>Revoke</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => { if (revoking) void act(revoking.id, { action: "revoke" }, "Link revoked."); setRevoking(null); }}>Revoke</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

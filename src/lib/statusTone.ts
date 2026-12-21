@@ -22,9 +22,10 @@ export function statusTone(status: string): StatusTone {
     case "fulfilled":
       return "success";
     case "rejected":
-    case "cancelled":
     case "deleted":
       return "destructive";
+    case "cancelled":
+      return "secondary";
     case "void":
     case "pending":
     case "pending approval":

@@ -107,7 +107,7 @@ export default function NewSalesOrderPage(): React.ReactNode {
     <div className="mx-auto flex w-full max-w-[1600px] min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-lg font-semibold">
             Create Sales Order
           </h1>
           <p className="text-sm text-muted-foreground">

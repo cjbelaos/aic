@@ -48,6 +48,8 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-from: var(--primary-from);
+  --color-primary-to: var(--primary-to);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -64,13 +66,16 @@
 /* Brand: blue drop + green leaf of the company logo. Neutrals carry a faint blue
    so cards, borders and text sit in the same family as the logo. */
 :root {
-  --background: oklch(0.982 0.005 250);
+  --background: oklch(0.972 0.01 250);
   --foreground: oklch(0.24 0.045 262);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.24 0.045 262);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.24 0.045 262);
-  --primary: oklch(0.46 0.15 259);
+  --primary: oklch(0.5 0.16 255);
+  /* Reference look: primary buttons run a teal-blue to navy gradient. */
+  --primary-from: oklch(0.52 0.13 235);
+  --primary-to: oklch(0.4 0.15 266);
   --primary-foreground: oklch(0.99 0.003 250);
   --secondary: oklch(0.955 0.012 250);
   --secondary-foreground: oklch(0.3 0.06 260);
@@ -92,8 +97,8 @@
   --sidebar-foreground: oklch(0.28 0.05 262);
   --sidebar-primary: oklch(0.46 0.15 259);
   --sidebar-primary-foreground: oklch(0.99 0.003 250);
-  --sidebar-accent: oklch(0.925 0.045 250);
-  --sidebar-accent-foreground: oklch(0.3 0.12 260);
+  --sidebar-accent: oklch(0.955 0.03 245);
+  --sidebar-accent-foreground: oklch(0.45 0.15 252);
   --sidebar-border: oklch(0.935 0.008 250);
   --sidebar-ring: oklch(0.55 0.13 259);
   /* Pastel stat tiles and status tints. */
@@ -120,6 +125,8 @@
   --popover: oklch(0.255 0.015 255);
   --popover-foreground: oklch(0.96 0.008 250);
   --primary: oklch(0.72 0.12 250);
+  --primary-from: oklch(0.7 0.11 235);
+  --primary-to: oklch(0.6 0.13 262);
   --primary-foreground: oklch(0.2 0.05 262);
   --secondary: oklch(0.285 0.015 255);
   --secondary-foreground: oklch(0.96 0.008 250);
@@ -179,6 +186,8 @@
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
   --radius: 0.625rem;
+  --primary-from: var(--primary);
+  --primary-to: var(--primary);
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.55 0.14 140);
   --card-shadow: 0 1px 2px oklch(0 0 0 / 0.05);
@@ -198,6 +207,8 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --radius: 0.625rem;
+    --primary-from: var(--primary);
+    --primary-to: var(--primary);
   }
 }
 

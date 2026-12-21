@@ -289,7 +289,8 @@ export default function SupplierProductsPage() {
   };
 
   return <>
-    <EntityTable title={requestedProductId ? "Supplier Products for Product" : "Supplier Products"} columns={columns} data={visibleRows} searchValue={search} onSearchChange={setSearch} toolbarFilters={<Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={loading || exporting || !visibleRows.length} title="Export all matching supplier products"><Download className="mr-2 h-4 w-4" />{exporting ? "Exporting..." : "Export Excel"}</Button>} loading={loading} onCreateNew={openCreate} onEdit={openEdit} onDelete={setDeleteTarget} mobileLayout={{ primary: ["supplierProductName", "product", "supplier"], labels: { supplierProductName: "Supplier product", product: "Product", supplier: "Supplier", costPerUnit: "Cost / unit", isPreferredSupplier: "Preferred", status: "Status", actions: "Actions" } }} />
+    <EntityTable title={requestedProductId ? "Supplier Products for Product" : "Supplier Products"}
+          showTitle={!!requestedProductId} columns={columns} data={visibleRows} searchValue={search} onSearchChange={setSearch} toolbarFilters={<Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={loading || exporting || !visibleRows.length} title="Export all matching supplier products"><Download className="mr-2 h-4 w-4" />{exporting ? "Exporting..." : "Export Excel"}</Button>} loading={loading} onCreateNew={openCreate} onEdit={openEdit} onDelete={setDeleteTarget} mobileLayout={{ primary: ["supplierProductName", "product", "supplier"], labels: { supplierProductName: "Supplier product", product: "Product", supplier: "Supplier", costPerUnit: "Cost / unit", isPreferredSupplier: "Preferred", status: "Status", actions: "Actions" } }} />
 
     <Dialog open={modalOpen} onOpenChange={(open) => { if (!saving) setModalOpen(open); }}>
       <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">

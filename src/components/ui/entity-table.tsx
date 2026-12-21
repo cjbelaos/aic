@@ -84,6 +84,8 @@ interface EntityTableProps<TData> {
   onImport?: (file: File) => void;
   onRowClick?: (row: TData) => void;
   getRowClassName?: (row: TData) => string;
+  /** Show the title as a visible heading. Off by default: the top bar already names the page. */
+  showTitle?: boolean;
   getRowId?: (row: TData) => string;
   /** Which rows a "select" column may check. Selection is keyed by getRowId. */
   enableRowSelection?: (row: TData) => boolean;
@@ -127,6 +129,7 @@ export function EntityTable<TData>({
   onImport,
   onRowClick,
   getRowClassName,
+  showTitle = false,
   getRowId,
   enableRowSelection,
   selectionActions,
@@ -291,6 +294,8 @@ export function EntityTable<TData>({
   const searchInput = !hideSearch && <Input
     aria-label={searchHint ?? `Search ${title}`}
     title={searchHint}
+    data-register-search
+    aria-keyshortcuts="/"
     placeholder="Search..."
     value={searchValue ?? globalFilter}
     onChange={(e) => {
@@ -306,14 +311,15 @@ export function EntityTable<TData>({
   return (
     <div className={cn("space-y-4 min-w-0", compact && "compact-register")} data-mobile-list={!!mobileLayout}>
       {/* Header row */}
-      {!hideHeader && <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className={hideMobileTitle ? "sr-only" : "text-lg font-semibold"}>{title}</h1>
+      {!hideHeader && !showTitle && !headerActions && !onCreateNew && <h1 className="sr-only">{title}</h1>}
+      {!hideHeader && (showTitle || headerActions || onCreateNew) && <div className={cn("flex flex-col gap-2 sm:flex-row sm:items-center", showTitle ? "sm:justify-between" : "sm:justify-end")}>
+        <h1 className={hideMobileTitle || !showTitle ? "sr-only" : "text-lg font-semibold"}>{title}</h1>
         {headerActions ? (
           headerActions
         ) : onCreateNew ? (
           <Button
             onClick={onCreateNew}
-            className="bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:ring-ring w-full sm:w-auto"
+            className="w-full sm:w-auto"
           >
             <Plus className="mr-2 h-4 w-4" />
             Create New

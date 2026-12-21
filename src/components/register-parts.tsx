@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -31,8 +31,8 @@ export function LoadFailure({ what, onRetry }: { what: string; onRetry: () => vo
 
 /** A status badge whose explanation opens on click, tap or keyboard. */
 export function ExplainedBadge({ label, variant = "outline", className, children }: {
-  label: string;
-  variant?: "outline" | "destructive";
+  label: ReactNode;
+  variant?: ComponentProps<typeof Badge>["variant"];
   className?: string;
   children: ReactNode;
 }) {

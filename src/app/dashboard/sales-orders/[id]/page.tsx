@@ -87,7 +87,7 @@ function DetailInner({ orderId }: { orderId: string }) {
     <div className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{order.salesOrderNo || (order.orderStatus === "DRAFT" ? "Sales Order Draft" : "Sales Order number pending")}</h1>
+          <h1 className="text-lg font-semibold">{order.salesOrderNo || (order.orderStatus === "DRAFT" ? "Sales Order Draft" : "Sales Order number pending")}</h1>
           <p className="text-sm text-muted-foreground">
             {order.orderStatus === "DRAFT" ? "Not yet numbered" : `Version ${version}`}
             {order.legacyTrackerNo ? ` · Legacy #${order.legacyTrackerNo}` : ""}

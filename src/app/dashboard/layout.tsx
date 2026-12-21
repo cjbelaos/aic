@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { InactiveProductBell } from "@/components/inactive-product-bell";
 import { Separator } from "@/components/ui/separator";
 import { Toaster } from "@/components/ui/sonner";
+import { PageFrame } from "@/components/layout/page-frame";
 
 export default function DashboardLayout({
   children,
@@ -44,7 +45,7 @@ export default function DashboardLayout({
             </header>
 
             {/* Changed overflow-auto to overflow-y-auto so page-level horizontal overflow is forbidden */}
-            <main className="flex-1 min-w-0 overflow-y-auto px-3 pb-6 pt-3 sm:px-6 sm:pt-4">{children}</main>
+            <main className="flex-1 min-w-0 overflow-y-auto px-3 pb-6 pt-3 sm:px-6 sm:pt-4"><PageFrame>{children}</PageFrame></main>
           </div>
         </div>
       </AuthGuard>

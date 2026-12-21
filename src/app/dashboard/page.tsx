@@ -143,7 +143,7 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-7">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Overview</h1>
+        <h1 className="sr-only">Overview</h1>
         <p className="mt-0.5 text-sm text-muted-foreground">Open a module to continue where you left off.</p>
       </div>
       <Section title="Billing" tint="blue" modules={SALES} />

@@ -240,7 +240,7 @@ export const QuotationTemplate = forwardRef<HTMLDivElement, QuotationProps>(
               Download PDF
             </Button>
             <Button
-              className="bg-blue-700 hover:bg-blue-800 text-white gap-2"
+              className="bg-none bg-blue-700 hover:bg-blue-800 text-white gap-2"
               disabled={isSaving}
               onClick={() => handleSubmission("SENT")}
             >

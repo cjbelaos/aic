@@ -57,6 +57,10 @@ import { EntityTable } from "@/components/ui/entity-table";
 import { ExplainedBadge, FieldError, FormSection, LoadFailure } from "@/components/register-parts";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DocumentRegisterHeader } from "@/components/document-register-header";
+import { SuccessDialog } from "@/components/ui/success-dialog";
+import { PageFrame } from "@/components/layout/page-frame";
+import { cn } from "@/lib/utils";
+import { shortcutAction } from "@/lib/shortcuts";
 import {
   Select,
   SelectContent,
@@ -82,6 +86,7 @@ import {
   Check,
   FileStack,
   FilePlus,
+  Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCanUploadScans } from "@/hooks/use-can-upload-scans";
@@ -369,6 +374,17 @@ export default function ServiceInvoicesClient({
 
   /* Create modal state */
   const [modalOpen, setModalOpen] = useState(false);
+  const [createdMessage, setCreatedMessage] = useState("");
+  const [createStep, setCreateStep] = useState<1 | 2 | 3>(1);
+  const createScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { createScrollRef.current?.scrollTo({ top: 0 }); }, [createStep]);
+  const [createdTitle, setCreatedTitle] = useState("Congratulations");
+  const [highlightNo, setHighlightNo] = useState("");
+  useEffect(() => {
+    if (!highlightNo || createdMessage) return;
+    const timer = window.setTimeout(() => setHighlightNo(""), 8000);
+    return () => window.clearTimeout(timer);
+  }, [highlightNo, createdMessage]);
   /** Inline errors appear after a failed save and clear themselves as fields are fixed. */
   const [showErrors, setShowErrors] = useState<"draft" | "final" | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -1191,14 +1207,16 @@ export default function ServiceInvoicesClient({
             draft: { label: "Draft", variant: statusTone("draft") },
             void: { label: "Void", variant: "outline" },
             deleted: { label: "Deleted", variant: "destructive" },
-            cancelled: { label: "Cancelled", variant: "destructive" },
+            cancelled: { label: "Cancelled", variant: statusTone("cancelled") },
           };
           const cfg = map[s] || map.created;
           const linkedNo =
             row.original.replacementInvoiceNo || row.original.replacesInvoiceNo;
           return (
             <div className="flex flex-col items-start gap-1 md:flex-row md:flex-wrap md:items-center md:gap-x-1.5">
-              <Badge variant={cfg.variant}>{cfg.label}</Badge>
+              {row.original.statusReason
+                ? <ExplainedBadge label={<>{s === "cancelled" && <Ban className="size-3" aria-hidden />}{cfg.label}</>} variant={cfg.variant}><p>{row.original.statusReason}</p></ExplainedBadge>
+                : <Badge variant={cfg.variant}>{s === "cancelled" && <Ban className="size-3" aria-hidden />}{cfg.label}</Badge>}
               {row.original.scanVerificationPending && !(row.original.scannedStatus === "scanned" && row.original.scannedFileLink) ? (
                 <ExplainedBadge label="Scan unverified">
                   <p>The existing attachment could not be verified. Upload a scan to confirm.</p>
@@ -1209,11 +1227,6 @@ export default function ServiceInvoicesClient({
                   scanned={row.original.scannedStatus === "scanned"}
                   label={`Open scanned copy of #${row.original.invoiceNo} (opens in new tab)`}
                 />
-              )}
-              {row.original.statusReason && (
-                <span className="block w-full max-w-56 whitespace-normal break-words text-xs text-muted-foreground">
-                  {row.original.statusReason}
-                </span>
               )}
               {linkedNo && (
                 <Button
@@ -1596,6 +1609,7 @@ export default function ServiceInvoicesClient({
     setCreateCategories([]);
     setShowErrors(null);
     setRefDetailsOpen(false);
+    setCreateStep(1);
     createBaselineStage.current = 1;
     setModalOpen(true);
   }, [isSales, invoices]);
@@ -1632,8 +1646,11 @@ export default function ServiceInvoicesClient({
     const messages = Object.values(errors);
     if (!messages.length) return false;
     setShowErrors(final ? "final" : "draft");
+    // Fields on other steps stay mounted but hidden: jump to the first step with an error so it can be seen.
+    const ERROR_STEP: Record<string, 1 | 2 | 3> = { reference: 1, salesOrder: 1, customer: 1, invoiceNo: 1, contract: 2, category: 2, items: 2, preparedBy: 3, pic: 3, technician: 3 };
+    setCreateStep(Math.min(...Object.keys(errors).map((key) => ERROR_STEP[key] ?? 1)) as 1 | 2 | 3);
     toast.error(messages.length > 1 ? `${messages[0]} ${messages.length - 1} more to fix.` : messages[0]);
-    requestAnimationFrame(() => document.querySelector("[data-form-error]")?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector("[data-create-step]:not(.hidden) [data-form-error]")?.scrollIntoView({ block: "center" })));
     return true;
   };
   const createFormKey = JSON.stringify([withholdingApplied, invoiceNo, selectedCustomer, serviceLocationId, invoiceDate, lineItems, linkedDrNumber, linkedSalesOrderId, referenceMode, technicianId, assignedPicUserId, poNo, trNo, createCategories, discountSettings, billingMode, selectedContractId]);
@@ -1772,7 +1789,9 @@ export default function ServiceInvoicesClient({
         assignedTechnicianUserId: technicianId || undefined,
       };
       const res = await serviceInvoiceService.createAndPopulateSheet(payload);
-      toast.success(`${invoiceLabel} #${payload.invoiceNo} recorded for ${customerOptions.find((option) => option.value === selectedCustomer)?.label ?? "the customer"}.`);
+      setCreatedTitle("Congratulations");
+      setHighlightNo(payload.invoiceNo);
+      setCreatedMessage(`${invoiceLabel} #${payload.invoiceNo} created for ${customerOptions.find((option) => option.value === selectedCustomer)?.label ?? "the customer"}.`);
       if (res.trackerAssignmentWarning)
         toast.warning(res.trackerAssignmentWarning);
       setModalOpen(false);
@@ -1824,8 +1843,11 @@ export default function ServiceInvoicesClient({
         ...(isSales ? { assignedPicUserId } : {}),
         assignedTechnicianUserId: technicianId || undefined,
       };
-      await serviceInvoiceService.createAndPopulateSheet(payload);
-      toast.success(invoiceLabel + " saved as draft.");
+      const saved = await serviceInvoiceService.createAndPopulateSheet(payload);
+      const savedNo = saved.invoiceNo || payload.invoiceNo;
+      setCreatedTitle("Draft saved");
+      setHighlightNo(savedNo);
+      setCreatedMessage(savedNo.startsWith("DRAFT-") ? `${invoiceLabel} saved as a draft.` : `${invoiceLabel} #${savedNo} saved as a draft.`);
       setModalOpen(false);
       fetchList();
     } catch (err: any) {
@@ -2187,6 +2209,22 @@ export default function ServiceInvoicesClient({
   const hasFilters = filterChips.length > 0 || !!search;
   // Inline filters show their own value, so only the hidden ones get a chip and a count.
   const panelChips = filterChips.filter((chip) => !/^(payment|scan|category)-/.test(chip.key) && !(activeTab === "invoices" && chip.key.startsWith("status-")));
+  // Report and tracker sync are page actions, not filters, so they sit with Create New.
+  const utilityActions = (
+    <>
+      {canReport && (
+        <ServiceInvoiceReporting invoiceKind={invoiceKind}
+          report={report}
+          filters={appliedFilters}
+          loading={loading || invalidRange}
+          showSummary={false}
+        />
+      )}
+      {isAdmin && (isSales
+        ? <ServiceInvoiceTrackerSync endpoint="/api/sales-invoices/tracker-sync" emptyText="No Sales Invoices from 2313 onward to copy." startRef={startTrackerSync} onDone={fetchList} />
+        : <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />)}
+    </>
+  );
   const toolbarActions = (
     <>
       {([
@@ -2216,17 +2254,6 @@ export default function ServiceInvoicesClient({
           className={`h-3.5 w-3.5 transition-transform ${filtersOpen ? "rotate-180" : ""}`}
         />
       </Button>
-      {canReport && (
-        <ServiceInvoiceReporting invoiceKind={invoiceKind}
-          report={report}
-          filters={appliedFilters}
-          loading={loading || invalidRange}
-          showSummary={false}
-        />
-      )}
-      {isAdmin && (isSales
-        ? <ServiceInvoiceTrackerSync endpoint="/api/sales-invoices/tracker-sync" emptyText="No Sales Invoices from 2313 onward to copy." startRef={startTrackerSync} onDone={fetchList} />
-        : <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />)}
     </>
   );
   const filterPanel = (
@@ -2402,25 +2429,48 @@ export default function ServiceInvoicesClient({
     </>
   );
 
+  // Register shortcuts: "/" search, "N" create, Ctrl+Enter creates from the last step of the dialog.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const dialogOpen = document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null;
+      const action = shortcutAction({ key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, repeat: event.repeat, isComposing: event.isComposing, defaultPrevented: event.defaultPrevented, target: event.target as HTMLElement | null }, dialogOpen);
+      if (action === "search") {
+        const search = document.querySelector<HTMLInputElement>("input[data-register-search]");
+        if (search) { event.preventDefault(); search.focus(); }
+      } else if (action === "create") {
+        if (!viewOnly) { event.preventDefault(); openCreateModal(); }
+      } else if (action === "submit" && modalOpen && createStep === 3 && !finalizeOpen && !discardOpen && !createBlocked && !drafting && !printing) {
+        event.preventDefault();
+        requestFinalize();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   return (
     <>
-      <div className="space-y-6 min-w-0">
+      <SuccessDialog open={createdMessage !== ""} onOpenChange={(open) => { if (!open) setCreatedMessage(""); }} title={createdTitle} message={createdMessage} secondaryLabel="Show in list" onSecondary={() => { const no = highlightNo; clearFilters(); changeTab("invoices"); setSearch(no); }} />
+      <PageFrame>
         <DocumentRegisterHeader
           title={`${invoiceLabel}s`}
           loading={loading}
-          actions={viewOnly ? undefined : (
-            <div className="flex flex-wrap gap-2">
+          actions={(
+            <>
+              {utilityActions}
+              {viewOnly ? null : <>
               {canUploadScans && (
                 <Button variant="outline" onClick={() => setBulkScanOpen(true)}>
                   <FileStack className="mr-2 h-4 w-4" />
                   Bulk upload scans
                 </Button>
               )}
-              <Button onClick={openCreateModal}>
+              <Button onClick={openCreateModal} title="Create New (N)" aria-keyshortcuts="n">
                 <Plus className="mr-2 h-4 w-4" />
                 Create New
               </Button>
-            </div>
+              </>}
+            </>
           )}
           cards={["all", "created", "draft", "cancelled", "void"].map(
             (status) => ({
@@ -2431,7 +2481,7 @@ export default function ServiceInvoicesClient({
               count: matchingInvoices.filter(
                 (invoice) => status === "all" || invoice.status === status,
               ).length,
-              amount: status === "created" ? `₱${matchingInvoices.filter((invoice) => invoice.status === "created").reduce((sum, invoice) => sum + invoiceTotals(invoice).grandTotal, 0).toLocaleString("en-PH", { maximumFractionDigits: 0 })}` : undefined,
+              amount: status === "created" ? `Total ₱${matchingInvoices.filter((invoice) => invoice.status === "created").reduce((sum, invoice) => sum + invoiceTotals(invoice).grandTotal, 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : undefined,
               selected:
                 status === "all"
                   ? filterStatuses.length === 0
@@ -2483,6 +2533,7 @@ export default function ServiceInvoicesClient({
               compact
               onClearFilters={hasFilters ? clearFilters : undefined}
               getRowId={(invoice) => invoice.invoiceNo}
+              getRowClassName={(invoice) => (invoice.invoiceNo === highlightNo ? "bg-tint-blue/60 transition-colors" : "")}
               enableRowSelection={(invoice) => invoice.status === "created" && invoice.paymentStatus !== "full"}
               selectionActions={(rows, clear) => (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -2518,8 +2569,8 @@ export default function ServiceInvoicesClient({
             />
           </TabsContent>
           {canReport && (
-            <TabsContent value="summary" className="space-y-4">
-              <div className="rounded-md border bg-card p-4 space-y-4">
+            <TabsContent value="summary" className="space-y-4 rounded-xl border border-border/70 bg-card p-4 shadow-card">
+              <div className="space-y-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex flex-wrap items-center gap-2">
                     {toolbarActions}
@@ -2543,7 +2594,7 @@ export default function ServiceInvoicesClient({
             </TabsContent>
           )}
         </Tabs>
-      </div>
+      </PageFrame>
 
       {/* Create Invoice Dialog */}
       <Dialog
@@ -2607,12 +2658,92 @@ export default function ServiceInvoicesClient({
         <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[80vw]">
           <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle>Create {invoiceLabel}</DialogTitle>
-            <DialogDescription className="sr-only">Fill in the invoice details, then save as a draft or finalize.</DialogDescription>
+            <DialogDescription className="sr-only">Fill in the invoice details, then save as a draft or create the invoice.</DialogDescription>
+            <p aria-live="polite" className="text-xs text-muted-foreground">Step {createStep} of 3 · {createStep === 1 ? "Invoice and customer" : createStep === 2 ? "Billing and items" : "References and delivery"}</p>
           </DialogHeader>
           <p role="alert" className="sr-only">{Object.keys(createErrors).length ? `${Object.keys(createErrors).length} to fix. ${Object.values(createErrors)[0]}` : ""}</p>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          <div className="space-y-6">
+          <div ref={createScrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+          <div className="flex flex-col gap-6">
+            <div data-create-step className={cn(createStep !== 1 && "hidden")}>
+            <FormSection title="Customer and dates">
+              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-12">
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label htmlFor="create-invoice-no">
+                    Invoice No.{" "}
+                    <span className="text-sm font-normal text-muted-foreground">(required unless draft)</span>
+                  </Label>
+                  <Input
+                    id="create-invoice-no"
+                    value={invoiceNo}
+                    aria-invalid={!!createErrors.invoiceNo || undefined}
+                    aria-describedby={createErrors.invoiceNo ? "err-invoiceNo" : undefined}
+                    onChange={(e) => setInvoiceNo(e.target.value)}
+                    placeholder="From the paper invoice"
+                  />
+                  {!invoiceNo.trim() && suggestedInvoiceNo && (
+                    <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setInvoiceNo(suggestedInvoiceNo)}>
+                      Use suggested #{suggestedInvoiceNo}
+                    </Button>
+                  )}
+                  <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
+                </div>
+                <div className="space-y-1.5 md:col-span-6">
+                  <Label id="lbl-customer-create">
+                    Customer Name <span className="text-destructive">*</span>
+                  </Label>
+                  <SearchableSelect
+                    value={selectedCustomer}
+                    onValueChange={(customer) => {
+                      if (!isSales && linkedDrNumber && customer !== selectedCustomer) {
+                        setPendingCustomer(customer);
+                        return;
+                      }
+                      applyCustomer(customer);
+                    }}
+                    options={createCustomerOptions}
+                    triggerProps={{ "aria-labelledby": "lbl-customer-create" }}
+                    placeholder="Select Customer"
+                  />
+                  <FieldError id="err-customer" message={createErrors.customer} />
+                </div>
+                {serviceLocationOptions.length > 0 && !linkedDrNumber && (
+                  <div className="space-y-1.5 md:col-span-12">
+                    <Label id="lbl-service-location-create">Service location (optional)</Label>
+                    <SearchableSelect
+                      value={serviceLocationId}
+                      onValueChange={(center) => { setServiceLocationId(center); setSelectedContractId(""); if (billingMode === "PMS_CONTRACT") setLineItems([]); }}
+                      options={serviceLocationOptions}
+                      triggerProps={{ "aria-labelledby": "lbl-service-location-create" }}
+                      placeholder="Select the center where the work was done"
+                    />
+                    <p className="text-sm text-muted-foreground">The invoice is addressed to the customer. This center prints as Service location under the items.</p>
+                  </div>
+                )}
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label htmlFor="create-date">
+                    Date <span className="text-destructive">*</span>
+                  </Label>
+                  <DatePickerInput
+                    id="create-date"
+                    max={maxInvoiceDate}
+                    endMonth={parseDateValue(maxInvoiceDate)}
+                    value={invoiceDate}
+                    onChange={(selectedDate) => {
+                      const contract = contracts.find(c => c.id === selectedContractId);
+                      try {
+                        // Keep the chosen billing period (this quarter or advance) across date changes.
+                        if (billingMode === "PMS_CONTRACT" && contract) setLineItems([pmsInvoiceItem(selectedDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), isAdvancePmsItem(lineItems[0], invoiceDate, contract))]);
+                        setInvoiceDate(selectedDate);
+                      } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
+                    }}
+                  />
+                </div>
+              </div>
+            </FormSection>
+            </div>
+
+            <div data-create-step className={cn(createStep !== 1 && "hidden")}>
             <FormSection title="Source document">
               <InvoiceReferenceTypeSelector
                 mode={referenceMode}
@@ -2694,83 +2825,9 @@ export default function ServiceInvoicesClient({
               {drLoading && <p role="status" className="text-sm">Loading DR items...</p>}
               {drLoadError && <p role="alert" className="text-sm text-destructive">{drLoadError}</p>}
             </FormSection>
+            </div>
 
-            <FormSection title="Customer and dates">
-              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-12">
-                <div className="space-y-1.5 md:col-span-3">
-                  <Label htmlFor="create-invoice-no">
-                    Invoice No.{" "}
-                    <span className="text-sm font-normal text-muted-foreground">(required unless draft)</span>
-                  </Label>
-                  <Input
-                    id="create-invoice-no"
-                    value={invoiceNo}
-                    aria-invalid={!!createErrors.invoiceNo || undefined}
-                    aria-describedby={createErrors.invoiceNo ? "err-invoiceNo" : undefined}
-                    onChange={(e) => setInvoiceNo(e.target.value)}
-                    placeholder="From the paper invoice"
-                  />
-                  {!invoiceNo.trim() && suggestedInvoiceNo && (
-                    <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setInvoiceNo(suggestedInvoiceNo)}>
-                      Use suggested #{suggestedInvoiceNo}
-                    </Button>
-                  )}
-                  <FieldError id="err-invoiceNo" message={createErrors.invoiceNo} />
-                </div>
-                <div className="space-y-1.5 md:col-span-6">
-                  <Label id="lbl-customer-create">
-                    Customer Name <span className="text-destructive">*</span>
-                  </Label>
-                  <SearchableSelect
-                    value={selectedCustomer}
-                    onValueChange={(customer) => {
-                      if (!isSales && linkedDrNumber && customer !== selectedCustomer) {
-                        setPendingCustomer(customer);
-                        return;
-                      }
-                      applyCustomer(customer);
-                    }}
-                    options={createCustomerOptions}
-                    triggerProps={{ "aria-labelledby": "lbl-customer-create" }}
-                    placeholder="Select Customer"
-                  />
-                  <FieldError id="err-customer" message={createErrors.customer} />
-                </div>
-                {serviceLocationOptions.length > 0 && !linkedDrNumber && (
-                  <div className="space-y-1.5 md:col-span-12">
-                    <Label id="lbl-service-location-create">Service location (optional)</Label>
-                    <SearchableSelect
-                      value={serviceLocationId}
-                      onValueChange={(center) => { setServiceLocationId(center); setSelectedContractId(""); if (billingMode === "PMS_CONTRACT") setLineItems([]); }}
-                      options={serviceLocationOptions}
-                      triggerProps={{ "aria-labelledby": "lbl-service-location-create" }}
-                      placeholder="Select the center where the work was done"
-                    />
-                    <p className="text-sm text-muted-foreground">The invoice is addressed to the customer. This center prints as Service location under the items.</p>
-                  </div>
-                )}
-                <div className="space-y-1.5 md:col-span-3">
-                  <Label htmlFor="create-date">
-                    Date <span className="text-destructive">*</span>
-                  </Label>
-                  <DatePickerInput
-                    id="create-date"
-                    max={maxInvoiceDate}
-                    endMonth={parseDateValue(maxInvoiceDate)}
-                    value={invoiceDate}
-                    onChange={(selectedDate) => {
-                      const contract = contracts.find(c => c.id === selectedContractId);
-                      try {
-                        // Keep the chosen billing period (this quarter or advance) across date changes.
-                        if (billingMode === "PMS_CONTRACT" && contract) setLineItems([pmsInvoiceItem(selectedDate, contract.monthlyServiceFee!, contract.serviceFeeFrequency, pmsCycleAnchor(contract), isAdvancePmsItem(lineItems[0], invoiceDate, contract))]);
-                        setInvoiceDate(selectedDate);
-                      } catch (error) { toast.error(error instanceof Error ? error.message : "Invalid billing date."); }
-                    }}
-                  />
-                </div>
-              </div>
-            </FormSection>
-
+            <div data-create-step className={cn(createStep !== 2 && "hidden")}>
             <FormSection title="Billing and items">
               <InvoiceBillingFields invoiceKind={invoiceKind}
                 mode={billingMode} contractId={selectedContractId} customerId={serviceBranch?.companyId || serviceLocationId || selectedCustomer}
@@ -2872,7 +2929,9 @@ export default function ServiceInvoicesClient({
 
               </div>
             </FormSection>
+            </div>
 
+            <div data-create-step className={cn(createStep !== 3 && "hidden")}>
             <FormSection title="References and delivery">
               {(() => {
                 const refExpanded = refDetailsOpen || referenceMode === "TR_NUMBER";
@@ -2966,6 +3025,7 @@ export default function ServiceInvoicesClient({
                 </div>
               </div>
             </FormSection>
+            </div>
           </div>
 
           </div>
@@ -2982,10 +3042,21 @@ export default function ServiceInvoicesClient({
               {drafting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save as Draft
             </Button>
-            <Button onClick={requestFinalize} disabled={drafting || printing || createBlocked}>
+            {createStep > 1 && (
+              <Button key="create-back" variant="outline" onClick={() => setCreateStep((createStep - 1) as 1 | 2 | 3)} disabled={drafting || printing}>
+                Back
+              </Button>
+            )}
+            {createStep < 3 ? (
+              <Button key="create-next" onClick={() => setCreateStep((createStep + 1) as 1 | 2 | 3)} disabled={drafting || printing}>
+                Next: {createStep === 1 ? "Items" : "References and delivery"}
+              </Button>
+            ) : (
+            <Button key="create-submit" onClick={requestFinalize} disabled={drafting || printing || createBlocked}>
               {printing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
-              Finalize Invoice
+              Create Invoice
             </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -3030,14 +3101,14 @@ export default function ServiceInvoicesClient({
       <AlertDialog open={finalizeOpen} onOpenChange={setFinalizeOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Finalize {invoiceLabel.toLowerCase()} #{invoiceNo.trim()}?</AlertDialogTitle>
+            <AlertDialogTitle>Create {invoiceLabel.toLowerCase()} #{invoiceNo.trim()}?</AlertDialogTitle>
             <AlertDialogDescription>
               {customerOptions.find((option) => option.value === selectedCustomer)?.label || "Selected customer"} · ₱{invoiceTotals({ items: lineItems, discountSettings, invoiceKind } as Parameters<typeof invoiceTotals>[0]).grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Check that this matches the number and total on the paper invoice.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setFinalizeOpen(false); void handleSaveInvoice(); }}>Finalize</AlertDialogAction>
+            <AlertDialogAction onClick={() => { setFinalizeOpen(false); void handleSaveInvoice(); }}>Create Invoice</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -3481,7 +3552,7 @@ export default function ServiceInvoicesClient({
               {editSubmitting && (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
-              {editTarget?.status === "draft" && editStatus === "created" ? "Finalize invoice" : "Save Changes"}
+              {editTarget?.status === "draft" && editStatus === "created" ? "Create Invoice" : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>

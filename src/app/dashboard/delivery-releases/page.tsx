@@ -1636,7 +1636,7 @@ export default function DeliveryReleasePage() {
         upload={deliveryService.uploadScanned}
         onSaved={fetchList}
       />
-      <div className="dr-register space-y-3 min-w-0">
+      <div className="dr-register space-y-6 min-w-0">
         <DocumentRegisterHeader
           title="Delivery Receipts"
           loading={loading && receipts.length === 0}

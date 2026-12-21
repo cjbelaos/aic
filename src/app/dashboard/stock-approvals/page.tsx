@@ -72,7 +72,7 @@ export default function StockApprovalsPage() {
   return (
     <div className="min-w-0 space-y-4 p-3 sm:p-6">
       <div>
-        <h1 className="text-2xl font-semibold">Stock approvals</h1>
+        <h1 className="sr-only">Stock approvals</h1>
         <p className="text-sm text-muted-foreground">
           Deliveries and transfers that dip into safety stock wait here for a manager.
           {!canDecide && " Only managers and above can approve or reject."}

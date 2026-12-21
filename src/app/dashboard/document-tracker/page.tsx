@@ -671,7 +671,7 @@ export default function DocumentTrackerPage() {
             <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
             <span>{String(getValue() ?? "—")}</span>
             {row.original.assigneeType === "external" && (
-              <Badge variant="secondary" className="text-xs">External</Badge>
+              <Badge variant="secondary">External</Badge>
             )}
           </div>
         ),
@@ -783,9 +783,9 @@ export default function DocumentTrackerPage() {
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">
+          <h2 className="sr-only">
             Document Tracker
-          </h1>
+          </h2>
           <p className="text-muted-foreground text-sm">
             Track physical documents assigned to staff and monitor returns
           </p>
@@ -1153,7 +1153,7 @@ export default function DocumentTrackerPage() {
                         </div>
                         <CollapsibleTrigger className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left">
                           <span className="min-w-0 break-words font-medium">{customer}</span>
-                          <Badge variant="secondary" className="text-xs">
+                          <Badge variant="secondary">
                             {docs.length} document{docs.length > 1 ? "s" : ""}
                           </Badge>
                           <span className="ml-auto text-xs text-muted-foreground">
@@ -1457,7 +1457,7 @@ export default function DocumentTrackerPage() {
                 submitting ||
                 !currentUser.userId
               }
-              className="bg-success hover:bg-success/90 text-primary-foreground"
+              className="bg-none bg-success hover:bg-success/90 text-primary-foreground"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
@@ -1517,7 +1517,7 @@ export default function DocumentTrackerPage() {
             <Button
               onClick={handleSingleReturnConfirm}
               disabled={submitting || !currentUser.userId}
-              className="bg-success hover:bg-success/90 text-primary-foreground"
+              className="bg-none bg-success hover:bg-success/90 text-primary-foreground"
             >
               {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle className="h-4 w-4 mr-2" />}
               {workflowAction === "receive" ? "Mark as Received" : canReceiveAndVerify ? "Receive & Verify" : "Verify Document"}
