@@ -11,6 +11,7 @@ import {
   Pencil,
   ArrowUpDown,
   Send,
+  CheckCircle2,
   X,
   ReceiptText,
 } from "lucide-react";
@@ -43,6 +44,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
+import { ConfirmSubmitDialog } from "@/components/ui/confirm-submit-dialog";
 import { format } from "date-fns";
 import FTIPreviewModal from "@/components/fti-preview-modal";
 import FTIPrintDocument from "@/components/fti-print-document";
@@ -213,6 +215,8 @@ export default function FieldTravelItineraryPage() {
   const [downloadingImage, setDownloadingImage] = useState(false);
   const [sharingImage, setSharingImage] = useState(false);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [submittedFtiRef, setSubmittedFtiRef] = useState<string | null>(null);
   const [savingRow, setSavingRow] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
@@ -1278,15 +1282,15 @@ export default function FieldTravelItineraryPage() {
         status: "SENT",
       });
       toast.success(`FTI ${ref} submitted successfully.`);
+      setSubmittedFtiRef(ref);
       setBatchItems([]);
       setEditingItemId(null);
       setPreviewOpen(false);
       setViewMode("list");
       await loadFTIRequests();
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to submit FTI request",
-      );
+      // The confirmation dialog stays open and shows this inline with a retry.
+      throw err instanceof Error ? err : new Error("Failed to submit FTI request");
     } finally {
       setBatchSubmitting(false);
     }
@@ -1934,6 +1938,34 @@ export default function FieldTravelItineraryPage() {
 
   // ========== RENDER: LIST MODE ==========
   if (viewMode === "list") {
+    if (submittedFtiRef) {
+      return (
+        <Card className="mx-auto max-w-2xl">
+          <CardContent className="flex flex-col items-center gap-4 px-5 py-12 text-center">
+            <CheckCircle2 className="h-16 w-16 text-success" />
+            <h1 className="text-lg font-semibold">FTI Request Submitted</h1>
+            <p className="text-muted-foreground">
+              Your request was sent to your approver and is now read-only.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Submitted by mistake? Ask your approver to request a change, and it
+              will be returned to you for editing.
+            </p>
+            <div className="w-full rounded-lg border bg-muted px-4 py-3 font-mono text-xs break-all sm:text-sm">
+              FTI Control No: {submittedFtiRef}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => { setSubmittedFtiRef(null); handleCreateNew(); }}>
+                Start New
+              </Button>
+              <Button variant="ghost" onClick={() => setSubmittedFtiRef(null)}>
+                Back to List
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
     if (loading || listLoading) {
       return (
         <div className="flex items-center justify-center min-h-[60vh]">
@@ -2915,7 +2947,7 @@ export default function FieldTravelItineraryPage() {
               )}
               <Button
                 type="button"
-                onClick={handleSubmitRequest}
+                onClick={() => setConfirmSubmitOpen(true)}
                 disabled={batchSubmitting || sortedBatchItems.length === 0}
               >
                 {batchSubmitting ? (
@@ -2929,6 +2961,23 @@ export default function FieldTravelItineraryPage() {
           )}
         </Card>
       )}
+
+      <ConfirmSubmitDialog
+        open={confirmSubmitOpen}
+        title="Submit this FTI request?"
+        description="Once submitted, the request is sent to your approver and can no longer be edited. Check the details below first."
+        summary={[
+          { label: "FTI control no.", value: formData.ftiRef || "Assigned on submit" },
+          { label: "Itinerary rows", value: String(sortedBatchItems.length) },
+          { label: "Grand total", value: formatCurrency(batchGrandTotal) },
+        ]}
+        confirmLabel="Submit FTI request"
+        onConfirm={async () => {
+          await handleSubmitRequest();
+          setConfirmSubmitOpen(false);
+        }}
+        onClose={() => setConfirmSubmitOpen(false)}
+      />
 
       {/* Hidden printable document for direct PDF generation */}
       <div
