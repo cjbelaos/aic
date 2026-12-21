@@ -274,7 +274,43 @@ function testReview() {
   assert.equal(m.groupRows(approval, 'MONTH').length, 2); // default stays receipt date
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview]];
+function reportFor(f, scope = 'ALL') {
+  return mod('report').buildReport({ input: fx(), filters: filt(f), scope, today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: true, now: new Date('2026-12-21T01:00:00Z') });
+}
+function testExportTables() {
+  const x = mod('exportTables');
+  const ids = x.SECTIONS.map((s) => s.id);
+  const model = reportFor({ basis: 'APPROVAL' });
+  const tables = x.buildExportTables(model, ids);
+  assert.deepEqual(tables.map((t) => t.sheet), ['Executive Summary', 'Employee Breakdown', 'Gas Expenses', 'Toll Expenses', 'Miscellaneous Matrix', 'Monthly Trends', 'Period Comparison', 'Budget vs Actual', 'Cash Returns', 'Audit Exceptions', 'FTI Breakdown', 'Detailed Transactions']);
+  const by = Object.fromEntries(tables.map((t) => [t.id, t]));
+  const total = model.summary.totalCentavos;
+  assert.equal(total, 130000);
+  assert.equal(by.TRANSACTIONS.totals[5], total);
+  assert.equal(by.EMPLOYEE.totals[2], total);
+  assert.equal(by.FTI.totals[2], total);
+  assert.equal(by.TRENDS.totals[2], total);
+  assert.equal(by.GAS.totals[2] + by.TOLL.totals[2] + by.MISC_MATRIX.totals.at(-1), total);
+  assert.equal(by.EXECUTIVE_SUMMARY.rows[0][1], total);
+  assert.ok(by.EXECUTIVE_SUMMARY.notes.some((n) => n.startsWith('Insight:')));
+  assert.ok(by.EXECUTIVE_SUMMARY.notes.some((n) => n.includes('Generated: 2026-12-21T01:00:00.000Z')));
+  assert.ok(by.BUDGET.notes[0].includes('whole liquidations by approval date') || by.BUDGET.notes[0].includes('Whole liquidations by approval date'));
+  assert.equal(by.COMPARISON.rows[0][4], null); // zero baseline: no percentage
+  assert.ok(!by.TRANSACTIONS.columns.some((c) => c.header === 'Receipt link'));
+  const linked = x.buildExportTables(model, ['TRANSACTIONS'], { receiptLinks: true })[0];
+  assert.ok(linked.columns.some((c) => c.header === 'Receipt link'));
+  assert.equal(linked.rows[0].length, linked.columns.length);
+  // empty selection: headers, zero totals, no NaN
+  const empty = reportFor({ range: { from: '2020-01-01', to: '2020-01-31' } });
+  const et = x.buildExportTables(empty, ids);
+  assert.equal(et.length, 12);
+  assert.equal(JSON.stringify(et).includes('NaN'), false);
+  assert.equal(et.find((t) => t.id === 'TRANSACTIONS').totals[5], 0);
+  // section subset keeps spec order
+  assert.deepEqual(x.buildExportTables(model, ['TRANSACTIONS', 'GAS']).map((t) => t.id), ['GAS', 'TRANSACTIONS']);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   for (const [name, fn] of sections) { fn(); console.log('ok', name); }
