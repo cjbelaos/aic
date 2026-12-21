@@ -46,12 +46,15 @@ const OVERRIDES: Record<string, Partial<Pick<MirrorTab, "workbook" | "spreadshee
 /** Tabs whose rows feed a tracker (the document is queued at save time by the trigger, even for a deleted child row). */
 export const TRACKER_QUEUES = {
   serviceInvoices: "Tracker:ServiceInvoices",
+  salesInvoices: "Tracker:SalesInvoices",
   salesOrders: "Tracker:SalesOrders",
   proformas: "Tracker:ProformaInvoices",
 } as const;
 const TRACKER_FEEDS: Record<string, { queue: string; parentColumn: string }> = {
   ServiceInvoices: { queue: TRACKER_QUEUES.serviceInvoices, parentColumn: "invoice_no" },
   ServiceInvoiceItems: { queue: TRACKER_QUEUES.serviceInvoices, parentColumn: "invoice_no" },
+  SalesInvoices: { queue: TRACKER_QUEUES.salesInvoices, parentColumn: "invoice_no" },
+  SalesInvoiceItems: { queue: TRACKER_QUEUES.salesInvoices, parentColumn: "invoice_no" },
   SalesOrders: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
   SalesOrderItems: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },
   SalesOrderFulfillments: { queue: TRACKER_QUEUES.salesOrders, parentColumn: "sales_order_id" },

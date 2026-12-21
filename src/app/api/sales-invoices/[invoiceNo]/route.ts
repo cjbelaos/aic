@@ -2,7 +2,9 @@ import { runSaveRequest } from "@/lib/db/routeTransaction";
 import { InvoiceBillingError } from "@/lib/serviceInvoiceBilling";
 import { resolveInvoiceDiscount, hydrateInvoiceDiscount, invoiceDiscountSnapshot } from "@/lib/serviceInvoiceDiscounts";
 import { parseInvoiceMetadata, paymentStatusFor } from "@/lib/serviceInvoiceTracking";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { syncSalesInvoiceToTracker } from "@/lib/salesInvoiceTracker/sync";
 import { requireAuthenticatedSession, isAdminUser, isViewOnlyUser } from "@/lib/auth/session";
 import {
   updateServiceInvoice,
@@ -163,7 +165,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ in
       if (!isAdminUser(session)) return NextResponse.json({ error: "Admin access required." }, { status: 403 });
       if (body.manualCategories !== undefined) return NextResponse.json({ error: "Update payment and category separately." }, { status: 400 });
       await updateServiceInvoicePayment(decodeURIComponent(invoiceNo).trim(), body.paymentStatus, session.userId);
-    } else await updateServiceInvoiceCategory(decodeURIComponent(invoiceNo).trim(), body.manualCategories, session.userId);
+    } else {
+      const normalized = decodeURIComponent(invoiceNo).trim();
+      await updateServiceInvoiceCategory(normalized, body.manualCategories, session.userId);
+      // The tab's Category column follows the invoice's categories.
+      if (!isPostgresBackend()) after(() => syncSalesInvoiceToTracker(normalized));
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to update invoice category.";
@@ -188,6 +195,7 @@ export async function PUT(
     const body: UpdateServiceInvoicePayload = await request.json();
     if ("paymentStatus" in body) return NextResponse.json({ error: "Use the admin payment update action." }, { status: 400 });
     const result = await updateServiceInvoice(normalized, body, session.userId);
+    if (!isPostgresBackend()) after(() => syncSalesInvoiceToTracker(result.invoiceNo || normalized));
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     const message =
@@ -212,6 +220,7 @@ export async function DELETE(
     const { invoiceNo } = await params;
     const normalized = decodeURIComponent(invoiceNo).trim();
     await deleteServiceInvoice(normalized);
+    if (!isPostgresBackend()) after(() => syncSalesInvoiceToTracker(normalized));
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error) {
     const message =

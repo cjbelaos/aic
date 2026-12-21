@@ -15,7 +15,7 @@ export interface MirrorTabStatus {
   lastReconcile: ReconcileResult | null;
 }
 
-const TRACKER_QUEUES = ["Tracker:ServiceInvoices", "Tracker:SalesOrders", "Tracker:ProformaInvoices"];
+const TRACKER_QUEUES = ["Tracker:ServiceInvoices", "Tracker:SalesInvoices", "Tracker:SalesOrders", "Tracker:ProformaInvoices"];
 
 export async function readMirrorStatus(): Promise<{ tabs: MirrorTabStatus[] }> {
   const [pending, state] = await Promise.all([

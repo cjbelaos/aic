@@ -1,5 +1,7 @@
 import { runSaveRequest } from "@/lib/db/routeTransaction";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { isPostgresBackend } from "@/lib/db/postgres";
+import { syncSalesInvoiceToTracker } from "@/lib/salesInvoiceTracker/sync";
 import { requireAuthenticatedSession } from "@/lib/auth/session";
 import { cancelAndCreateCorrectedServiceInvoice } from "@/lib/salesInvoiceSheets";
 
@@ -10,7 +12,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ inv
   try {
     const { invoiceNo } = await params;
     const body = await request.json();
-    const replacementInvoiceNo = await cancelAndCreateCorrectedServiceInvoice(decodeURIComponent(invoiceNo).trim(), session.userId, body.reason);
+    const originalInvoiceNo = decodeURIComponent(invoiceNo).trim();
+    const replacementInvoiceNo = await cancelAndCreateCorrectedServiceInvoice(originalInvoiceNo, session.userId, body.reason);
+    // Sequential so the two syncs never race for the same tracker row.
+    if (!isPostgresBackend()) after(async () => { await syncSalesInvoiceToTracker(originalInvoiceNo); await syncSalesInvoiceToTracker(replacementInvoiceNo); });
     return NextResponse.json({ replacementInvoiceNo });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not create corrected copy.";

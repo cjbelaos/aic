@@ -161,6 +161,40 @@ test('sales sync: the sheet id is Sales Invoice 355757038 and the headers are ch
   assert.equal(JSON.parse(w.db.rows[1][19]).trackerSync.status, 'failed');
 });
 
+// ---------- Task 3: mirror queue ----------
+const mirror = (salesImpl) => load('src/lib/mirror/trackers.ts', {
+  '@/lib/db/postgres': {}, '@/lib/googleSheets': { withMirrorWrites: (fn) => fn() },
+  '@/lib/serviceInvoiceTracker/sync': { syncServiceInvoicesToTracker: async (keys) => ({ results: keys.map(k => ({ invoiceNo: k, outcome: 'added' })), customersAdded: [] }) },
+  '@/lib/salesInvoiceTracker/sync': { syncSalesInvoicesToTracker: salesImpl },
+  '@/lib/salesOrders/trackerWriter': {}, '@/lib/salesOrders/repository': {}, '@/lib/proforma/repository': {}, '@/lib/proforma/tracker': {},
+});
+const NONE = { serviceInvoices: [], salesInvoices: [], salesOrders: [], proformas: [] };
+
+test('mirrorTrackers: Sales Invoices are copied and reported under salesInvoices', async () => {
+  const m = mirror(async (keys) => ({ results: keys.map(k => ({ invoiceNo: k, outcome: 'added', row: 4 })), customersAdded: [] }));
+  const r = await m.mirrorTrackers({ ...NONE, salesInvoices: ['2313'] });
+  assert.deepEqual(r.salesInvoices.results, [{ invoiceNo: '2313', outcome: 'added', row: 4 }]);
+  assert.deepEqual(r.failed, []);
+});
+
+test('mirrorTrackers: a Sales failure is reported by key and never stops Service Invoices', async () => {
+  const m = mirror(async () => ({ results: [{ invoiceNo: '2313', outcome: 'failed', reason: 'Quota' }], customersAdded: [] }));
+  const r = await m.mirrorTrackers({ ...NONE, serviceInvoices: ['1801'], salesInvoices: ['2313'] });
+  assert.deepEqual(r.failed, [{ kind: 'salesInvoices', key: '2313', error: 'Quota' }]);
+  assert.equal(r.serviceInvoices.results[0].outcome, 'added');
+  const thrown = await mirror(async () => { throw new Error('Sheets down'); }).mirrorTrackers({ ...NONE, salesInvoices: ['2313', '2314'] });
+  assert.deepEqual(thrown.failed.map(f => [f.kind, f.key, f.error]), [['salesInvoices', '2313', 'Sheets down'], ['salesInvoices', '2314', 'Sheets down']]);
+});
+
+test('mirror registry feeds the Sales queue from SalesInvoices and SalesInvoiceItems', () => {
+  const fs = require('node:fs');
+  const registry = fs.readFileSync('src/lib/mirror/registry.ts', 'utf8');
+  const worker = fs.readFileSync('src/lib/mirror/worker.ts', 'utf8');
+  assert.match(registry, /salesInvoices: "Tracker:SalesInvoices"/);
+  assert.match(registry, /SalesInvoiceItems: \{ queue: TRACKER_QUEUES\.salesInvoices, parentColumn: "invoice_no" \}/);
+  assert.match(worker, /SalesInvoiceItems: \{ kind: "salesInvoices", lookup: \{ table: "aic\.sales_invoice_items", keyColumn: "id", documentColumn: "invoice_no" \} \}/);
+});
+
 module.exports = { tests, test };
 if (require.main === module) {
   (async () => {

@@ -27,7 +27,7 @@ const ENV = {
   SALES_ORDER_DESTINATION_SPREADSHEET_ID: 'fake-so', SALES_ORDER_DESTINATION_TRACKER_SHEET_ID: '1',
   PROFORMA_TRACKER_SPREADSHEET_ID: 'fake-pfi', PROFORMA_SOURCE_SHEET_ID: '20',
 };
-const NONE = { serviceInvoices: [], salesOrders: [], proformas: [] };
+const NONE = { serviceInvoices: [], salesInvoices: [], salesOrders: [], proformas: [] };
 const F = (f, v) => ({ f, v });
 
 function build() {
@@ -63,7 +63,7 @@ let order, invoice, company;
     }],
     ['nothing changed means no call and no write', async () => {
       build();
-      assert.deepEqual(await mirrorTrackers(NONE), { serviceInvoices: null, salesOrders: 0, proformas: 0, failed: [], leftAlone: [] });
+      assert.deepEqual(await mirrorTrackers(NONE), { serviceInvoices: null, salesInvoices: null, salesOrders: 0, proformas: 0, failed: [], leftAlone: [] });
       assert.equal(fakes.writeCount(), 0);
     }],
     ['a changed service invoice lands in the accounting tracker with its formula columns intact', async () => {

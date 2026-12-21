@@ -179,7 +179,7 @@ const rowMap = async () => new Map((await q('select key, row_number from aic.mir
       await write("insert into aic.proforma_invoices (id) values ($1)", [`${P}pfi`]);
       const report = await runMirrorCycle({ tabs: [PFI, 'Tracker:ProformaInvoices'], io: fake.io, trackers: async (changed) => { calls.push(changed); return { failed: [] }; } });
       assert.equal(report.tabs[PFI].appended, 1);
-      assert.deepEqual(calls, [{ serviceInvoices: [], salesOrders: [], proformas: [`${P}pfi`] }]);
+      assert.deepEqual(calls, [{ serviceInvoices: [], salesInvoices: [], salesOrders: [], proformas: [`${P}pfi`] }]);
       assert.equal(Number((await q("select count(*) as n from aic.mirror_dirty where tab like 'Tracker:%' or tab = $1", [PFI]))[0].n), 0);
     }],
     ['a tracker failure keeps its documents queued and delays the retry', async () => {

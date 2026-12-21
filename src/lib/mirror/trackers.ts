@@ -1,6 +1,7 @@
 import { dbQuery, inTransaction, txQuery } from "@/lib/db/postgres";
 import { withMirrorWrites } from "@/lib/googleSheets";
 import { syncServiceInvoicesToTracker, type TrackerSyncReport } from "@/lib/serviceInvoiceTracker/sync";
+import { syncSalesInvoicesToTracker } from "@/lib/salesInvoiceTracker/sync";
 import { syncSalesOrderToTracker } from "@/lib/salesOrders/trackerWriter";
 import { readSalesOrderDetailSnapshot } from "@/lib/salesOrders/repository";
 import { readProformas } from "@/lib/proforma/repository";
@@ -12,18 +13,18 @@ import { prepareProformaTrackerWrite } from "@/lib/proforma/tracker";
  * documents that changed. One document failing never stops the others: each failure is reported with its
  * key so the worker keeps only that document queued (final review C2).
  */
-export interface TrackerChanges { serviceInvoices: string[]; salesOrders: string[]; proformas: string[] }
+export interface TrackerChanges { serviceInvoices: string[]; salesInvoices: string[]; salesOrders: string[]; proformas: string[] }
 export interface TrackerFailure { kind: keyof TrackerChanges; key: string; error: string }
 /** A document the tracker writer refused on purpose (a row typed or changed by hand): not a failure, so it is not retried. */
 export interface TrackerLeftAlone { kind: keyof TrackerChanges; key: string; reason: string }
-export interface TrackerMirrorResult { serviceInvoices: TrackerSyncReport | null; salesOrders: number; proformas: number; failed: TrackerFailure[]; leftAlone: TrackerLeftAlone[] }
+export interface TrackerMirrorResult { serviceInvoices: TrackerSyncReport | null; salesInvoices: TrackerSyncReport | null; salesOrders: number; proformas: number; failed: TrackerFailure[]; leftAlone: TrackerLeftAlone[] }
 /** The message prepareProformaTrackerWrite throws for a row it must not overwrite. */
 const LEFT_ALONE = /already in use or was changed on the source tracker/;
 const messageOf = (error: unknown) => String((error as Error)?.message ?? error).slice(0, 300);
 const PROFORMA_META = "proforma";
 
 export async function mirrorTrackers(changed: TrackerChanges): Promise<TrackerMirrorResult> {
-  const result: TrackerMirrorResult = { serviceInvoices: null, salesOrders: 0, proformas: 0, failed: [], leftAlone: [] };
+  const result: TrackerMirrorResult = { serviceInvoices: null, salesInvoices: null, salesOrders: 0, proformas: 0, failed: [], leftAlone: [] };
 
   if (changed.serviceInvoices.length) {
     try {
@@ -33,6 +34,17 @@ export async function mirrorTrackers(changed: TrackerChanges): Promise<TrackerMi
       }
     } catch (error) {
       for (const key of changed.serviceInvoices) result.failed.push({ kind: "serviceInvoices", key, error: messageOf(error) });
+    }
+  }
+
+  if (changed.salesInvoices.length) {
+    try {
+      result.salesInvoices = await withMirrorWrites(() => syncSalesInvoicesToTracker(changed.salesInvoices));
+      for (const item of result.salesInvoices.results) {
+        if (item.outcome === "failed") result.failed.push({ kind: "salesInvoices", key: item.invoiceNo, error: item.reason ?? "failed" });
+      }
+    } catch (error) {
+      for (const key of changed.salesInvoices) result.failed.push({ kind: "salesInvoices", key, error: messageOf(error) });
     }
   }
 

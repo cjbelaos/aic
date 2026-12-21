@@ -32,6 +32,8 @@ const ACTOR = "system:mirror";
 const TRACKER_SOURCES: Record<string, { kind: keyof TrackerChanges; lookup?: { table: string; keyColumn: string; documentColumn: string } }> = {
   ServiceInvoices: { kind: "serviceInvoices" },
   ServiceInvoiceItems: { kind: "serviceInvoices", lookup: { table: "aic.service_invoice_items", keyColumn: "id", documentColumn: "invoice_no" } },
+  SalesInvoices: { kind: "salesInvoices" },
+  SalesInvoiceItems: { kind: "salesInvoices", lookup: { table: "aic.sales_invoice_items", keyColumn: "id", documentColumn: "invoice_no" } },
   SalesOrders: { kind: "salesOrders" },
   SalesOrderItems: { kind: "salesOrders", lookup: { table: "aic.sales_order_items", keyColumn: "sales_order_item_id", documentColumn: "sales_order_id" } },
   SalesOrderFulfillments: { kind: "salesOrders", lookup: { table: "aic.sales_order_fulfillments", keyColumn: "fulfillment_id", documentColumn: "sales_order_id" } },
@@ -39,7 +41,7 @@ const TRACKER_SOURCES: Record<string, { kind: keyof TrackerChanges; lookup?: { t
   SalesOrderDocumentLinks: { kind: "salesOrders", lookup: { table: "aic.sales_order_document_links", keyColumn: "link_id", documentColumn: "sales_order_id" } },
   ProformaInvoices: { kind: "proformas" },
 };
-const TRACKER_TABS: Record<keyof TrackerChanges, string> = { serviceInvoices: TRACKER_QUEUES.serviceInvoices, salesOrders: TRACKER_QUEUES.salesOrders, proformas: TRACKER_QUEUES.proformas };
+const TRACKER_TABS: Record<keyof TrackerChanges, string> = { serviceInvoices: TRACKER_QUEUES.serviceInvoices, salesInvoices: TRACKER_QUEUES.salesInvoices, salesOrders: TRACKER_QUEUES.salesOrders, proformas: TRACKER_QUEUES.proformas };
 export const DEFAULT_MAX_ROWS = 500;
 export const DEFAULT_BUDGET_MS = 200_000;
 export const DEFAULT_TRACKER_BATCH = 25;
@@ -99,7 +101,7 @@ async function syncTrackers(options: CycleOptions, report: CycleReport) {
     let leftAlone = 0;
     try {
       const run = options.trackers ?? (await import("@/lib/mirror/trackers")).mirrorTrackers;
-      const result = await run({ serviceInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
+      const result = await run({ serviceInvoices: [], salesInvoices: [], salesOrders: [], proformas: [], [kind]: taken.map((r) => r.key) });
       failed = (result && result.failed ? result.failed : []).map((f) => ({ key: f.key, error: f.error }));
       leftAlone = result && result.leftAlone ? result.leftAlone.length : 0;
     } catch (error) {
