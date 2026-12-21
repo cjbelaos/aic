@@ -50,7 +50,7 @@ export function Tree({ nodes, open, toggle, prefix = "", depth = 0, receiptHref 
         {isOpen && n.receipts?.map((r) => (
           <TableRow key={`${key}/${r.receiptItemId}`} className="bg-muted/30">
             <TableCell style={{ paddingLeft: 8 + (depth + 1) * 16 }} className="text-[11px]">
-              {r.date} · {r.description || "—"} · {r.category}
+              {r.date} · {r.description || "—"} · {r.categoryLabel}
               {r.references.length > 0 && <span className="text-muted-foreground"> · {r.references.join(", ")}</span>}
               {receiptHref(r) && <> · <a className="text-primary underline" href={receiptHref(r)!} target="_blank" rel="noreferrer">Receipt</a></>}
             </TableCell>
@@ -101,7 +101,8 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
   const fuelByEmployee = groupRows(fuel, "EMPLOYEE");
   const fuelByFti = groupRows(fuel, "FTI");
   const misc = model.receipts.filter((r) => r.bucket === "MISC");
-  const miscCats = [...new Set(misc.map((r) => r.category))].sort();
+  const catLabel = new Map(misc.map((r) => [r.category, r.categoryLabel]));
+  const miscCats = [...catLabel.keys()].sort((a, b) => catLabel.get(a)!.localeCompare(catLabel.get(b)!));
   const matrix = groupRows(misc, "EMPLOYEE").map((e) => {
     const by = new Map<string, number>();
     for (const r of misc.filter((x) => x.ownerId === e.key)) by.set(r.category, (by.get(r.category) ?? 0) + r.centavos);
@@ -135,7 +136,7 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
         <TabsContent value="employee" className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Select value={group} onValueChange={(v) => { setGroup(v as GroupBy); setOpen(new Set()); }}>
-              <SelectTrigger className="h-8 w-40 text-[11px]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-48 text-[11px]"><SelectValue /></SelectTrigger>
               <SelectContent>{GROUPS.map(([v, l]) => <SelectItem key={v} value={v}>Group by {l}</SelectItem>)}</SelectContent>
             </Select>
             <Button size="sm" variant="outline" onClick={() => setOpen(new Set(collectKeys(nodes)))}>Expand all</Button>
@@ -163,7 +164,7 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
 
         <TabsContent value="misc" className="space-y-3">
           <h3 className="text-[12px] font-medium">Miscellaneous by employee and category</h3>
-          <Grid head={["Employee", ...miscCats, "Total"]} rows={matrix} />
+          <Grid head={["Employee", ...miscCats.map((c) => catLabel.get(c)!), "Total"]} rows={matrix} />
         </TabsContent>
 
         <TabsContent value="budget" className="space-y-3">

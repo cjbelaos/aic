@@ -45,7 +45,10 @@ export function effectiveFilterLines(model: ReportModel): string[] {
     f.departmentIds.length ? `Departments: ${f.departmentIds.join(", ")}` : "Departments: all in scope",
   ];
   if (f.employeeIds?.length) lines.push(`Employees: ${f.employeeIds.length} selected`);
-  if (f.categories?.length) lines.push(`Categories: ${f.categories.join(", ")}`);
+  if (f.categories?.length) {
+    const names = new Map(model.groups.CATEGORY.map((n) => [n.key, n.label]));
+    lines.push(`Categories: ${f.categories.map((c) => names.get(c) ?? c).join(", ")}`);
+  }
   if (f.search?.trim()) lines.push(`Description search: ${f.search.trim()}`);
   lines.push(model.comparison.range ? `Compared with: ${model.comparison.range.from} to ${model.comparison.range.to}` : "Comparison: none");
   lines.push(`Generated: ${model.generatedAt}`);
@@ -96,12 +99,13 @@ export function buildExportTables(model: ReportModel, sections: SectionId[], opt
     GAS: () => nodeTable("GAS", "Employee (gas)", groupRows(gas, "EMPLOYEE")),
     TOLL: () => nodeTable("TOLL", "Employee (toll)", groupRows(toll, "EMPLOYEE")),
     MISC_MATRIX: () => {
-      const cats = [...new Set(misc.map((r) => r.category))].sort();
+      const label = new Map(misc.map((r) => [r.category, r.categoryLabel]));
+      const cats = [...label.keys()].sort((a, b) => label.get(a)!.localeCompare(label.get(b)!));
       const emp = groupRows(misc, "EMPLOYEE");
       const rows = emp.map((e) => [e.label, ...cats.map((c) => sum(misc.filter((r) => r.ownerId === e.key && r.category === c))), e.centavos]);
       return {
         id: "MISC_MATRIX", sheet: "Miscellaneous Matrix",
-        columns: [T("Employee", 30), ...cats.map((c) => P(c, 14)), P("Total")], rows,
+        columns: [T("Employee", 30), ...cats.map((c) => P(label.get(c)!, 14)), P("Total")], rows,
         totals: ["Total", ...cats.map((c) => sum(misc.filter((r) => r.category === c))), sum(misc)], notes: [],
       };
     },
@@ -148,7 +152,7 @@ export function buildExportTables(model: ReportModel, sections: SectionId[], opt
     TRANSACTIONS: () => ({
       id: "TRANSACTIONS", sheet: "Detailed Transactions",
       columns: [T("Date", 12), T("Employee", 24), T("FTI / Other", 24), T("Category", 14), T("Description", 40), P("Amount"), T("References", 24), ...(opts.receiptLinks ? [T("Receipt link", 40)] : [])],
-      rows: model.receipts.map((r) => [r.date, r.ownerName, r.controlNo || `Other · ${r.liquidationId}`, r.category, r.description, r.centavos, r.references.join(", "), ...(opts.receiptLinks ? [r.imageUrl] : [])]),
+      rows: model.receipts.map((r) => [r.date, r.ownerName, r.controlNo || `Other · ${r.liquidationId}`, r.categoryLabel, r.description, r.centavos, r.references.join(", "), ...(opts.receiptLinks ? [r.imageUrl] : [])]),
       totals: ["Total", "", "", "", "", sum(model.receipts), "", ...(opts.receiptLinks ? [""] : [])],
       notes: [],
     }),
