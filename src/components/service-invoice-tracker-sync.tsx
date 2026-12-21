@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { TrackerSyncReport } from "@/lib/serviceInvoiceTracker/sync";
 
-/** Admin button: copies Service Invoices 1801+ to the accounting tracker and shows what changed. */
-export default function ServiceInvoiceTrackerSync({ onDone, startRef }: { onDone: () => void; startRef?: Ref<() => void> }) {
+/** Admin button: copies invoices to the accounting tracker (Service 1801+, Sales 2313+) and shows what changed. */
+export default function ServiceInvoiceTrackerSync({ onDone, startRef, endpoint = "/api/service-invoices/tracker-sync", emptyText = "No Service Invoices from 1801 onward to copy." }: { onDone: () => void; startRef?: Ref<() => void>; endpoint?: string; emptyText?: string }) {
   const [syncing, setSyncing] = useState(false);
   const [report, setReport] = useState<TrackerSyncReport | null>(null);
   const [error, setError] = useState("");
@@ -15,7 +15,7 @@ export default function ServiceInvoiceTrackerSync({ onDone, startRef }: { onDone
   async function sync() {
     setSyncing(true); setError("");
     try {
-      const response = await fetch("/api/service-invoices/tracker-sync", { method: "POST" });
+      const response = await fetch(endpoint, { method: "POST" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) setError(body.error || "Could not sync the accounting tracker.");
       else setReport(body);
@@ -61,7 +61,7 @@ export default function ServiceInvoiceTrackerSync({ onDone, startRef }: { onDone
                   <ul className="list-disc pl-5 text-muted-foreground">{failed.map(r => <li key={r.invoiceNo}>SI {r.invoiceNo} — {r.reason}</li>)}</ul>
                 </div>
               )}
-              {!report?.results.length && <p>No Service Invoices from 1801 onward to copy.</p>}
+              {!report?.results.length && <p>{emptyText}</p>}
             </div>
           )}
           <DialogFooter><Button type="button" onClick={() => { setReport(null); setError(""); }}>Close</Button></DialogFooter>

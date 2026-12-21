@@ -26,3 +26,17 @@ Service Invoices **1801 and later** are copied to the accountants' **INVOICE AND
 - One-time: `node --env-file=.env.local scripts/seed-tracker-spoiled-1811.cjs [--apply]` marks spoiled paper 1811 as CANCELLED.
 
 Verification: `npm run test:service-invoice-tracker`.
+
+## Sales Invoice tracker sync
+
+Sales Invoices **2313 and later** are copied to the same tracker's **Sales Invoice** tab (sheetId 355757038) by the same code (`src/lib/salesInvoiceTracker/`, engine in `src/lib/serviceInvoiceTracker/sync.ts`). Design: `docs/superpowers/specs/2026-12-21-sales-invoice-tracker-sync-design.md`. Rows below 2313 were typed by the accountants and are never read or written.
+
+- **Columns written:** A Category, B PO No., C Date, E Customer, H Description, J Total (D only on a newly appended row). Never F, G, I or K onward.
+- **Category** is one value, chosen by priority: Project, then Treatment Package, then `Supplies/ Consumables` (Consumables or Supplies), then Parts. No category leaves A blank.
+- **Cancelled, void and deleted** invoices follow the accountants' own rows: B = `CANCELLED`; date, customer, description and total blank; A keeps the category.
+- **When:** Sheets mode, after create, edit, category change, corrected copy and delete. PostgreSQL: the mirror's `Tracker:SalesInvoices` queue (saves never write the tracker). The admin **Sync to tracker** button reports added, updated, unchanged, need review and failed (409 on PostgreSQL, like Service).
+- **Need review / Not on tracker** badges and the "never overwrite a row filled by hand" rule are the same as Service.
+- **Settings:** `SALES_INVOICE_TRACKER_SPREADSHEET_ID` (falls back to `SERVICE_INVOICE_TRACKER_SPREADSHEET_ID`, the same file) and `SALES_INVOICE_TRACKER_SHEET_ID` (default 355757038). The Client Directory setting is shared with Service.
+- **One-time rollout:** apply `supabase/migrations/20261221090000_mirror_sales_invoice_tracker.sql` (adds the queue triggers and queues every invoice from 2313 so the missing ones are copied).
+
+Verification: `npm run test:sales-invoice-tracker`.

@@ -23,6 +23,10 @@ Sales Invoice scans are saved in the [SALES INVOICE Drive folder](https://drive.
 
 After a single or bulk upload, the Document Tracker follows the same automatic return rules as Service Invoices and Delivery Receipts. The uploader must be able to receive and verify documents. A tracker warning leaves the saved scan available.
 
+## Accounting tracker
+
+Sales Invoices from 2313 on are copied to the INVOICE AND PAYMENT TRACKER → Sales Invoice tab automatically. See [Service Invoice tracking](service-invoice-tracking.md#sales-invoice-tracker-sync).
+
 ## Verification
 
 `npm run test:sales-invoices` covers totals, print markup, blank fields, category restrictions, explicit-line discounts, PIC requirements, independent numbering/payment/scan storage and DR/PIC separation using in-memory Sheets. `npm run test:service-invoice-billing` checks service billing regressions. `npm run test:sales-orders` covers the underlying order domain.

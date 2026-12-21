@@ -1146,7 +1146,7 @@ export default function ServiceInvoicesClient({
                       ? "Could not copy to the accounting tracker."
                       : "The tracker row was filled or edited by hand, so the app left it unchanged. Check the row first."}
                   </p>
-                  {isAdmin && !viewOnly && !isSales && (
+                  {isAdmin && !viewOnly && (
                     <Button size="sm" variant="outline" onClick={() => startTrackerSync.current?.()}>
                       Sync to tracker
                     </Button>
@@ -2224,7 +2224,9 @@ export default function ServiceInvoicesClient({
           showSummary={false}
         />
       )}
-      {isAdmin && invoiceKind === "service" && <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />}
+      {isAdmin && (isSales
+        ? <ServiceInvoiceTrackerSync endpoint="/api/sales-invoices/tracker-sync" emptyText="No Sales Invoices from 2313 onward to copy." startRef={startTrackerSync} onDone={fetchList} />
+        : <ServiceInvoiceTrackerSync startRef={startTrackerSync} onDone={fetchList} />)}
     </>
   );
   const filterPanel = (

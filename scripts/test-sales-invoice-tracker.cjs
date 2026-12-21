@@ -195,6 +195,25 @@ test('mirror registry feeds the Sales queue from SalesInvoices and SalesInvoiceI
   assert.match(worker, /SalesInvoiceItems: \{ kind: "salesInvoices", lookup: \{ table: "aic\.sales_invoice_items", keyColumn: "id", documentColumn: "invoice_no" \} \}/);
 });
 
+// ---------- Task 4: admin route ----------
+const routeWith = ({ admin = true, postgres = false, rejects = false }) => load('src/app/api/sales-invoices/tracker-sync/route.ts', {
+  'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+  '@/lib/db/postgres': { isPostgresBackend: () => postgres },
+  '@/lib/auth/session': { requireAuthenticatedSession: async () => ({ userId: 'u1' }), isAdminUser: () => admin },
+  '@/lib/salesInvoiceTracker/sync': { syncSalesInvoicesToTracker: async () => { if (rejects) throw new Error('Sales Invoice tracker headers changed; sync stopped to protect its data.'); return { results: [{ invoiceNo: '2313', outcome: 'added', row: 667 }], customersAdded: [] }; } },
+});
+
+test('sales tracker-sync route: admin gets the report, non-admin 403, PostgreSQL 409, failure 500', async () => {
+  let res = await routeWith({}).POST();
+  assert.equal(res.status, 200); assert.deepEqual((await res.json()).results[0], { invoiceNo: '2313', outcome: 'added', row: 667 });
+  res = await routeWith({ admin: false }).POST();
+  assert.equal(res.status, 403);
+  res = await routeWith({ postgres: true }).POST();
+  assert.equal(res.status, 409);
+  res = await routeWith({ rejects: true }).POST();
+  assert.equal(res.status, 500); assert.match((await res.json()).error, /headers changed/);
+});
+
 module.exports = { tests, test };
 if (require.main === module) {
   (async () => {
