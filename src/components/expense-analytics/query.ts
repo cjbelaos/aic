@@ -42,3 +42,20 @@ export const peso = (centavos: number) =>
 
 export const changeText = (c?: { change: number; pct: number | null }) =>
   !c ? "" : `${c.change >= 0 ? "+" : "−"}${peso(Math.abs(c.change))} · ${c.pct === null ? "N/A" : `${c.pct > 0 ? "+" : c.pct < 0 ? "−" : ""}${Math.abs(c.pct)}%`}`;
+
+/** Display format for every date on Expense Analytics. Values sent to the server stay YYYY-MM-DD. */
+export const DATE_DISPLAY_FORMAT = "MM/dd/yyyy";
+
+/** Shows a YYYY-MM-DD date as MM/DD/YYYY; anything else is returned unchanged. */
+export function displayDate(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : value;
+}
+
+/** Shows a timestamp as MM/DD/YYYY, h:mm:ss AM/PM in Manila time. */
+export function displayTimestamp(value: string): string {
+  return new Date(value).toLocaleString("en-US", {
+    timeZone: "Asia/Manila", month: "2-digit", day: "2-digit", year: "numeric",
+    hour: "numeric", minute: "2-digit", second: "2-digit",
+  });
+}
