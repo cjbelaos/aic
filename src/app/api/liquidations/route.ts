@@ -8,6 +8,7 @@ import {
   getAllLiquidations,
   getAllReceiptItems,
   getLiquidationById,
+  getLiquidationByIdFresh,
   getLiquidationFullByControlNoForUser,
   replaceReceiptItems,
   sendBackNonVatReceipt,
@@ -193,6 +194,22 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           { error: "Missing required field: liquidationId." },
           { status: 400 },
+        );
+      // Server-side guard: a duplicate or replayed submit must not re-run the
+      // status change and approver assignment on an already-submitted record.
+      const current = await getLiquidationByIdFresh(liquidationId);
+      if (!current)
+        return NextResponse.json(
+          { error: "Liquidation not found." },
+          { status: 404 },
+        );
+      if (!["SAVED", "REQUESTED_FOR_CHANGE"].includes((current.status || "").toUpperCase()))
+        return NextResponse.json(
+          {
+            error: "This liquidation has already been submitted.",
+            code: "ALREADY_SUBMITTED",
+          },
+          { status: 409 },
         );
       await updateLiquidationStatus(liquidationId, "SUBMITTED", session.userId);
       return NextResponse.json({

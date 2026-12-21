@@ -63,6 +63,8 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
+import { ConfirmSubmitDialog } from "@/components/ui/confirm-submit-dialog";
+import { ApiError } from "@/lib/apiClient";
 import { liquidationService } from "@/lib/services/liquidation.service";
 import { NON_VAT_REASONS, getNonVatReasonError, getReferenceRequiredError, getVatChoiceError, getVatReferenceError, getVatVendorError, initialVatChoice, withReceiptReferenceDates, type VatChoice } from "@/lib/liquidation-validation";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -345,6 +347,8 @@ export function LiquidationForm({
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [downloadingImage, setDownloadingImage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [serverLocked, setServerLocked] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [successLiquidationId, setSuccessLiquidationId] = useState<
     string | null
@@ -963,31 +967,36 @@ export function LiquidationForm({
       toast.error("Please enter the Total Amount Requested.");
       return;
     }
-    if (liquidationId) {
-      const parsed = parseFloat(totalAmountRequested);
-      if (isOther && !isNaN(parsed) && parsed >= 0) {
-        try {
-          await liquidationService.updateRequestedAmount(
-            liquidationId,
-            parsed,
-          );
-        } catch (error) {
-          console.error("Failed to persist requested amount:", error);
-        }
-      }
-    }
+    setConfirmSubmitOpen(true);
+  };
+
+  const submitConfirmed = async () => {
+    if (!liquidationId || isLocked || submitting) return;
     setSubmitting(true);
     try {
+      const parsed = parseFloat(totalAmountRequested);
+      if (isOther && !isNaN(parsed) && parsed >= 0) {
+        // Abort rather than submit with a stale requested amount.
+        await liquidationService.updateRequestedAmount(liquidationId, parsed);
+      }
       const result = await liquidationService.submit(liquidationId);
       toast.success(`Liquidation submitted! ID: ${result.liquidationId}`);
       setSuccessLiquidationId(result.liquidationId);
+      setConfirmSubmitOpen(false);
     } catch (error) {
       console.error("Liquidation submit failed:", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to submit liquidation. Please try again.",
-      );
+      if (
+        error instanceof ApiError &&
+        (error.data as { code?: string } | undefined)?.code === "ALREADY_SUBMITTED"
+      ) {
+        // Retrying is pointless: lock the button, close the dialog, tell the user.
+        setServerLocked(true);
+        setConfirmSubmitOpen(false);
+        toast.error(error.message);
+        return;
+      }
+      // Keep the dialog open: it shows the error inline with a retry.
+      throw error;
     } finally {
       setSubmitting(false);
     }
@@ -1062,6 +1071,10 @@ export function LiquidationForm({
           <CardTitle className="text-2xl">Liquidation Submitted!</CardTitle>
           <p className="text-muted-foreground">
             Your expense liquidation was successfully recorded.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Submitted by mistake? Ask your approver to request a change, and it will
+            be returned to you for editing.
           </p>
           <div className="w-full rounded-lg border bg-muted px-4 py-3 font-mono text-xs break-all sm:text-sm">
             Liquidation ID: {successLiquidationId}
@@ -2011,14 +2024,14 @@ export function LiquidationForm({
             size="lg"
             className={isEditing ? "min-h-12 w-full min-w-0 whitespace-normal text-base sm:h-12 sm:max-w-xs sm:flex-1" : "h-12 flex-1 max-w-xs text-base"}
             onClick={handleSubmit}
-            disabled={submitting || items.length === 0 || isLocked}
+            disabled={submitting || items.length === 0 || isLocked || serverLocked}
           >
             {submitting ? (
               <>
                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                 Submitting...
               </>
-            ) : isLocked ? (
+            ) : isLocked || serverLocked ? (
               <Lock className="mr-2 h-5 w-5" />
             ) : (
               <>
@@ -2029,6 +2042,23 @@ export function LiquidationForm({
           </Button>
         </div>
       </div>
+      <ConfirmSubmitDialog
+        open={confirmSubmitOpen}
+        title="Submit this liquidation?"
+        description="Once submitted, it is locked for your approver to review and you can no longer edit it. Check the details below first."
+        summary={[
+          { label: "Liquidation ID", value: liquidationId ? liquidationId.slice(0, 8).toUpperCase() : "—" },
+          ...(controlNo ? [{ label: "FTI control no.", value: controlNo }] : []),
+          { label: "Receipt items", value: String(items.length) },
+          { label: "Total amount", value: formatCurrency(totalAmount) },
+          ...(isOther && totalAmountRequested !== ""
+            ? [{ label: "Amount requested", value: formatCurrency(parseFloat(totalAmountRequested) || 0) }]
+            : []),
+        ]}
+        confirmLabel="Submit liquidation"
+        onConfirm={submitConfirmed}
+        onClose={() => setConfirmSubmitOpen(false)}
+      />
       <ConfirmDeleteDialog
         open={deleteItemIndex !== null}
         title="Delete receipt item"
