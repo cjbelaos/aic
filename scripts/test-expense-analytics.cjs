@@ -310,9 +310,39 @@ function testExportTables() {
   assert.deepEqual(x.buildExportTables(model, ['TRANSACTIONS', 'GAS']).map((t) => t.id), ['GAS', 'TRANSACTIONS']);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables]];
+async function testXlsx() {
+  const ExcelJS = require('exceljs');
+  const x = mod('exportXlsx'), tb = mod('exportTables');
+  for (const lead of ['=', '+', '-', '@']) assert.equal(x.safeText(`${lead}HYPERLINK(1)`), `'${lead}HYPERLINK(1)`);
+  assert.equal(x.safeText('Ana'), 'Ana');
+  const input = fx();
+  input.receipts.push(rc({ receiptItemId: 'r10', liquidationId: 'L2', description: '=1+1', amount: 10, date: '2026-12-04' }));
+  const model = mod('report').buildReport({ input, filters: filt({ basis: 'APPROVAL' }), scope: 'ALL', today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: false, now: new Date('2026-12-21T01:00:00Z') });
+  const tables = tb.buildExportTables(model, tb.SECTIONS.map((s) => s.id));
+  const buf = await x.renderXlsx(tables, { title: 'Expense Analytics', generatedAt: model.generatedAt, filterLines: tb.effectiveFilterLines(model) });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), tb.SECTIONS.map((s) => s.sheet));
+  const tx = wb.getWorksheet('Detailed Transactions');
+  assert.ok(tx.views[0].ySplit >= 1 && tx.views[0].state === 'frozen');
+  const text = (ws) => { const out = []; ws.eachRow((r) => r.eachCell((c) => out.push(c.value))); return out; };
+  for (const ws of wb.worksheets) assert.ok(text(ws).some((v) => String(v).includes('Generated: 2026-12-21T01:00:00.000Z')), ws.name);
+  // peso cells are numbers; the formula-looking description is inert text
+  const cells = [];
+  tx.eachRow((r) => r.eachCell((c) => cells.push(c)));
+  const desc = cells.find((c) => typeof c.value === 'string' && c.value.includes('=1+1'));
+  assert.equal(desc.value, "'=1+1");
+  assert.equal(typeof desc.value, 'string');
+  const amounts = cells.filter((c) => c.numFmt && c.numFmt.includes('#,##0.00'));
+  assert.ok(amounts.length > 0 && amounts.every((c) => typeof c.value === 'number'));
+  assert.ok(amounts.some((c) => c.value === 10)); // 1000 centavos stored as 10, numerically
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
-  for (const [name, fn] of sections) { fn(); console.log('ok', name); }
-  console.log('expense-analytics: all passed');
+  (async () => {
+    for (const [name, fn] of sections) { await fn(); console.log('ok', name); }
+    console.log('expense-analytics: all passed');
+  })().catch((e) => { console.error(e); process.exit(1); });
 }
