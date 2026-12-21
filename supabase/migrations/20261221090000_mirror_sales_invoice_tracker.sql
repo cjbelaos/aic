@@ -9,5 +9,5 @@ create trigger mirror_sales_invoice_items after insert or update or delete on ai
 -- First run: queue every invoice already in scope (2313 and later), so the missing ones reach the tab.
 insert into aic.mirror_dirty (tab, key, changed_at)
 select 'Tracker:SalesInvoices', invoice_no, clock_timestamp() from aic.sales_invoices
-where invoice_no ~ '^[0-9]+$' and invoice_no::int >= 2313 and status <> 'draft'
+where invoice_no ~ '^[0-9]+$' and invoice_no::bigint >= 2313 and coalesce(status, '') <> 'draft'
 on conflict (tab, key) do nothing;
