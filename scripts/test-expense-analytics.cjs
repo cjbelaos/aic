@@ -209,7 +209,7 @@ function testInsights() {
   const ins = i.buildInsights({ current: cur, baseline: null, budget, returns });
   const byId = Object.fromEntries(ins.map((x) => [x.id, x]));
   assert.match(byId.TOP_SPENDER.text, /Ana/);
-  assert.match(byId.TOP_CATEGORY.text, /FUEL|PARK/);
+  assert.match(byId.TOP_CATEGORY.text, /Fuel|Parking/); // descriptions, not codes
   assert.match(byId.FUEL_SHARE.text, /61\.5%/); // 800 of 1300
   assert.ok(!byId.MOVEMENT);
   assert.ok(ins.every((x) => x.supportingReceiptIds.length > 0));

@@ -48,6 +48,8 @@ export interface ReceiptRow {
   controlNo: string;
   description: string;
   category: string;
+  /** Miscellaneous description for the code; falls back to the code when it has none. */
+  categoryLabel: string;
   bucket: Bucket;
   unclassified: boolean;
   centavos: number;

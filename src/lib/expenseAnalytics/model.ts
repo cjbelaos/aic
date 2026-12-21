@@ -50,6 +50,7 @@ export function buildRows(
       controlNo,
       description: item.description || "",
       category: item.category,
+      categoryLabel: misc.get(item.category) || item.category,
       bucket: kind.bucket,
       unclassified: kind.unclassified,
       centavos,
@@ -99,7 +100,7 @@ export function summarize(rows: ReceiptRow[]) {
 
 type Level = (r: ReceiptRow) => { key: string; label: string } | null;
 const employee: Level = (r) => ({ key: r.ownerId, label: r.ownerName });
-const category: Level = (r) => ({ key: r.category, label: r.category });
+const category: Level = (r) => ({ key: r.category, label: r.categoryLabel });
 const BUCKET_LABEL = { GAS: "Gas", TOLL: "Toll", MISC: "Miscellaneous" } as const;
 const bucket: Level = (r) => ({ key: r.bucket, label: BUCKET_LABEL[r.bucket] });
 const miscCategory: Level = (r) => (r.bucket === "MISC" ? category(r) : null);
