@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { PageLoader } from "@/components/ui/logo-loader";
 import { FilterBar } from "@/components/expense-analytics/filter-bar";
 import { ExpenseSummary } from "@/components/expense-analytics/summary";
+import { ShareDialog } from "@/components/expense-analytics/share-dialog";
 import { ExportMenu } from "@/components/expense-analytics/export-menu";
 import { ExpenseDetail } from "@/components/expense-analytics/detail";
 import { defaultQuery, toSearchParams, type ExpenseQuery, type Measure } from "@/components/expense-analytics/query";
@@ -90,7 +91,10 @@ export default function Page() {
           </p>
         )}
         </div>
-        <ExportMenu query={applied} view={view === "summary" ? "summary" : detailTab} />
+        <div className="flex gap-2">
+          <ShareDialog query={applied} departments={departments} />
+          <ExportMenu query={applied} view={view === "summary" ? "summary" : detailTab} />
+        </div>
       </div>
       <FilterBar value={draft} onChange={setDraft} departments={departments} onApply={apply} loading={loading} />
       {model?.quality && (model.quality.unresolvedOwners > 0 || model.quality.badAmounts > 0) && (
