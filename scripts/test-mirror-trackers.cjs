@@ -56,10 +56,9 @@ let order, invoice, company;
   const proforma = (await db.dbQuery("select id, source_invoice_no as no, company_name as company from aic.proforma_invoices where source_invoice_no = 'PFI-032'"))[0];
 
   await run('mirror-trackers', [
-    ['outside the mirror window the app still writes no tracker (saves are unchanged on PostgreSQL)', async () => {
+    ['outside the mirror window the service invoice tracker is still not written by saves (the sales order tracker is, in realtime)', async () => {
       build();
       assert.deepEqual(await siSync.syncServiceInvoicesToTracker([invoice.no]), { results: [], customersAdded: [] });
-      await soWriter.syncSalesOrderToTracker({ salesOrderNo: 'x', orderStatus: 'CONFIRMED' }, []);
       assert.equal(fakes.writeCount(), 0);
     }],
     ['nothing changed means no call and no write', async () => {

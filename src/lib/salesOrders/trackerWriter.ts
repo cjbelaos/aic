@@ -3,7 +3,7 @@ import { isPostgresBackend } from "@/lib/db/postgres";
 // directly by the Next.js server; this module reconciles its Tracker rows
 // through the same authenticated Sheets API client.
 
-import { getSheetsClient, inMirrorWindow } from "@/lib/googleSheets";
+import { getSheetsClient, inMirrorWindow, withMirrorWrites } from "@/lib/googleSheets";
 import type { SalesOrder, SalesOrderItem } from "@/types/salesOrder";
 import { payloadHash } from "./crypto-hash.ts";
 
@@ -160,8 +160,20 @@ async function resolveTrackerLayout() {
  * unrelated workflow data.
  */
 export async function syncSalesOrderToTracker(order: SalesOrder, items: SalesOrderItem[], documentLinks: { customerPO?: string; quotation?: string } = {}): Promise<void> {
-  // On PostgreSQL only the Sheets mirror writes the Sales Order Tracker (saves never do).
-  if (isPostgresBackend() && !inMirrorWindow()) return;
+  // On PostgreSQL the save writes the Tracker right away, through the mirror's sanctioned write window.
+  // A Sheets failure must not fail the save: the order is already stored and the mirror queue retries it.
+  if (isPostgresBackend() && !inMirrorWindow()) {
+    try {
+      await withMirrorWrites(() => writeTracker(order, items, documentLinks));
+    } catch (error) {
+      console.error("Sales Order Tracker realtime write failed; the mirror will retry:", error);
+    }
+    return;
+  }
+  await writeTracker(order, items, documentLinks);
+}
+
+async function writeTracker(order: SalesOrder, items: SalesOrderItem[], documentLinks: { customerPO?: string; quotation?: string }): Promise<void> {
   // Historical DRAFTs were never Tracker records. New orders are confirmed on creation.
   if (!order.salesOrderNo || order.orderStatus === "DRAFT") return;
   const { destination, sheets, sheet, quotedTitle } = await resolveTrackerLayout();
