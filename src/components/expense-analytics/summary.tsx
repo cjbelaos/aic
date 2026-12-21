@@ -7,10 +7,10 @@ import { changeText, peso, type Measure } from "./query";
 
 const INK = "var(--color-primary, #2563eb)"; // one hue: magnitude only
 
-function Stat({ title, centavos, change, sub, onClick }: { title: string; centavos: string; change?: string; sub?: string; onClick: () => void }) {
+function Stat({ title, centavos, change, sub, onClick }: { title: string; centavos: string; change?: string; sub?: string; onClick?: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="text-left focus-visible:outline-2 focus-visible:outline-ring rounded-lg">
-      <Card className="h-full transition-colors hover:bg-muted/40">
+    <button type="button" onClick={onClick} disabled={!onClick} className="text-left focus-visible:outline-2 focus-visible:outline-ring rounded-lg disabled:cursor-default">
+      <Card className={`h-full transition-colors ${onClick ? "hover:bg-muted/40" : ""}`}>
         <CardHeader className="pb-1"><CardTitle className="text-[11px] font-medium text-muted-foreground">{title}</CardTitle></CardHeader>
         <CardContent>
           <div className="text-xl font-semibold tabular-nums">{centavos}</div>
@@ -41,9 +41,11 @@ function ShareList({ title, nodes, total }: { title: string; nodes: { key: strin
 
 export function ExpenseSummary({ model, onSelectMeasure, onOpenDetail }: {
   model: ReportModel;
-  onSelectMeasure: (m: Measure) => void;
-  onOpenDetail: () => void;
+  /** Omitted in shared views, which have no internal navigation. */
+  onSelectMeasure?: (m: Measure) => void;
+  onOpenDetail?: () => void;
 }) {
+  const pick = (m: Measure) => (onSelectMeasure ? () => onSelectMeasure(m) : undefined);
   const s = model.summary;
   const trend = model.groups.MONTH.map((n) => ({ month: n.label, amount: n.centavos / 100 }));
   const util = model.budget.utilizationPct;
@@ -51,11 +53,11 @@ export function ExpenseSummary({ model, onSelectMeasure, onOpenDetail }: {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat title="Total spend (approved)" centavos={peso(total)} change={changeText(model.compare.totalCentavos)} sub={`${s.receiptCount} receipts`} onClick={() => onSelectMeasure("TOTAL")} />
-        <Stat title="Gas" centavos={peso(s.gasCentavos)} change={changeText(model.compare.gasCentavos)} onClick={() => onSelectMeasure("GAS")} />
-        <Stat title="Toll" centavos={peso(s.tollCentavos)} change={changeText(model.compare.tollCentavos)} onClick={() => onSelectMeasure("TOLL")} />
-        <Stat title="Miscellaneous" centavos={peso(s.miscCentavos)} change={changeText(model.compare.miscCentavos)} onClick={() => onSelectMeasure("MISC")} />
-        <Stat title="Budget utilization" centavos={util === null ? "N/A" : `${util}%`} sub={`Whole liquidations by approval date · ${model.budget.lines.length} compared`} onClick={() => onSelectMeasure("BUDGET")} />
+        <Stat title="Total spend (approved)" centavos={peso(total)} change={changeText(model.compare.totalCentavos)} sub={`${s.receiptCount} receipts`} onClick={pick("TOTAL")} />
+        <Stat title="Gas" centavos={peso(s.gasCentavos)} change={changeText(model.compare.gasCentavos)} onClick={pick("GAS")} />
+        <Stat title="Toll" centavos={peso(s.tollCentavos)} change={changeText(model.compare.tollCentavos)} onClick={pick("TOLL")} />
+        <Stat title="Miscellaneous" centavos={peso(s.miscCentavos)} change={changeText(model.compare.miscCentavos)} onClick={pick("MISC")} />
+        <Stat title="Budget utilization" centavos={util === null ? "N/A" : `${util}%`} sub={`Whole liquidations by approval date · ${model.budget.lines.length} compared`} onClick={pick("BUDGET")} />
       </div>
       <p className="text-[11px] text-muted-foreground">
         Pending {peso(model.pending.totalCentavos)} · Rejected {peso(model.rejected.totalCentavos)} (not in approved totals)
@@ -89,7 +91,7 @@ export function ExpenseSummary({ model, onSelectMeasure, onOpenDetail }: {
             {model.insights.map((i) => <p key={i.id}>{i.text}</p>)}
             {model.audit.length > 0 && <p>{model.audit.filter((a) => a.kind === "MISSING_IMAGE").length} receipt(s) without images · {model.audit.filter((a) => a.kind === "DUPLICATE_REFERENCE").length} possible duplicate reference(s). Flags prompt review only.</p>}
             {model.insights.length === 0 && model.audit.length === 0 && <p className="text-muted-foreground">Nothing to review for this selection.</p>}
-            <button type="button" className="text-primary underline" onClick={onOpenDetail}>Open detailed analytics</button>
+            {onOpenDetail && <button type="button" className="text-primary underline" onClick={onOpenDetail}>Open detailed analytics</button>}
           </CardContent>
         </Card>
       </div>

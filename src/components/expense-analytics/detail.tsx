@@ -18,15 +18,17 @@ const BUCKET_FOR: Partial<Record<Measure, ReceiptRow["bucket"]>> = { GAS: "GAS",
 const GROUPS: [GroupBy, string][] = [["EMPLOYEE", "Employee"], ["CATEGORY", "Category"], ["MONTH", "Month"], ["FTI", "FTI"]];
 const STATE_LABEL = { UNRECORDED: "Not recorded", RETURNED: "Returned", UNAVAILABLE: "Unavailable", NOT_APPLICABLE: "Not applicable" } as const;
 
-function collectKeys(nodes: GroupNode[], prefix = ""): string[] {
+export function collectKeys(nodes: GroupNode[], prefix = ""): string[] {
   return nodes.flatMap((n) => {
     const k = `${prefix}/${n.key}`;
     return n.children.length || n.receipts?.length ? [k, ...collectKeys(n.children, k)] : [];
   });
 }
 
-function Tree({ nodes, open, toggle, prefix = "", depth = 0, imageAllowed }: {
-  nodes: GroupNode[]; open: Set<string>; toggle: (k: string) => void; prefix?: string; depth?: number; imageAllowed: boolean;
+export function Tree({ nodes, open, toggle, prefix = "", depth = 0, receiptHref }: {
+  nodes: GroupNode[]; open: Set<string>; toggle: (k: string) => void; prefix?: string; depth?: number;
+  /** Where a receipt's image link points; null hides it. */
+  receiptHref: (r: ReceiptRow) => string | null;
 }) {
   return <>{nodes.map((n) => {
     const key = `${prefix}/${n.key}`;
@@ -44,13 +46,13 @@ function Tree({ nodes, open, toggle, prefix = "", depth = 0, imageAllowed }: {
           <TableCell className="text-right text-[11px] tabular-nums">{n.receiptCount}</TableCell>
           <TableCell className="text-right text-[11px] tabular-nums">{peso(n.centavos)}</TableCell>
         </TableRow>
-        {isOpen && n.children.length > 0 && <Tree key={`${key}/c`} nodes={n.children} open={open} toggle={toggle} prefix={key} depth={depth + 1} imageAllowed={imageAllowed} />}
+        {isOpen && n.children.length > 0 && <Tree key={`${key}/c`} nodes={n.children} open={open} toggle={toggle} prefix={key} depth={depth + 1} receiptHref={receiptHref} />}
         {isOpen && n.receipts?.map((r) => (
           <TableRow key={`${key}/${r.receiptItemId}`} className="bg-muted/30">
             <TableCell style={{ paddingLeft: 8 + (depth + 1) * 16 }} className="text-[11px]">
               {r.date} · {r.description || "—"} · {r.category}
               {r.references.length > 0 && <span className="text-muted-foreground"> · {r.references.join(", ")}</span>}
-              {imageAllowed && r.imageUrl && <> · <a className="text-primary underline" href={r.imageUrl} target="_blank" rel="noreferrer">Receipt</a></>}
+              {receiptHref(r) && <> · <a className="text-primary underline" href={receiptHref(r)!} target="_blank" rel="noreferrer">Receipt</a></>}
             </TableCell>
             <TableCell className="text-right text-[11px]">1</TableCell>
             <TableCell className="text-right text-[11px] tabular-nums">{peso(r.centavos)}</TableCell>
@@ -145,7 +147,7 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
               <TableHeader><TableRow><TableHead className="text-[10px]">{GROUPS.find(([v]) => v === group)![1]}</TableHead><TableHead className="text-right text-[10px]">Receipts</TableHead><TableHead className="text-right text-[10px]">Amount</TableHead></TableRow></TableHeader>
               <TableBody>
                 {nodes.length === 0 && <TableRow><TableCell colSpan={3} className="text-[11px] text-muted-foreground">No receipts match.</TableCell></TableRow>}
-                <Tree nodes={nodes} open={open} toggle={toggle} imageAllowed />
+                <Tree nodes={nodes} open={open} toggle={toggle} receiptHref={(r) => r.imageUrl || null} />
                 {nodes.length > 0 && <TableRow className="font-medium"><TableCell className="text-[11px]">Total</TableCell><TableCell className="text-right text-[11px]">{receipts.length}</TableCell><TableCell className="text-right text-[11px] tabular-nums">{peso(receipts.reduce((a, r) => a + r.centavos, 0))}</TableCell></TableRow>}
               </TableBody>
             </Table>
