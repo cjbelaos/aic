@@ -55,6 +55,7 @@ function approvedInRange(input: ReportInput, f: ReportFilters, scope: Scope): Li
 
 export function budgetVsActual(input: ReportInput, f: ReportFilters, scope: Scope): BudgetPanel {
   const inRange = approvedInRange(input, f, scope);
+  const users = new Map(input.users.map((u) => [u.userId, u]));
   const actualOf = new Map<string, number>();
   for (const r of input.receipts) {
     actualOf.set(r.liquidationId, (actualOf.get(r.liquidationId) ?? 0) + (toCentavos(r.amount) ?? 0));
@@ -68,14 +69,20 @@ export function budgetVsActual(input: ReportInput, f: ReportFilters, scope: Scop
   // FTI: one comparison per control number against ALL its approved liquidations.
   const controlNos = [...new Set(inRange.map((l) => (l.controlNo || "").trim()).filter(Boolean))];
   for (const controlNo of controlNos) {
-    const all = input.liquidations.filter((l) =>
+    const every = input.liquidations.filter((l) =>
       (l.controlNo || "").trim() === controlNo && String(l.status).toUpperCase() === "APPROVED");
+    // Amounts from owners outside the viewer's scope are never summed or shown.
+    const all = every.filter((l) => {
+      const owner = users.get(l.userId);
+      return owner !== undefined && (scope === "ALL" || scope.includes(owner.departmentId));
+    });
+    const hidden = every.length > all.length;
     const actual = all.reduce((a, l) => a + (actualOf.get(l.liquidationId) ?? 0), 0);
     const request = requests.get(controlNo);
     const requested = request ? toCentavos(request.totalAmount) : null;
     let usable = requested !== null && requested > 0;
     if (!request) { excluded.missingFti++; flags.incomplete.push(controlNo); usable = false; }
-    else if (all.some((l) => l.userId !== request.userId)) { flags.ambiguous.push(controlNo); usable = false; }
+    else if (hidden || all.some((l) => l.userId !== request.userId)) { flags.ambiguous.push(controlNo); usable = false; }
     else if (!requested) { excluded.zeroRequested++; }
     if (all.some((l) => !actualOf.has(l.liquidationId)) && !flags.incomplete.includes(controlNo)) flags.incomplete.push(controlNo);
     lines.push({

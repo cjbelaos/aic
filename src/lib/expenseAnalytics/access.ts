@@ -8,7 +8,7 @@ const EXECUTIVE_TITLES = new Set([
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/[\s-]+/g, " ");
 
-/** Proposed mapping (confirm against AIC positions): Superadmin and executives see all; Managers see their department. */
+/** Proposed mapping (confirm against AIC positions): Superadmin and executives see all; Managers see their department. Only the exact title "Manager" matches (like isAfterSalesManager); "Assistant Manager" and similar are denied. */
 export function resolveExpenseScope(args: {
   superAdmin: boolean;
   positionTitle: string;
@@ -17,6 +17,6 @@ export function resolveExpenseScope(args: {
   if (args.superAdmin) return "ALL";
   const title = normalize(args.positionTitle || "");
   if (EXECUTIVE_TITLES.has(title)) return "ALL";
-  if (title === "manager" || title.endsWith(" manager")) return { departmentIds: [args.departmentId] };
+  if (title === "manager") return { departmentIds: [args.departmentId] };
   return null;
 }

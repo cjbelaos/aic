@@ -76,7 +76,7 @@ export function buildReport(args: {
     groups: {
       EMPLOYEE: groupRows(sel.approved, "EMPLOYEE"),
       CATEGORY: groupRows(sel.approved, "CATEGORY"),
-      MONTH: groupRows(sel.approved, "MONTH").sort((a, b) => a.key.localeCompare(b.key)),
+      MONTH: groupRows(sel.approved, "MONTH", f.basis).sort((a, b) => a.key.localeCompare(b.key)),
       FTI: groupRows(sel.approved, "FTI"),
     },
     receipts: sel.approved,

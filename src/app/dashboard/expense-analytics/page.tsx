@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageLoader } from "@/components/ui/logo-loader";
 import { FilterBar } from "@/components/expense-analytics/filter-bar";
@@ -10,6 +10,8 @@ import { defaultQuery, toSearchParams, type ExpenseQuery, type Measure } from "@
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
 
 type Dept = { departmentId: number; departmentName: string };
+type Opt = { value: string; label: string };
+const merge = (a: Opt[], b: Opt[]) => [...new Map([...a, ...b].map((o) => [o.value, o])).values()].sort((x, y) => x.label.localeCompare(y.label));
 
 export default function Page() {
   const [access, setAccess] = useState<"loading" | "allowed" | "denied">("loading");
@@ -20,6 +22,8 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [view, setView] = useState<"summary" | "detail">("summary");
   const [measure, setMeasure] = useState<Measure>("TOTAL");
+  const [pool, setPool] = useState<{ employees: Opt[]; categories: Opt[] }>({ employees: [], categories: [] });
+  const initialised = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -36,8 +40,23 @@ export default function Page() {
       const res = await fetch(`/api/reports/expense-analytics?${toSearchParams(q)}`);
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? "Failed to load report.");
-      setModel(body.model);
+      const m = body.model as ReportModel;
+      setModel(m);
       setDepartments(body.departments);
+      setPool((p) => ({
+        employees: merge(p.employees, m.groups.EMPLOYEE.map((n) => ({ value: n.key, label: n.label }))),
+        categories: merge(p.categories, m.groups.CATEGORY.map((n) => ({ value: n.key, label: n.label }))),
+      }));
+      // Start with After Sales when it is in scope; otherwise the scope already limits the view.
+      if (!initialised.current) {
+        initialised.current = true;
+        const afterSales = (body.departments as Dept[]).find((d) => d.departmentName.trim().toLowerCase() === "after sales");
+        if (afterSales && (body.departments as Dept[]).length > 1 && q.departments.length === 0) {
+          const next = { ...q, departments: [String(afterSales.departmentId)] };
+          setDraft(next);
+          setApplied(next);
+        }
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to load report.");
     } finally {
@@ -74,7 +93,7 @@ export default function Page() {
       {!model ? <PageLoader label="Loading report…" /> : view === "summary" ? (
         <ExpenseSummary model={model} onSelectMeasure={(m) => { setMeasure(m); setView("detail"); }} onOpenDetail={() => { setMeasure("TOTAL"); setView("detail"); }} />
       ) : (
-        <ExpenseDetail key={measure} model={model} measure={measure} query={applied} onQuery={changeApplied} onBack={() => setView("summary")} />
+        <ExpenseDetail key={measure} model={model} measure={measure} query={applied} onQuery={changeApplied} onBack={() => setView("summary")} employeeOptions={pool.employees} categoryOptions={pool.categories} />
       )}
     </div>
   );

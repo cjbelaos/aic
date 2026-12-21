@@ -253,7 +253,28 @@ function testAccess() {
   assert.equal(none.previous, null);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess]];
+function testReview() {
+  const b = mod('budget'), m = model(), { resolveExpenseScope: r } = mod('access');
+  // Important 2: another department's liquidation on the same FTI never leaks into a scoped budget panel
+  const x = fx();
+  x.liquidations.push(liq({ liquidationId: 'L9', controlNo: 'CTRL-1', userId: 'u2', approvedDate: '2026-12-08 02:00:00' }));
+  x.receipts.push(rc({ receiptItemId: 'r9', liquidationId: 'L9', amount: 700 }));
+  const scoped = b.budgetVsActual(x, filt({ source: 'FTI' }), [1]);
+  assert.equal(scoped.actualCentavos, 100000);
+  assert.deepEqual(scoped.flags.ambiguous, ['CTRL-1']);
+  assert.equal(scoped.utilizationPct, null);
+  assert.equal(b.budgetVsActual(x, filt({ source: 'FTI' }), 'ALL').actualCentavos, 170000);
+  // Important 3: only an exact "Manager" title gets department access
+  for (const t of ['Assistant Manager', 'Project Manager', 'Account Manager']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 1 }), null);
+  // Important 4: month grouping follows the date basis
+  const { rows } = m.buildRows(fx(), 'ALL');
+  const approval = m.selectRows(rows, filt({ basis: 'APPROVAL' })).approved;
+  const months = m.groupRows(approval, 'MONTH', 'APPROVAL');
+  assert.deepEqual(months.map((n) => [n.key, n.centavos]), [['2026-12', 130000]]);
+  assert.equal(m.groupRows(approval, 'MONTH').length, 2); // default stays receipt date
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   for (const [name, fn] of sections) { fn(); console.log('ok', name); }

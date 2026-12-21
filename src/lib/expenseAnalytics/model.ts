@@ -2,7 +2,7 @@ import { toCentavos } from "@/lib/expenseAnalytics/money";
 import { classifyReceipt } from "@/lib/expenseAnalytics/classify";
 import { toManilaDate } from "@/lib/expenseAnalytics/periods";
 import type {
-  DataQuality, GroupBy, GroupNode, ReceiptRow, ReportFilters, ReportInput, RowStatus, Scope,
+  DataQuality, DateBasis, GroupBy, GroupNode, ReceiptRow, ReportFilters, ReportInput, RowStatus, Scope,
 } from "@/lib/expenseAnalytics/types";
 
 function rowStatus(status: string): RowStatus | null {
@@ -103,17 +103,20 @@ const category: Level = (r) => ({ key: r.category, label: r.category });
 const BUCKET_LABEL = { GAS: "Gas", TOLL: "Toll", MISC: "Miscellaneous" } as const;
 const bucket: Level = (r) => ({ key: r.bucket, label: BUCKET_LABEL[r.bucket] });
 const miscCategory: Level = (r) => (r.bucket === "MISC" ? category(r) : null);
-const month: Level = (r) => ({ key: r.date.slice(0, 7) || "(no date)", label: r.date.slice(0, 7) || "(no date)" });
+const monthOf = (basis: DateBasis): Level => (r) => {
+  const d = (basis === "APPROVAL" ? r.approvalDate : basis === "CREATION" ? r.creationDate : r.date) || "";
+  return { key: d.slice(0, 7) || "(no date)", label: d.slice(0, 7) || "(no date)" };
+};
 const fti: Level = (r) => r.controlNo
   ? { key: r.controlNo, label: r.controlNo }
   : { key: `OTHER:${r.liquidationId}`, label: `Other · ${r.liquidationId}` };
 
-const LEVELS: Record<GroupBy, Level[]> = {
+const levelsFor = (basis: DateBasis): Record<GroupBy, Level[]> => ({
   EMPLOYEE: [employee, bucket, miscCategory],
   CATEGORY: [category, employee],
-  MONTH: [month, employee, category],
+  MONTH: [monthOf(basis), employee, category],
   FTI: [fti, employee, category],
-};
+});
 
 function build(rows: ReceiptRow[], levels: Level[]): GroupNode[] {
   const [level, ...rest] = levels;
@@ -140,6 +143,7 @@ function build(rows: ReceiptRow[], levels: Level[]): GroupNode[] {
   }).sort((a, b) => b.centavos - a.centavos || a.label.localeCompare(b.label));
 }
 
-export function groupRows(rows: ReceiptRow[], by: GroupBy): GroupNode[] {
-  return build(rows, LEVELS[by]);
+/** `basis` only affects MONTH grouping: months follow the report's date basis. */
+export function groupRows(rows: ReceiptRow[], by: GroupBy, basis: DateBasis = "RECEIPT"): GroupNode[] {
+  return build(rows, levelsFor(basis)[by]);
 }

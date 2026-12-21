@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { ChevronRight, ChevronDown, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,10 @@ const GROUPS: [GroupBy, string][] = [["EMPLOYEE", "Employee"], ["CATEGORY", "Cat
 const STATE_LABEL = { UNRECORDED: "Not recorded", RETURNED: "Returned", UNAVAILABLE: "Unavailable", NOT_APPLICABLE: "Not applicable" } as const;
 
 function collectKeys(nodes: GroupNode[], prefix = ""): string[] {
-  return nodes.flatMap((n) => { const k = `${prefix}/${n.key}`; return n.children.length ? [k, ...collectKeys(n.children, k)] : []; });
+  return nodes.flatMap((n) => {
+    const k = `${prefix}/${n.key}`;
+    return n.children.length || n.receipts?.length ? [k, ...collectKeys(n.children, k)] : [];
+  });
 }
 
 function Tree({ nodes, open, toggle, prefix = "", depth = 0, imageAllowed }: {
@@ -30,8 +33,8 @@ function Tree({ nodes, open, toggle, prefix = "", depth = 0, imageAllowed }: {
     const expandable = n.children.length > 0 || (n.receipts?.length ?? 0) > 0;
     const isOpen = open.has(key);
     return (
-      <>
-        <TableRow key={key} className={expandable ? "cursor-pointer" : ""} onClick={() => expandable && toggle(key)}>
+      <Fragment key={key}>
+        <TableRow className={expandable ? "cursor-pointer" : ""} onClick={() => expandable && toggle(key)}>
           <TableCell style={{ paddingLeft: 8 + depth * 16 }} className="text-[11px]">
             <span className="inline-flex items-center gap-1">
               {expandable ? (isOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />) : <span className="inline-block size-3" />}
@@ -53,7 +56,7 @@ function Tree({ nodes, open, toggle, prefix = "", depth = 0, imageAllowed }: {
             <TableCell className="text-right text-[11px] tabular-nums">{peso(r.centavos)}</TableCell>
           </TableRow>
         ))}
-      </>
+      </Fragment>
     );
   })}</>;
 }
@@ -72,8 +75,10 @@ function Grid({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
   );
 }
 
-export function ExpenseDetail({ model, measure, query, onQuery, onBack }: {
+export function ExpenseDetail({ model, measure, query, onQuery, onBack, employeeOptions, categoryOptions }: {
   model: ReportModel; measure: Measure; query: ExpenseQuery; onQuery: (q: ExpenseQuery) => void; onBack: () => void;
+  /** Every option seen so far, so picking one never hides the others. */
+  employeeOptions: { value: string; label: string }[]; categoryOptions: { value: string; label: string }[];
 }) {
   const [group, setGroup] = useState<GroupBy>("EMPLOYEE");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -81,11 +86,11 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack }: {
   const [tab, setTab] = useState(TAB_FOR[measure]);
   const bucket = BUCKET_FOR[measure];
   const receipts = useMemo(() => (bucket && tab === "employee" ? model.receipts.filter((r) => r.bucket === bucket) : model.receipts), [model.receipts, bucket, tab]);
-  const nodes = useMemo(() => groupRows(receipts, group), [receipts, group]);
+  const nodes = useMemo(() => groupRows(receipts, group, model.filters.basis), [receipts, group, model.filters.basis]);
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
-  const employees = model.groups.EMPLOYEE.map((n) => ({ value: n.key, label: n.label }));
-  const categories = model.groups.CATEGORY.map((n) => ({ value: n.key, label: n.label }));
+  const employees = employeeOptions;
+  const categories = categoryOptions;
   const dirty = query.employees.length || query.categories.length || query.search || query.source !== "ALL";
 
   const fuel = receipts.length ? model.receipts.filter((r) => r.bucket === "GAS") : [];
