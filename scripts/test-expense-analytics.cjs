@@ -355,7 +355,25 @@ async function testPdf() {
   assert.ok(long.length > pdf.length / 4);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf]];
+function testRequests() {
+  const { parseReportParams: parse } = mod('requestParams'), { resolveSelection: pick } = mod('exportSelection');
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(parse(q('from=2026-12-31&to=2026-12-01'), '2026-12-21').ok, false);
+  assert.equal(parse(q('basis=NOPE'), '2026-12-21').ok, false);
+  assert.equal(parse(q('comparison=CUSTOM'), '2026-12-21').ok, false);
+  assert.equal(parse(q('departments=1,x'), '2026-12-21').ok, false);
+  const d = parse(q(''), '2026-12-21');
+  assert.deepEqual([d.ok, d.filters.range.from, d.filters.basis, d.comparison], [true, '2026-12-01', 'RECEIPT', 'PREVIOUS_PERIOD']);
+  assert.equal(pick('complete', '', []).length, 12);
+  assert.equal(pick('custom', '', ['GAS', 'NOPE']), null);
+  assert.equal(pick('custom', '', []), null);
+  assert.equal(pick('bogus', '', []), null);
+  assert.deepEqual(pick('custom', '', ['TRANSACTIONS', 'GAS']), ['GAS', 'TRANSACTIONS']);
+  assert.deepEqual(pick('current', 'budget', []), ['BUDGET', 'RETURNS']);
+  assert.deepEqual(pick('current', 'summary', []), ['EXECUTIVE_SUMMARY', 'TRENDS', 'COMPARISON']);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {
