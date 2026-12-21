@@ -5,11 +5,13 @@ import { toast } from "sonner";
 import { PageLoader } from "@/components/ui/logo-loader";
 import { FilterBar } from "@/components/expense-analytics/filter-bar";
 import { ExpenseSummary } from "@/components/expense-analytics/summary";
+import { ExportMenu } from "@/components/expense-analytics/export-menu";
 import { ExpenseDetail } from "@/components/expense-analytics/detail";
 import { defaultQuery, toSearchParams, type ExpenseQuery, type Measure } from "@/components/expense-analytics/query";
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
 
 type Dept = { departmentId: number; departmentName: string };
+const TAB_FOR: Record<Measure, string> = { TOTAL: "employee", GAS: "fuel", TOLL: "employee", MISC: "misc", BUDGET: "budget" };
 type Opt = { value: string; label: string };
 const merge = (a: Opt[], b: Opt[]) => [...new Map([...a, ...b].map((o) => [o.value, o])).values()].sort((x, y) => x.label.localeCompare(y.label));
 
@@ -22,6 +24,7 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [view, setView] = useState<"summary" | "detail">("summary");
   const [measure, setMeasure] = useState<Measure>("TOTAL");
+  const [detailTab, setDetailTab] = useState("employee");
   const [pool, setPool] = useState<{ employees: Opt[]; categories: Opt[] }>({ employees: [], categories: [] });
   const initialised = useRef(false);
 
@@ -78,22 +81,25 @@ export default function Page() {
 
   return (
     <div className="space-y-3 p-4">
-      <div>
+      <div className="flex items-start justify-between gap-2">
+        <div>
         <h1 className="text-lg font-semibold">Expense Analytics</h1>
         {model && (
           <p className="text-[11px] text-muted-foreground">
             {model.filters.range.from} to {model.filters.range.to} · {model.filters.basis.toLowerCase()} date · {model.filters.source === "ALL" ? "all sources" : model.filters.source} · approved · PHP · generated {new Date(model.generatedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
           </p>
         )}
+        </div>
+        <ExportMenu query={applied} view={view === "summary" ? "summary" : detailTab} />
       </div>
       <FilterBar value={draft} onChange={setDraft} departments={departments} onApply={apply} loading={loading} />
       {model?.quality && (model.quality.unresolvedOwners > 0 || model.quality.badAmounts > 0) && (
         <p className="text-[11px] text-amber-700">Data quality: {model.quality.unresolvedOwners} liquidation owner(s) unresolved and {model.quality.badAmounts} unreadable amount(s) excluded.</p>
       )}
       {!model ? <PageLoader label="Loading report…" /> : view === "summary" ? (
-        <ExpenseSummary model={model} onSelectMeasure={(m) => { setMeasure(m); setView("detail"); }} onOpenDetail={() => { setMeasure("TOTAL"); setView("detail"); }} />
+        <ExpenseSummary model={model} onSelectMeasure={(m) => { setMeasure(m); setDetailTab(TAB_FOR[m]); setView("detail"); }} onOpenDetail={() => { setMeasure("TOTAL"); setDetailTab("employee"); setView("detail"); }} />
       ) : (
-        <ExpenseDetail key={measure} model={model} measure={measure} query={applied} onQuery={changeApplied} onBack={() => setView("summary")} employeeOptions={pool.employees} categoryOptions={pool.categories} />
+        <ExpenseDetail key={measure} model={model} measure={measure} query={applied} onQuery={changeApplied} onBack={() => setView("summary")} onTabChange={setDetailTab} employeeOptions={pool.employees} categoryOptions={pool.categories} />
       )}
     </div>
   );

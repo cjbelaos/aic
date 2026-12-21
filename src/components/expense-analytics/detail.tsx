@@ -75,10 +75,12 @@ function Grid({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
   );
 }
 
-export function ExpenseDetail({ model, measure, query, onQuery, onBack, employeeOptions, categoryOptions }: {
+export function ExpenseDetail({ model, measure, query, onQuery, onBack, employeeOptions, categoryOptions, onTabChange }: {
   model: ReportModel; measure: Measure; query: ExpenseQuery; onQuery: (q: ExpenseQuery) => void; onBack: () => void;
   /** Every option seen so far, so picking one never hides the others. */
   employeeOptions: { value: string; label: string }[]; categoryOptions: { value: string; label: string }[];
+  /** Lets the export menu's Current View follow the active tab. */
+  onTabChange?: (tab: string) => void;
 }) {
   const [group, setGroup] = useState<GroupBy>("EMPLOYEE");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -122,7 +124,7 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
         </div>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={(t) => { setTab(t); onTabChange?.(t); }}>
         <TabsList>
           <TabsTrigger value="employee">Employee</TabsTrigger><TabsTrigger value="fuel">Fuel</TabsTrigger>
           <TabsTrigger value="misc">Miscellaneous</TabsTrigger><TabsTrigger value="budget">Budget</TabsTrigger><TabsTrigger value="audit">Audit</TabsTrigger>
