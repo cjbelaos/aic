@@ -26,12 +26,18 @@ export function SharedView({ token }: { token: string }) {
   const [to, setTo] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [group, setGroup] = useState<GroupBy | null>(null);
+  const [periodError, setPeriodError] = useState(false);
   const base = `/api/shared-reports/${encodeURIComponent(token)}`;
 
   const load = useCallback(async (range?: { from: string; to: string }) => {
     const qs = range ? `?from=${range.from}&to=${range.to}` : "";
     const res = await fetch(`${base}/report${qs}`, { cache: "no-store", referrerPolicy: "no-referrer" });
-    if (!res.ok) { setState("unavailable"); return; }
+    if (!res.ok) {
+      // A failed period change keeps the report that is already on screen; only a failed first load means the link is unavailable.
+      if (range) setPeriodError(true); else setState("unavailable");
+      return;
+    }
+    setPeriodError(false);
     const body = (await res.json()) as Payload;
     setData(body);
     setFrom(body.model.filters.range.from);
@@ -48,8 +54,8 @@ export function SharedView({ token }: { token: string }) {
   const active = group ?? data?.settings.grouping ?? "EMPLOYEE";
   const nodes = useMemo(() => (model ? groupRows(model.receipts, active, model.filters.basis) : []), [model, active]);
 
-  if (state === "loading") return <div className="p-8 text-center text-[12px] text-muted-foreground">Loading report…</div>;
-  if (state === "unavailable" || !data || !model) return <div className="p-8 text-center text-[12px] text-muted-foreground">This link is unavailable.</div>;
+  if (state === "loading") return <div className="p-8 text-center text-[11px] text-muted-foreground">Loading report…</div>;
+  if (state === "unavailable" || !data || !model) return <div className="p-8 text-center text-[11px] text-muted-foreground">This link is unavailable.</div>;
   const s = data.settings;
 
   async function print() {
@@ -80,15 +86,16 @@ export function SharedView({ token }: { token: string }) {
       </div>
       {s.allowPeriodChange && data.mode !== "SNAPSHOT" && (
         <div className="flex flex-wrap items-end gap-2">
-          <Input type="date" className="h-8 w-40 text-[11px]" value={from} min={s.range.from} max={s.range.to} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" className="h-8 w-40 text-[11px]" value={to} min={s.range.from} max={s.range.to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="date" aria-label="Period from" className="h-8 w-40 text-[11px]" value={from} min={s.range.from} max={s.range.to} onChange={(e) => setFrom(e.target.value)} />
+          <Input type="date" aria-label="Period to" className="h-8 w-40 text-[11px]" value={to} min={s.range.from} max={s.range.to} onChange={(e) => setTo(e.target.value)} />
           <Button size="sm" onClick={() => void load({ from, to })}>Apply</Button>
+          {periodError && <span role="alert" className="text-[11px] text-destructive">Could not change the period. Showing the previous one.</span>}
         </div>
       )}
       <ExpenseSummary model={model} />
       <div className="flex flex-wrap items-center gap-2">
         {(["EMPLOYEE", "CATEGORY", "MONTH", "FTI"] as GroupBy[]).map((g) => (
-          <Button key={g} size="sm" variant={active === g ? "default" : "outline"} onClick={() => { setGroup(g); setOpen(new Set()); }}>{g.charAt(0) + g.slice(1).toLowerCase()}</Button>
+          <Button key={g} size="sm" variant={active === g ? "default" : "outline"} aria-pressed={active === g} onClick={() => { setGroup(g); setOpen(new Set()); }}>{g.charAt(0) + g.slice(1).toLowerCase()}</Button>
         ))}
         <Button size="sm" variant="outline" onClick={() => setOpen(new Set(collectKeys(nodes)))}>Expand all</Button>
         <Button size="sm" variant="outline" onClick={() => setOpen(new Set())}>Collapse all</Button>

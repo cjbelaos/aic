@@ -76,20 +76,20 @@ export function ShareDialog({ query, departments }: { query: ExpenseQuery; depar
         </DialogHeader>
         {url ? (
           <div className="space-y-2">
-            <p>Copy the link now. It is shown only once; regenerate it later if you lose it.</p>
+            <p>Copy the link now. It is shown only once. If you lose it, open Shared Reports and use Regenerate, which ends the old link.</p>
             <div className="flex gap-2">
-              <Input readOnly value={url} className="h-8 text-[11px]" onFocus={(e) => e.currentTarget.select()} />
+              <Input readOnly aria-label="Shared report link" value={url} className="h-8 text-[11px]" onFocus={(e) => e.currentTarget.select()} />
               <Button size="sm" onClick={() => { void navigator.clipboard.writeText(url); toast.success("Link copied."); }}><Copy className="mr-1 size-3.5" />Copy</Button>
             </div>
-            <Button size="sm" variant="outline" asChild><a href={url} target="_blank" rel="noreferrer noopener">Preview</a></Button>
+            <div className="flex gap-2"><Button size="sm" variant="outline" asChild><a href={url} target="_blank" rel="noreferrer noopener">Preview</a></Button><Button size="sm" onClick={() => reset(false)}>Done</Button></div>
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="space-y-1"><Label>Name</Label><Input className="h-8 text-[11px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. December After Sales" /></div>
+            <div className="space-y-1"><Label htmlFor="share-name">Name</Label><Input id="share-name" className="h-8 text-[11px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. December After Sales" /></div>
             <div className="space-y-1">
-              <Label>Type</Label>
+              <Label htmlFor="share-type">Type</Label>
               <Select value={mode} onValueChange={(v) => setMode(v as ShareMode)}>
-                <SelectTrigger className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="share-type" className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="SNAPSHOT">Snapshot</SelectItem><SelectItem value="LIVE">Live report</SelectItem><SelectItem value="EXECUTIVE">Executive dashboard</SelectItem></SelectContent>
               </Select>
               <p className="text-muted-foreground">{MODE_HELP[mode]}</p>
@@ -101,20 +101,20 @@ export function ShareDialog({ query, departments }: { query: ExpenseQuery; depar
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1"><Label>Permitted from</Label><Input type="date" className="h-8 text-[11px]" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} /></div>
-              <div className="space-y-1"><Label>Permitted to</Label><Input type="date" className="h-8 text-[11px]" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} /></div>
+              <div className="space-y-1"><Label htmlFor="share-from">Permitted from</Label><Input id="share-from" type="date" className="h-8 text-[11px]" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} /></div>
+              <div className="space-y-1"><Label htmlFor="share-to">Permitted to</Label><Input id="share-to" type="date" className="h-8 text-[11px]" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} /></div>
             </div>
             <p className="text-muted-foreground">Opens on {query.from} to {query.to} ({query.basis.toLowerCase()} date, {query.source === "ALL" ? "all sources" : query.source}).</p>
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1"><Label>Expiry</Label>
+              <div className="space-y-1"><Label htmlFor="share-expiry">Expiry</Label>
                 <Select value={expiry} onValueChange={(v) => setExpiry(v as "default" | "none")}>
-                  <SelectTrigger className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="share-expiry" className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="default">{mode === "EXECUTIVE" ? "30 days (renewable)" : "7 days"}</SelectItem><SelectItem value="none">No expiry</SelectItem></SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1"><Label>Default grouping</Label>
+              <div className="space-y-1"><Label htmlFor="share-grouping">Default grouping</Label>
                 <Select value={grouping} onValueChange={(v) => setGrouping(v as GroupBy)}>
-                  <SelectTrigger className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="share-grouping" className="h-8 text-[11px]"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="EMPLOYEE">Employee</SelectItem><SelectItem value="CATEGORY">Category</SelectItem><SelectItem value="MONTH">Month</SelectItem><SelectItem value="FTI">FTI</SelectItem></SelectContent>
                 </Select>
               </div>
