@@ -1,4 +1,3 @@
-import "server-only";
 import { getAllLiquidations, getAllReceiptItems } from "@/lib/liquidationSheets";
 import { getAllFTIRequests } from "@/lib/ftiSheets";
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
