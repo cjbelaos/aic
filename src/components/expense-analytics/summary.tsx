@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
-import { changeText, peso, type Measure } from "./query";
+import { changeText, displayDate, peso, type Measure } from "./query";
 
 const INK = "var(--primary)"; // one hue: magnitude only
 
@@ -69,7 +69,7 @@ export function ExpenseSummary({ model, onSelectMeasure, onOpenDetail }: {
       <p className="text-[11px] text-muted-foreground">
         Pending {peso(model.pending.totalCentavos)} · Rejected {peso(model.rejected.totalCentavos)} (not in approved totals)
         {model.excludedMissingDate > 0 && ` · ${model.excludedMissingDate} receipt(s) excluded, no date for this basis`}
-        {model.comparison.range && ` · Compared with ${model.comparison.range.from} to ${model.comparison.range.to}`}
+        {model.comparison.range && ` · Compared with ${displayDate(model.comparison.range.from)} to ${displayDate(model.comparison.range.to)}`}
       </p>
       <div className="grid gap-3 lg:grid-cols-3">
         <Card className="lg:col-span-2">

@@ -1,12 +1,12 @@
 "use client";
 
 import { SlidersHorizontal } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { DatePickerInput } from "@/components/ui/date-picker";
 import { Button } from "@/components/ui/button";
 import { FilterMultiSelect } from "@/components/ui/filter-multi-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { defaultQuery, type ExpenseQuery } from "./query";
+import { DATE_DISPLAY_FORMAT, defaultQuery, type ExpenseQuery } from "./query";
 
 /** A wrapping label, so the caption names its control for assistive tech and widens the click target. */
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -50,8 +50,8 @@ export function FilterBar({ value, onChange, departments, loading }: {
             options={departments.map((d) => ({ value: String(d.departmentId), label: d.departmentName }))} onChange={(v) => set("departments", v)} />
         </Field>
       )}
-      <Field label="From"><Input type="date" className="h-8 text-[11px]" value={value.from} onChange={(e) => set("from", e.target.value)} /></Field>
-      <Field label="To"><Input type="date" className="h-8 text-[11px]" value={value.to} onChange={(e) => set("to", e.target.value)} /></Field>
+      <Field label="From"><DatePickerInput displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={value.from} onChange={(v) => set("from", v)} /></Field>
+      <Field label="To"><DatePickerInput displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={value.to} onChange={(v) => set("to", v)} /></Field>
       <Popover>
         <PopoverTrigger asChild>
           <Button size="sm" variant="outline"><SlidersHorizontal className="mr-1 size-3.5" />More filters{more > 0 ? ` (${more})` : ""}</Button>
@@ -67,8 +67,8 @@ export function FilterBar({ value, onChange, departments, loading }: {
             <Pick value={value.comparison} onChange={(v) => set("comparison", v)} options={[["PREVIOUS_PERIOD", "Previous period"], ["PREVIOUS_YEAR", "Previous year"], ["CUSTOM", "Custom dates"], ["NONE", "None"]]} />
           </Field>
           {value.comparison === "CUSTOM" && <>
-            <Field label="Compare from"><Input type="date" className="h-8 text-[11px]" value={value.compareFrom} onChange={(e) => set("compareFrom", e.target.value)} /></Field>
-            <Field label="Compare to"><Input type="date" className="h-8 text-[11px]" value={value.compareTo} onChange={(e) => set("compareTo", e.target.value)} /></Field>
+            <Field label="Compare from"><DatePickerInput displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={value.compareFrom} onChange={(v) => set("compareFrom", v)} /></Field>
+            <Field label="Compare to"><DatePickerInput displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={value.compareTo} onChange={(v) => set("compareTo", v)} /></Field>
           </>}
         </PopoverContent>
       </Popover>

@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { FilterMultiSelect } from "@/components/ui/filter-multi-select";
+import { DatePickerInput } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ShareMode, ShareSettings } from "@/lib/expenseAnalytics/sharing/core";
 import type { GroupBy } from "@/lib/expenseAnalytics/types";
-import type { ExpenseQuery } from "./query";
+import { DATE_DISPLAY_FORMAT, displayDate, type ExpenseQuery } from "./query";
 
 type Dept = { departmentId: number; departmentName: string };
 const MODE_HELP: Record<ShareMode, string> = {
@@ -101,10 +102,10 @@ export function ShareDialog({ query, departments }: { query: ExpenseQuery; depar
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1"><Label htmlFor="share-from">Permitted from</Label><Input id="share-from" type="date" className="h-8 text-[11px]" value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} /></div>
-              <div className="space-y-1"><Label htmlFor="share-to">Permitted to</Label><Input id="share-to" type="date" className="h-8 text-[11px]" value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} /></div>
+              <div className="space-y-1"><Label htmlFor="share-from">Permitted from</Label><DatePickerInput id="share-from" displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={range.from} onChange={(v) => setRange((r) => ({ ...r, from: v }))} /></div>
+              <div className="space-y-1"><Label htmlFor="share-to">Permitted to</Label><DatePickerInput id="share-to" displayFormat={DATE_DISPLAY_FORMAT} className="h-8 text-[11px]" value={range.to} onChange={(v) => setRange((r) => ({ ...r, to: v }))} /></div>
             </div>
-            <p className="text-muted-foreground">Opens on {query.from} to {query.to} ({query.basis.toLowerCase()} date, {query.source === "ALL" ? "all sources" : query.source}).</p>
+            <p className="text-muted-foreground">Opens on {displayDate(query.from)} to {displayDate(query.to)} ({query.basis.toLowerCase()} date, {query.source === "ALL" ? "all sources" : query.source}).</p>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1"><Label htmlFor="share-expiry">Expiry</Label>
                 <Select value={expiry} onValueChange={(v) => setExpiry(v as "default" | "none")}>

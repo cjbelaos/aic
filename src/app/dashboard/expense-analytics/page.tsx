@@ -9,7 +9,7 @@ import { ExpenseSummary } from "@/components/expense-analytics/summary";
 import { ShareDialog } from "@/components/expense-analytics/share-dialog";
 import { ExportMenu } from "@/components/expense-analytics/export-menu";
 import { ExpenseDetail } from "@/components/expense-analytics/detail";
-import { defaultQuery, toSearchParams, type ExpenseQuery, type Measure } from "@/components/expense-analytics/query";
+import { defaultQuery, displayDate, displayTimestamp, toSearchParams, type ExpenseQuery, type Measure } from "@/components/expense-analytics/query";
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
 
 type Dept = { departmentId: number; departmentName: string };
@@ -97,7 +97,7 @@ export default function Page() {
         <h1 className="sr-only">Expense Analytics</h1>
         {model && (
           <p className="text-[11px] text-muted-foreground">
-            {deptNames && `${deptNames} · `}{model.filters.range.from} to {model.filters.range.to} · {model.filters.basis.toLowerCase()} date · {model.filters.source === "ALL" ? "all sources" : model.filters.source} · approved · PHP · generated {new Date(model.generatedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
+            {deptNames && `${deptNames} · `}{displayDate(model.filters.range.from)} to {displayDate(model.filters.range.to)} · {model.filters.basis.toLowerCase()} date · {model.filters.source === "ALL" ? "all sources" : model.filters.source} · approved · PHP · generated {displayTimestamp(model.generatedAt)}
           </p>
         )}
         </div>

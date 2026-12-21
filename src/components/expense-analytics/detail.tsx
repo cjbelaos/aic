@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { groupRows } from "@/lib/expenseAnalytics/model";
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
 import type { GroupBy, GroupNode, ReceiptRow } from "@/lib/expenseAnalytics/types";
-import { peso, type ExpenseQuery, type Measure } from "./query";
+import { displayDate, peso, type ExpenseQuery, type Measure } from "./query";
 
 const TAB_FOR: Record<Measure, string> = { TOTAL: "employee", GAS: "fuel", TOLL: "employee", MISC: "misc", BUDGET: "budget" };
 const BUCKET_FOR: Partial<Record<Measure, ReceiptRow["bucket"]>> = { GAS: "GAS", TOLL: "TOLL", MISC: "MISC" };
@@ -55,7 +55,7 @@ export function Tree({ nodes, open, toggle, prefix = "", depth = 0, receiptHref 
         {isOpen && n.receipts?.map((r) => (
           <TableRow key={`${key}/${r.receiptItemId}`} className="bg-muted/30">
             <TableCell style={{ paddingLeft: 8 + (depth + 1) * 16 }} className="text-[11px]">
-              {r.date} · {r.description || "—"} · {r.categoryLabel}
+              {displayDate(r.date)} · {r.description || "—"} · {r.categoryLabel}
               {r.references.length > 0 && <span className="text-muted-foreground"> · {r.references.join(", ")}</span>}
               {receiptHref(r) && <> · <a className="text-primary underline" href={receiptHref(r)!} target="_blank" rel="noreferrer">Receipt</a></>}
             </TableCell>
@@ -189,7 +189,7 @@ export function ExpenseDetail({ model, measure, query, onQuery, onBack, employee
 
         <TabsContent value="budget" className="space-y-3">
           <p className="text-[11px] text-muted-foreground">
-            Whole liquidations approved {model.filters.range.from} to {model.filters.range.to}. Department, employee and source filters apply; category and search do not. Requested funds are not proof of cash disbursement.
+            Whole liquidations approved {displayDate(model.filters.range.from)} to {displayDate(model.filters.range.to)}. Department, employee and source filters apply; category and search do not. Requested funds are not proof of cash disbursement.
           </p>
           <Grid head={["Request", "Kind", "Requested", "Actual", "Overrun"]}
             rows={model.budget.lines.map((l) => [l.key, l.kind, l.requestedCentavos === null ? "Unavailable" : peso(l.requestedCentavos), peso(l.actualCentavos), peso(l.overrunCentavos)])} />

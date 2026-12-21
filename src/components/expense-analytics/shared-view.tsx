@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DatePickerInput } from "@/components/ui/date-picker";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { groupRows } from "@/lib/expenseAnalytics/model";
 import type { ReportModel } from "@/lib/expenseAnalytics/report";
 import type { GroupBy } from "@/lib/expenseAnalytics/types";
 import { collectKeys, Tree } from "./detail";
-import { peso } from "./query";
+import { DATE_DISPLAY_FORMAT, displayDate, displayTimestamp, peso } from "./query";
 import { ExpenseSummary } from "./summary";
 
 interface Payload {
@@ -75,7 +75,7 @@ export function SharedView({ token }: { token: string }) {
         <div>
           <h1 className="text-lg font-semibold">{data.name}</h1>
           <p className="text-[11px] text-muted-foreground">
-            {model.filters.range.from} to {model.filters.range.to} · approved · PHP · {data.mode === "SNAPSHOT" ? "snapshot taken" : "generated"} {new Date(model.generatedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
+            {displayDate(model.filters.range.from)} to {displayDate(model.filters.range.to)} · approved · PHP · {data.mode === "SNAPSHOT" ? "snapshot taken" : "generated"} {displayTimestamp(model.generatedAt)}
           </p>
         </div>
         <div className="flex gap-2">
@@ -86,8 +86,8 @@ export function SharedView({ token }: { token: string }) {
       </div>
       {s.allowPeriodChange && data.mode !== "SNAPSHOT" && (
         <div className="flex flex-wrap items-end gap-2">
-          <Input type="date" aria-label="Period from" className="h-8 w-40 text-[11px]" value={from} min={s.range.from} max={s.range.to} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" aria-label="Period to" className="h-8 w-40 text-[11px]" value={to} min={s.range.from} max={s.range.to} onChange={(e) => setTo(e.target.value)} />
+          <DatePickerInput aria-label="Period from" displayFormat={DATE_DISPLAY_FORMAT} className="h-8 w-40 text-[11px]" value={from} min={s.range.from} max={s.range.to} onChange={setFrom} />
+          <DatePickerInput aria-label="Period to" displayFormat={DATE_DISPLAY_FORMAT} className="h-8 w-40 text-[11px]" value={to} min={s.range.from} max={s.range.to} onChange={setTo} />
           <Button size="sm" onClick={() => void load({ from, to })}>Apply</Button>
           {periodError && <span role="alert" className="text-[11px] text-destructive">Could not change the period. Showing the previous one.</span>}
         </div>
