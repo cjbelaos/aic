@@ -6,7 +6,7 @@ const cache = {};
 function load(file, mocks = {}) {
   const mod = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.React },
   }).outputText;
   new Function('require', 'module', 'exports', code)(id => id in mocks ? mocks[id] : require(id), mod, mod.exports);
   return mod.exports;
@@ -17,7 +17,7 @@ const aliases = new Proxy({}, {
   has: (_, id) => typeof id === 'string' && (id.startsWith(PREFIX) || id === '@/lib/liquidation-returns'),
   get: (_, id) => id === '@/lib/liquidation-returns' ? (cache.ret ??= load('src/lib/liquidation-returns.ts')) : mod(id.slice(PREFIX.length)),
 });
-const mod = (name) => cache[name] ??= load(D + name + '.ts', aliases);
+const mod = (name) => cache[name] ??= load(D + name + (fs.existsSync(D + name + '.tsx') ? '.tsx' : '.ts'), aliases);
 const money = () => mod('money');
 const classify = () => mod('classify');
 const periods = () => mod('periods');
@@ -274,9 +274,273 @@ function testReview() {
   assert.equal(m.groupRows(approval, 'MONTH').length, 2); // default stays receipt date
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview]];
+function reportFor(f, scope = 'ALL') {
+  return mod('report').buildReport({ input: fx(), filters: filt(f), scope, today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: true, now: new Date('2026-12-21T01:00:00Z') });
+}
+function testExportTables() {
+  const x = mod('exportTables');
+  const ids = x.SECTIONS.map((s) => s.id);
+  const model = reportFor({ basis: 'APPROVAL' });
+  const tables = x.buildExportTables(model, ids);
+  assert.deepEqual(tables.map((t) => t.sheet), ['Executive Summary', 'Employee Breakdown', 'Gas Expenses', 'Toll Expenses', 'Miscellaneous Matrix', 'Monthly Trends', 'Period Comparison', 'Budget vs Actual', 'Cash Returns', 'Audit Exceptions', 'FTI Breakdown', 'Detailed Transactions']);
+  const by = Object.fromEntries(tables.map((t) => [t.id, t]));
+  const total = model.summary.totalCentavos;
+  assert.equal(total, 130000);
+  assert.equal(by.TRANSACTIONS.totals[5], total);
+  assert.equal(by.EMPLOYEE.totals[2], total);
+  assert.equal(by.FTI.totals[2], total);
+  assert.equal(by.TRENDS.totals[2], total);
+  assert.equal(by.GAS.totals[2] + by.TOLL.totals[2] + by.MISC_MATRIX.totals.at(-1), total);
+  assert.equal(by.EXECUTIVE_SUMMARY.rows[0][1], total);
+  assert.ok(by.EXECUTIVE_SUMMARY.notes.some((n) => n.startsWith('Insight:')));
+  assert.ok(by.EXECUTIVE_SUMMARY.notes.some((n) => n.includes('Generated: 2026-12-21T01:00:00.000Z')));
+  assert.ok(by.BUDGET.notes[0].includes('whole liquidations by approval date') || by.BUDGET.notes[0].includes('Whole liquidations by approval date'));
+  assert.equal(by.COMPARISON.rows[0][4], null); // zero baseline: no percentage
+  assert.ok(!by.TRANSACTIONS.columns.some((c) => c.header === 'Receipt link'));
+  const linked = x.buildExportTables(model, ['TRANSACTIONS'], { receiptLinks: true })[0];
+  assert.ok(linked.columns.some((c) => c.header === 'Receipt link'));
+  assert.equal(linked.rows[0].length, linked.columns.length);
+  // empty selection: headers, zero totals, no NaN
+  const empty = reportFor({ range: { from: '2020-01-01', to: '2020-01-31' } });
+  const et = x.buildExportTables(empty, ids);
+  assert.equal(et.length, 12);
+  assert.equal(JSON.stringify(et).includes('NaN'), false);
+  assert.equal(et.find((t) => t.id === 'TRANSACTIONS').totals[5], 0);
+  // section subset keeps spec order
+  assert.deepEqual(x.buildExportTables(model, ['TRANSACTIONS', 'GAS']).map((t) => t.id), ['GAS', 'TRANSACTIONS']);
+}
+
+async function testXlsx() {
+  const ExcelJS = require('exceljs');
+  const x = mod('exportXlsx'), tb = mod('exportTables');
+  for (const lead of ['=', '+', '-', '@']) assert.equal(x.safeText(`${lead}HYPERLINK(1)`), `'${lead}HYPERLINK(1)`);
+  assert.equal(x.safeText('Ana'), 'Ana');
+  const input = fx();
+  input.receipts.push(rc({ receiptItemId: 'r10', liquidationId: 'L2', description: '=1+1', amount: 10, date: '2026-12-04' }));
+  const model = mod('report').buildReport({ input, filters: filt({ basis: 'APPROVAL' }), scope: 'ALL', today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: false, now: new Date('2026-12-21T01:00:00Z') });
+  const tables = tb.buildExportTables(model, tb.SECTIONS.map((s) => s.id));
+  const buf = await x.renderXlsx(tables, { title: 'Expense Analytics', generatedAt: model.generatedAt, filterLines: tb.effectiveFilterLines(model) });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), tb.SECTIONS.map((s) => s.sheet));
+  const tx = wb.getWorksheet('Detailed Transactions');
+  assert.ok(tx.views[0].ySplit >= 1 && tx.views[0].state === 'frozen');
+  const text = (ws) => { const out = []; ws.eachRow((r) => r.eachCell((c) => out.push(c.value))); return out; };
+  for (const ws of wb.worksheets) assert.ok(text(ws).some((v) => String(v).includes('Generated: 2026-12-21T01:00:00.000Z')), ws.name);
+  // peso cells are numbers; the formula-looking description is inert text
+  const cells = [];
+  tx.eachRow((r) => r.eachCell((c) => cells.push(c)));
+  const desc = cells.find((c) => typeof c.value === 'string' && c.value.includes('=1+1'));
+  assert.equal(desc.value, "'=1+1");
+  assert.equal(typeof desc.value, 'string');
+  const amounts = cells.filter((c) => c.numFmt && c.numFmt.includes('#,##0.00'));
+  assert.ok(amounts.length > 0 && amounts.every((c) => typeof c.value === 'number'));
+  assert.ok(amounts.some((c) => c.value === 10)); // 1000 centavos stored as 10, numerically
+}
+
+async function testPdf() {
+  const tb = mod('exportTables');
+  const model = reportFor({ basis: 'APPROVAL' });
+  const ids = tb.SECTIONS.map((s) => s.id);
+  const meta = { title: 'Expense Analytics', generatedAt: model.generatedAt, filterLines: tb.effectiveFilterLines(model), trend: model.groups.MONTH.map((n) => ({ label: n.label, centavos: n.centavos })) };
+  const pdf = await mod('exportPdf').renderPdf(tb.buildExportTables(model, ids), meta);
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+  assert.ok(pdf.length > 2048);
+  // empty data and a long table (page breaks, repeated header) do not throw
+  const empty = reportFor({ range: { from: '2020-01-01', to: '2020-01-31' } });
+  await mod('exportPdf').renderPdf(tb.buildExportTables(empty, ids), meta);
+  const big = reportFor({ basis: 'APPROVAL' });
+  big.receipts = Array.from({ length: 200 }, (_, i) => ({ ...big.receipts[0], receiptItemId: 'b' + i, description: 'Row ' + i }));
+  const long = await mod('exportPdf').renderPdf(tb.buildExportTables(big, ['TRANSACTIONS']), meta);
+  assert.ok(long.length > pdf.length / 4);
+}
+
+function testRequests() {
+  const { parseReportParams: parse } = mod('requestParams'), { resolveSelection: pick } = mod('exportSelection');
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(parse(q('from=2026-12-31&to=2026-12-01'), '2026-12-21').ok, false);
+  assert.equal(parse(q('basis=NOPE'), '2026-12-21').ok, false);
+  assert.equal(parse(q('comparison=CUSTOM'), '2026-12-21').ok, false);
+  assert.equal(parse(q('departments=1,x'), '2026-12-21').ok, false);
+  const d = parse(q(''), '2026-12-21');
+  assert.deepEqual([d.ok, d.filters.range.from, d.filters.basis, d.comparison], [true, '2026-12-01', 'RECEIPT', 'PREVIOUS_PERIOD']);
+  assert.equal(pick('complete', '', []).length, 12);
+  assert.equal(pick('custom', '', ['GAS', 'NOPE']), null);
+  assert.equal(pick('custom', '', []), null);
+  assert.equal(pick('bogus', '', []), null);
+  assert.deepEqual(pick('custom', '', ['TRANSACTIONS', 'GAS']), ['GAS', 'TRANSACTIONS']);
+  assert.deepEqual(pick('current', 'budget', []), ['BUDGET', 'RETURNS']);
+  assert.deepEqual(pick('current', 'summary', []), ['EXECUTIVE_SUMMARY', 'TRENDS', 'COMPARISON']);
+}
+
+const SHARE = () => ({
+  departmentIds: [1], range: { from: '2026-12-01', to: '2026-12-31' }, defaultRange: { from: '2026-12-01', to: '2026-12-31' },
+  basis: 'RECEIPT', source: 'ALL', comparison: 'NONE', allowPeriodChange: false, grouping: 'EMPLOYEE',
+  employeeDetail: true, descriptions: true, receipts: false, receiptLinks: false, excel: true, pdf: true, print: true,
+});
+function testShareCore() {
+  const c = mod('sharing/core');
+  const t1 = c.generateToken(), t2 = c.generateToken();
+  assert.match(t1, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(t1, t2);
+  assert.match(c.digestToken(t1), /^[0-9a-f]{64}$/);
+  assert.notEqual(c.digestToken(t1), c.digestToken(t2));
+  const now = new Date('2026-12-21T00:00:00Z');
+  assert.equal(c.defaultExpiry('SNAPSHOT', now).toISOString(), '2026-12-28T00:00:00.000Z');
+  assert.equal(c.defaultExpiry('LIVE', now).toISOString(), '2026-12-28T00:00:00.000Z');
+  assert.equal(c.defaultExpiry('EXECUTIVE', now).toISOString(), '2027-01-20T00:00:00.000Z');
+  const masked = c.maskInput(fx(), { ...SHARE(), employeeDetail: false, descriptions: false });
+  assert.deepEqual(masked.users.map((u) => u.fullName), ['Employee 1', 'Employee 2']);
+  assert.ok(masked.users.every((u) => !['u1', 'u2'].includes(u.userId)));
+  assert.ok(masked.liquidations.every((l) => !['u1', 'u2'].includes(l.userId)));
+  assert.ok(masked.receipts.every((r) => r.description === ''));
+  assert.equal(c.maskInput(fx(), SHARE()).users[0].fullName, 'Ana');
+  const model = reportFor({});
+  model.quality = { unresolvedOwners: 1, badAmounts: 1 };
+  const clean = c.sanitizeModel(model, SHARE());
+  assert.equal(clean.quality, undefined);
+  assert.ok(clean.receipts.every((r) => r.imageUrl === '[hidden]'));
+  assert.ok(c.sanitizeModel(model, { ...SHARE(), receiptLinks: true }).receipts.every((r) => r.imageUrl === '[hidden]')); // raw Drive URLs never leave
+  const s = SHARE();
+  assert.equal(c.checkRequestedScope(s, { departmentIds: [2] }), false);
+  assert.equal(c.checkRequestedScope(s, { range: { from: '2026-11-30', to: '2026-12-05' } }), false);
+  assert.equal(c.checkRequestedScope(s, { range: { from: '2026-12-05', to: '2026-12-01' } }), false);
+  assert.equal(c.checkRequestedScope(s, { departmentIds: [1], range: { from: '2026-12-05', to: '2026-12-10' } }), true);
+}
+
+function memRepo() {
+  const rows = [];
+  return {
+    rows,
+    insert: async (r) => { rows.push(structuredClone(r)); },
+    byDigest: async (d) => rows.find((r) => r.tokenDigest === d) ?? null,
+    byId: async (id) => rows.find((r) => r.id === id) ?? null,
+    list: async (c) => rows.filter((r) => c === 'ALL' || r.creatorId === c),
+    update: async (id, patch) => Object.assign(rows.find((r) => r.id === id), patch),
+    recordView: async (id, at) => { const r = rows.find((x) => x.id === id); r.viewCount++; r.firstViewedAt ??= at; r.lastViewedAt = at; },
+  };
+}
+async function testShareService() {
+  const sv = mod('sharing/service');
+  let current = fx(), scope = { departmentIds: [1] }, clock = new Date('2026-12-21T00:00:00Z'), n = 0;
+  const repo = memRepo();
+  const deps = { repo, now: () => clock, creatorScope: async () => scope, loadInput: async () => structuredClone(current), today: () => '2026-12-21', newId: () => 'id' + ++n };
+  const creator = { userId: 'u1', scope: { departmentIds: [1] } };
+  const mk = (mode, extra = {}) => sv.createShare(deps, creator, { name: 'Dec', mode, settings: { ...SHARE(), ...extra } });
+
+  const live = await mk('LIVE');
+  assert.equal(JSON.stringify(repo.rows).includes(live.token), false); // only the digest is stored
+  let r = await sv.resolveShare(deps, live.token);
+  assert.equal(r.ok, true);
+  assert.equal(r.model.summary.totalCentavos, 50000);
+  assert.equal(repo.rows[0].viewCount, 1);
+  assert.deepEqual(await sv.resolveShare(deps, 'x'.repeat(43)), { ok: false });
+  assert.deepEqual(await sv.resolveShare(deps, ''), { ok: false });
+
+  // a Manager cannot create for a department outside their scope
+  await assert.rejects(() => sv.createShare(deps, creator, { name: 'x', mode: 'LIVE', settings: { ...SHARE(), departmentIds: [1, 2] } }), /scope/);
+
+  // snapshot stays fixed, live changes
+  const snap = await mk('SNAPSHOT');
+  current.receipts.push(rc({ receiptItemId: 'r11', liquidationId: 'L2', amount: 100, date: '2026-12-03' }));
+  assert.equal((await sv.resolveShare(deps, snap.token)).model.summary.totalCentavos, 50000);
+  assert.equal((await sv.resolveShare(deps, live.token)).model.summary.totalCentavos, 60000);
+  current = fx();
+
+  // scope: refused, not clamped
+  const exec = await mk('EXECUTIVE', { allowPeriodChange: true });
+  assert.equal((await sv.resolveShare(deps, live.token, { departmentIds: [1] })).ok, false); // LIVE cannot pick departments
+  assert.equal((await sv.resolveShare(deps, live.token, { range: { from: '2026-12-01', to: '2026-12-05' } })).ok, false); // period change not allowed
+  assert.equal((await sv.resolveShare(deps, exec.token, { departmentIds: [2] })).ok, false);
+  assert.equal((await sv.resolveShare(deps, exec.token, { range: { from: '2026-11-01', to: '2026-12-05' } })).ok, false);
+  const ok = await sv.resolveShare(deps, exec.token, { departmentIds: [1], range: { from: '2026-12-01', to: '2026-12-02' } });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.model.summary.totalCentavos, 50000); // Dec 1-2 receipts: 200 + 300 pesos
+
+  // a department added later never appears; widening the creator's scope does not widen the link
+  scope = 'ALL';
+  const widened = await sv.resolveShare(deps, live.token);
+  assert.equal(widened.ok, true);
+  assert.deepEqual(widened.model.filters.departmentIds, [1]);
+  scope = { departmentIds: [1] };
+
+  // creator loses access: fails closed
+  scope = null;
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false);
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, false);
+  scope = { departmentIds: [1] };
+  scope = { departmentIds: [2] };
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false); // frozen departments no longer overlap
+  scope = { departmentIds: [1] };
+
+  // expiry, revoke, regenerate
+  const short = await sv.createShare(deps, creator, { name: 's', mode: 'LIVE', settings: SHARE() });
+  clock = new Date('2026-12-29T00:00:00Z'); // past the 7-day default
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, false);
+  const forever = await sv.createShare(deps, creator, { name: 'f', mode: 'LIVE', settings: SHARE(), expiresAt: 'NONE' });
+  assert.equal(forever.record.expiresAt, null);
+  assert.equal((await sv.resolveShare(deps, forever.token)).ok, true);
+  await sv.extendShare(deps, short.record.id, creator, '2027-01-30T00:00:00Z');
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, true);
+  const next = await sv.regenerateShare(deps, short.record.id, creator);
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, false);
+  assert.equal((await sv.resolveShare(deps, next.token)).ok, true);
+  await sv.revokeShare(deps, short.record.id, creator);
+  assert.equal((await sv.resolveShare(deps, next.token)).ok, false);
+  await assert.rejects(() => sv.regenerateShare(deps, short.record.id, creator), /revoked/);
+
+  // only the creator (or an all-access user) can manage a link
+  await assert.rejects(() => sv.revokeShare(deps, live.record.id, { userId: 'u2', scope: { departmentIds: [2] } }), /not found/);
+  await sv.revokeShare(deps, live.record.id, { userId: 'boss', scope: 'ALL' });
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false);
+
+  // masking reaches the model: no real names or ids
+  const masked = await sv.createShare(deps, creator, { name: 'm', mode: 'SNAPSHOT', settings: { ...SHARE(), employeeDetail: false, descriptions: false } });
+  const json = JSON.stringify(masked.record.snapshot);
+  assert.equal(/Ana|Ben|"u1"|"u2"/.test(json), false);
+}
+
+function testDriveId() {
+  const { driveFileId } = load(D + 'sharing/http.ts', { 'next/server': { NextResponse: {} } });
+  assert.equal(driveFileId('https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=drivesdk'), '1AbCdEfGhIjKlMn');
+  assert.equal(driveFileId('https://drive.google.com/open?id=1AbCdEfGhIjKlMn'), '1AbCdEfGhIjKlMn');
+  assert.equal(driveFileId('https://example.com/x.png'), null);
+  assert.equal(driveFileId(''), null);
+}
+
+async function testReviewFixesC() {
+  const c = mod('sharing/core'), sv = mod('sharing/service');
+  // settings are whitelisted and type-checked
+  const ok = c.parseShareSettings({ ...SHARE(), extra: 'x' });
+  assert.ok(ok && !('extra' in ok));
+  assert.equal(c.parseShareSettings({ ...SHARE(), receiptLinks: 'false' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), departmentIds: '5' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), departmentIds: [] }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), range: { from: 'x', to: '2026-12-31' } }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), basis: 'NOPE' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), comparison: 'CUSTOM' }), null);
+  assert.equal(c.parseShareSettings(null), null);
+  // a snapshot fails closed when the creator loses one of its departments
+  let scope = 'ALL';
+  const repo = memRepo(), clock = new Date('2026-12-21T00:00:00Z');
+  const deps = { repo, now: () => clock, creatorScope: async () => scope, loadInput: async () => fx(), today: () => '2026-12-21', newId: () => 'id1' };
+  const snap = await sv.createShare(deps, { userId: 'boss', scope: 'ALL' }, { name: 's', mode: 'SNAPSHOT', settings: { ...SHARE(), departmentIds: [1, 2] } });
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, true);
+  scope = { departmentIds: [1] };
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, false);
+  // comparison never reaches before the permitted range
+  scope = 'ALL';
+  const live = await sv.createShare(deps, { userId: 'boss', scope: 'ALL' }, { name: 'l', mode: 'LIVE', settings: { ...SHARE(), comparison: 'PREVIOUS_PERIOD' } });
+  const model = (await sv.resolveShare(deps, live.token)).model;
+  assert.equal(model.previous, null);
+  assert.equal(model.comparison.mode, 'NONE');
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService], ['drive id', testDriveId], ['review fixes C', testReviewFixesC]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
-  for (const [name, fn] of sections) { fn(); console.log('ok', name); }
-  console.log('expense-analytics: all passed');
+  (async () => {
+    for (const [name, fn] of sections) { await fn(); console.log('ok', name); }
+    console.log('expense-analytics: all passed');
+  })().catch((e) => { console.error(e); process.exit(1); });
 }

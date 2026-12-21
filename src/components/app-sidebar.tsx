@@ -24,6 +24,7 @@ import {
   BarChart3,
   ShieldCheck,
   Receipt,
+  Share2,
   CalendarCheck,
   Truck,
   Car,
@@ -267,6 +268,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
     ] },
     ...(canSeeExpenseAnalytics ? [{ label: "Reports", items: [
         { href: "/dashboard/expense-analytics", label: "Expense Analytics", icon: BarChart3 },
+        { href: "/dashboard/shared-reports", label: "Shared Reports", icon: Share2 },
     ] }] : []),
     { label: "Inventory", items: [
         { href: "/dashboard/inventory", label: "Stock on Hand", icon: Warehouse },
