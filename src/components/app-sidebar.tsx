@@ -174,6 +174,7 @@ export function AppSidebar() {
   const [canSeeTechnicianEarnings, setCanSeeTechnicianEarnings] =
     useState(false);
   const [canSeeMonthlySummary, setCanSeeMonthlySummary] = useState(false);
+  const [canSeeExpenseAnalytics, setCanSeeExpenseAnalytics] = useState(false);
   const [canManageFuelPrice, setCanManageFuelPrice] = useState(false);
   const canSeeTravel = departmentId === 1 || superAdmin;
   const isAdmin = roleId === 1 || superAdmin;
@@ -244,12 +245,29 @@ export function AppSidebar() {
   }, [viewOnly]);
 
 
+  useEffect(() => {
+    if (viewOnly) return;
+    let mounted = true;
+    void fetch("/api/reports/expense-analytics/access")
+      .then(async (response) => (response.ok ? ((await response.json()) as ReportAccessResponse).canAccess === true : false))
+      .catch(() => false)
+      .then((canAccess) => {
+        if (mounted) setCanSeeExpenseAnalytics(canAccess);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [viewOnly]);
+
 const sections: { label: string; items: NavigationItem[] }[] = [
     { label: "Main", items: [
         { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
         ...(canSeeTechnicianEarnings ? [{ href: "/dashboard/technician-earnings", label: "Technician Earnings", icon: BarChart3 }] : []),
         ...(canSeeMonthlySummary ? [{ href: "/dashboard/monthly-summary", label: "Monthly Summary", icon: TrendingUp }] : []),
     ] },
+    ...(canSeeExpenseAnalytics ? [{ label: "Reports", items: [
+        { href: "/dashboard/expense-analytics", label: "Expense Analytics", icon: BarChart3 },
+    ] }] : []),
     { label: "Inventory", items: [
         { href: "/dashboard/inventory", label: "Stock on Hand", icon: Warehouse },
         { href: "/dashboard/stock-transfers", label: "Stock Transfers", icon: ArrowLeftRight },

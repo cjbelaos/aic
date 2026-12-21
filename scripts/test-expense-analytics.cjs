@@ -1,0 +1,282 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Isolated TypeScript test harness. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const cache = {};
+function load(file, mocks = {}) {
+  const mod = { exports: {} };
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText;
+  new Function('require', 'module', 'exports', code)(id => id in mocks ? mocks[id] : require(id), mod, mod.exports);
+  return mod.exports;
+}
+const D = 'src/lib/expenseAnalytics/';
+const PREFIX = '@/lib/expenseAnalytics/';
+const aliases = new Proxy({}, {
+  has: (_, id) => typeof id === 'string' && (id.startsWith(PREFIX) || id === '@/lib/liquidation-returns'),
+  get: (_, id) => id === '@/lib/liquidation-returns' ? (cache.ret ??= load('src/lib/liquidation-returns.ts')) : mod(id.slice(PREFIX.length)),
+});
+const mod = (name) => cache[name] ??= load(D + name + '.ts', aliases);
+const money = () => mod('money');
+const classify = () => mod('classify');
+const periods = () => mod('periods');
+
+function testMoney() {
+  const { toCentavos, formatPeso } = money();
+  assert.equal(toCentavos(0.1 + 0.2), 30);
+  assert.equal(toCentavos('1,200.50'), 120050);
+  assert.equal(toCentavos(''), 0);
+  assert.equal(toCentavos(undefined), 0);
+  assert.equal(toCentavos('abc'), null);
+  assert.equal(toCentavos(-5), null);
+  assert.equal(formatPeso(120050), '₱1,200.50');
+  const { classifyReceipt } = classify();
+  const misc = new Map([['FUEL', 'Fuel'], ['RFID', 'Toll / RFID'], ['PARK', 'Parking'], ['GAS2', 'Gasoline Premium'], ['EZ', 'Easy Toll']]);
+  assert.equal(classifyReceipt('FUEL', misc).bucket, 'GAS');
+  assert.equal(classifyReceipt('RFID', misc).bucket, 'TOLL');
+  assert.deepEqual(classifyReceipt('PARK', misc), { bucket: 'MISC', miscCode: 'PARK', unclassified: false });
+  assert.deepEqual(classifyReceipt('ZZZ', misc), { bucket: 'MISC', miscCode: 'ZZZ', unclassified: true });
+  assert.equal(classifyReceipt('GAS2', misc).bucket, 'GAS');
+  assert.equal(classifyReceipt('EZ', misc).bucket, 'TOLL');
+}
+
+function testPeriods() {
+  const p = periods();
+  assert.equal(p.toManilaDate('2026-12-05'), '2026-12-05');
+  assert.equal(p.toManilaDate('2026-12-05 17:00:00'), '2026-12-06');
+  assert.equal(p.toManilaDate('2026-12-05T17:00:00Z'), '2026-12-06');
+  assert.equal(p.toManilaDate(''), null);
+  assert.equal(p.toManilaDate('garbage'), null);
+  assert.deepEqual(p.resolvePreset('THIS_MONTH', '2026-12-21'), { from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(p.resolvePreset('LAST_MONTH', '2026-12-21'), { from: '2026-11-01', to: '2026-11-30' });
+  const dec = { from: '2026-12-01', to: '2026-12-31' };
+  assert.deepEqual(p.comparisonRange(dec, 'PREVIOUS_PERIOD', '2026-12-21'), { from: '2026-11-01', to: '2026-11-21' });
+  assert.deepEqual(p.comparisonRange({ from: '2026-11-01', to: '2026-11-30' }, 'PREVIOUS_PERIOD', '2026-12-21'), { from: '2026-10-01', to: '2026-10-31' });
+  assert.deepEqual(p.comparisonRange(dec, 'PREVIOUS_YEAR', '2026-12-21'), { from: '2025-12-01', to: '2025-12-21' });
+  assert.deepEqual(p.comparisonRange({ from: '2025-12-01', to: '2025-12-31' }, 'PREVIOUS_YEAR', '2026-12-21'), { from: '2024-12-01', to: '2024-12-31' });
+  assert.equal(p.comparisonRange(dec, 'NONE', '2026-12-21'), null);
+  const c = { from: '2026-01-01', to: '2026-01-31' };
+  assert.deepEqual(p.comparisonRange(dec, 'CUSTOM', '2026-12-21', c), c);
+}
+
+
+const liq = (o) => ({ liquidationId: 'L1', controlNo: '', userId: 'u1', totalAmount: 0, status: 'APPROVED', ...o });
+const rc = (o) => ({ receiptItemId: 'r', liquidationId: 'L1', date: '2026-12-01', description: 'x', category: 'PARK', amount: 0, receiptImageUrl: 'img', ...o });
+function fx() {
+  return {
+    users: [
+      { userId: 'u1', fullName: 'Ana', departmentId: 1, active: true },
+      { userId: 'u2', fullName: 'Ben', departmentId: 2, active: true },
+    ],
+    misc: [{ code: 'FUEL', description: 'Fuel' }, { code: 'RFID', description: 'Toll / RFID' }, { code: 'PARK', description: 'Parking' }],
+    ftiRequests: [{ controlNo: 'CTRL-1', userId: 'u1', status: 'APPROVED', dateCreated: '2026-11-28', totalAmount: 1000 }],
+    liquidations: [
+      liq({ liquidationId: 'L1', controlNo: 'CTRL-1', totalAmount: 1000, totalAmountRequested: 1000, approvedDate: '2026-12-05 02:00:00', createdAt: '2026-12-01 01:00:00' }),
+      liq({ liquidationId: 'L2', totalAmount: 300, totalAmountRequested: 300, approvedDate: '2026-12-06 02:00:00', createdAt: '2026-12-02 01:00:00' }),
+    ],
+    receipts: [
+      rc({ receiptItemId: 'r1', liquidationId: 'L1', date: '2026-11-30', category: 'FUEL', amount: 800 }),
+      rc({ receiptItemId: 'r2', liquidationId: 'L1', date: '2026-12-01', category: 'PARK', amount: 200 }),
+      rc({ receiptItemId: 'r3', liquidationId: 'L2', date: '2026-12-02', category: 'PARK', amount: 300 }),
+    ],
+  };
+}
+const filt = (o = {}) => ({ departmentIds: [], range: { from: '2026-12-01', to: '2026-12-31' }, basis: 'RECEIPT', source: 'ALL', ...o });
+const model = () => mod('model');
+
+function testModel() {
+  const m = model();
+  const input = fx();
+  const { rows, quality } = m.buildRows(input, 'ALL');
+  assert.equal(quality.unresolvedOwners, 0);
+  const tot = (f) => m.selectRows(rows, filt(f)).approved.reduce((a, r) => a + r.centavos, 0);
+  assert.equal(tot({ source: 'FTI' }), 20000);
+  assert.equal(tot({ source: 'FTI', basis: 'APPROVAL' }), 100000);
+  assert.equal(tot({}), 50000);
+  const sel = m.selectRows(rows, filt()).approved;
+  for (const by of ['EMPLOYEE', 'CATEGORY', 'MONTH', 'FTI']) {
+    const g = m.groupRows(sel, by);
+    assert.equal(g.reduce((a, n) => a + n.centavos, 0), 50000, by);
+    assert.equal(g.reduce((a, n) => a + n.receiptCount, 0), 2, by);
+  }
+  assert.ok(m.groupRows(sel, 'FTI').some((n) => n.key === 'OTHER:L2'));
+  assert.equal(m.summarize(sel).distinctFtiCount, 1);
+  // employee grouping: Employee -> Miscellaneous -> PARK -> receipts
+  const emp = m.groupRows(sel, 'EMPLOYEE')[0];
+  assert.equal(emp.children[0].label, 'Miscellaneous');
+  assert.equal(emp.children[0].children[0].key, 'PARK');
+  assert.equal(emp.children[0].children[0].receipts.length, 2);
+  // receipt-basis November only sees the fuel receipt of an approved-in-December liquidation
+  const nov = m.selectRows(rows, filt({ range: { from: '2026-11-01', to: '2026-11-30' } })).approved;
+  assert.deepEqual(nov.map((r) => r.receiptItemId), ['r1']);
+  // unresolved owner (missing from users) is excluded and counted
+  const miss = fx(); miss.users = miss.users.filter((u) => u.userId !== 'u1');
+  const r2 = m.buildRows(miss, [1]);
+  assert.equal(r2.rows.length, 0);
+  assert.equal(r2.quality.unresolvedOwners, 1);
+  // department scope
+  assert.equal(m.buildRows(fx(), [2]).rows.length, 0);
+  // unknown code stays in totals, drafts and rejected handled, missing basis date counted
+  const x = fx();
+  x.receipts.push(rc({ receiptItemId: 'r4', liquidationId: 'L2', category: 'ZZZ', amount: 50, date: '2026-12-03' }));
+  x.liquidations.push(liq({ liquidationId: 'L3', status: 'SAVED' }), liq({ liquidationId: 'L4', status: 'REJECTED', approvedDate: '' }));
+  x.receipts.push(rc({ receiptItemId: 'r5', liquidationId: 'L3', amount: 999 }), rc({ receiptItemId: 'r6', liquidationId: 'L4', amount: 70 }));
+  const b = m.buildRows(x, 'ALL').rows;
+  const s1 = m.selectRows(b, filt());
+  assert.equal(s1.approved.find((r) => r.receiptItemId === 'r4').unclassified, true);
+  assert.equal(s1.approved.reduce((a, r) => a + r.centavos, 0), 55000);
+  assert.deepEqual(s1.rejected.map((r) => r.receiptItemId), ['r6']);
+  assert.ok(!b.some((r) => r.receiptItemId === 'r5'));
+  assert.equal(m.selectRows(b, filt({ basis: 'APPROVAL' })).excludedMissingDate, 1);
+  // bad amounts never become NaN
+  const bad = fx(); bad.receipts.push(rc({ receiptItemId: 'r7', amount: 'abc' }), rc({ receiptItemId: 'r8', amount: '' }));
+  const rb = m.buildRows(bad, 'ALL');
+  assert.equal(rb.quality.badAmounts, 1);
+  assert.equal(rb.rows.find((r) => r.receiptItemId === 'r8').centavos, 0);
+  // 0.1 + 0.2 drift
+  const dr = fx(); dr.receipts = [rc({ receiptItemId: 'a', amount: 0.1 }), rc({ receiptItemId: 'b', amount: 0.2 })];
+  assert.equal(m.summarize(m.buildRows(dr, 'ALL').rows).totalCentavos, 30);
+  // filters: search, employee
+  assert.equal(m.selectRows(rows, filt({ search: 'zzz' })).approved.length, 0);
+  assert.equal(m.selectRows(rows, filt({ employeeIds: ['u2'] })).approved.length, 0);
+}
+
+function testBudget() {
+  const b = mod('budget');
+  const dec = filt({ source: 'FTI' });
+  let p = b.budgetVsActual(fx(), dec, 'ALL');
+  assert.equal(p.lines.length, 1);
+  assert.deepEqual([p.lines[0].key, p.lines[0].requestedCentavos, p.lines[0].actualCentavos, p.lines[0].overrunCentavos], ['CTRL-1', 100000, 100000, 0]);
+  assert.equal(p.utilizationPct, 100);
+  // second approved liquidation on the same control number: still one comparison
+  const x = fx();
+  x.liquidations.push(liq({ liquidationId: 'L3', controlNo: 'CTRL-1', approvedDate: '2026-12-08 02:00:00' }));
+  x.receipts.push(rc({ receiptItemId: 'r9', liquidationId: 'L3', amount: 150 }));
+  p = b.budgetVsActual(x, dec, 'ALL');
+  assert.equal(p.lines.length, 1);
+  assert.equal(p.lines[0].actualCentavos, 115000);
+  assert.equal(p.lines[0].overrunCentavos, 15000);
+  // Other: per liquidation
+  p = b.budgetVsActual(fx(), filt({ source: 'OTHER' }), 'ALL');
+  assert.deepEqual([p.lines[0].key, p.lines[0].requestedCentavos, p.lines[0].actualCentavos], ['L2', 30000, 30000]);
+  // missing FTI: actual kept, no budget, excluded from utilization
+  const m = fx(); m.ftiRequests = [];
+  p = b.budgetVsActual(m, dec, 'ALL');
+  assert.equal(p.actualCentavos, 100000);
+  assert.equal(p.lines[0].requestedCentavos, null);
+  assert.equal(p.excluded.missingFti, 1);
+  assert.equal(p.utilizationPct, null);
+  // zero requested never infinite
+  const z = fx(); z.liquidations[1].totalAmountRequested = 0;
+  p = b.budgetVsActual(z, filt({ source: 'OTHER' }), 'ALL');
+  assert.equal(p.excluded.zeroRequested, 1);
+  assert.equal(p.utilizationPct, null);
+  // category / search filters do not change the panel
+  assert.deepEqual(b.budgetVsActual(fx(), filt({ source: 'FTI', categories: ['FUEL'], search: 'zzz' }), 'ALL'), b.budgetVsActual(fx(), dec, 'ALL'));
+  // ambiguous: liquidation owner differs from FTI owner
+  const a = fx(); a.liquidations[0].userId = 'u2';
+  p = b.budgetVsActual(a, dec, 'ALL');
+  assert.deepEqual(p.flags.ambiguous, ['CTRL-1']);
+  assert.equal(p.utilizationPct, null);
+  // returns
+  const r = fx();
+  r.liquidations = [
+    liq({ liquidationId: 'A', totalAmountRequested: 1000, totalAmount: 600, approvedDate: '2026-12-05 02:00:00' }),
+    liq({ liquidationId: 'B', totalAmountRequested: 1000, totalAmount: 600, approvedDate: '2026-12-05 02:00:00', returnDate: '2026-12-07', returnEvidenceFileId: 'f' }),
+    liq({ liquidationId: 'C', totalAmountRequested: 1000, totalAmount: 600, approvedDate: '2026-12-05 02:00:00', returnDate: '2026-12-07' }),
+    liq({ liquidationId: 'D', totalAmountRequested: 1000, totalAmount: 600, approvedDate: '2026-12-05 02:00:00', returnAmountUnavailable: true }),
+    liq({ liquidationId: 'E', totalAmountRequested: 1000, totalAmount: 1000, approvedDate: '2026-12-05 02:00:00' }),
+  ];
+  const rp = b.cashReturns(r, filt(), 'ALL');
+  const st = Object.fromEntries(rp.lines.map((l) => [l.liquidationId, l.state]));
+  assert.deepEqual(st, { A: 'UNRECORDED', B: 'RETURNED', C: 'UNRECORDED', D: 'UNAVAILABLE', E: 'NOT_APPLICABLE' });
+  assert.equal(rp.dueCentavos, 80000);
+  // repeated advance on one FTI is suppressed
+  const q = fx(); q.liquidations.push(liq({ liquidationId: 'L3', controlNo: 'CTRL-1', totalAmountRequested: 1000, totalAmount: 600, approvedDate: '2026-12-08 02:00:00' }));
+  assert.ok(b.cashReturns(q, dec, 'ALL').lines.every((l) => l.state === 'UNAVAILABLE'));
+}
+
+function testInsights() {
+  const i = mod('insights'), m = model(), b = mod('budget');
+  assert.deepEqual(i.compare(500, 0), { change: 500, pct: null });
+  assert.deepEqual(i.compare(150, 100), { change: 50, pct: 50 });
+  assert.deepEqual(i.compare(50, 100), { change: -50, pct: -50 });
+  const input = fx();
+  const { rows } = m.buildRows(input, 'ALL');
+  const cur = m.selectRows(rows, filt({ basis: 'APPROVAL' })).approved;
+  const budget = b.budgetVsActual(input, filt(), 'ALL'), returns = b.cashReturns(input, filt(), 'ALL');
+  const ins = i.buildInsights({ current: cur, baseline: null, budget, returns });
+  const byId = Object.fromEntries(ins.map((x) => [x.id, x]));
+  assert.match(byId.TOP_SPENDER.text, /Ana/);
+  assert.match(byId.TOP_CATEGORY.text, /FUEL|PARK/);
+  assert.match(byId.FUEL_SHARE.text, /61\.5%/); // 800 of 1300
+  assert.ok(!byId.MOVEMENT);
+  assert.ok(ins.every((x) => x.supportingReceiptIds.length > 0));
+  const withBase = i.buildInsights({ current: cur, baseline: [], budget, returns });
+  assert.match(withBase.find((x) => x.id === 'MOVEMENT').text, /no baseline/);
+  // audit flags
+  const a = [
+    { receiptItemId: 'a', date: '2026-12-01', centavos: 100, references: ['SI-1'], imageUrl: 'x' },
+    { receiptItemId: 'b', date: '2026-12-01', centavos: 100, references: ['si-1'], imageUrl: '' },
+    { receiptItemId: 'c', date: '2026-12-02', centavos: 100, references: ['SI-1'], imageUrl: 'x' },
+    { receiptItemId: 'd', date: '2026-12-01', centavos: 100, references: [], imageUrl: 'x' },
+    { receiptItemId: 'e', date: '2026-12-01', centavos: 100, references: [], imageUrl: 'x' },
+  ];
+  const flags = i.auditFlags(a);
+  assert.deepEqual(flags.filter((f) => f.kind === 'MISSING_IMAGE').map((f) => f.receiptItemIds[0]), ['b']);
+  const dup = flags.filter((f) => f.kind === 'DUPLICATE_REFERENCE');
+  assert.equal(dup.length, 1);
+  assert.deepEqual(dup[0].receiptItemIds, ['a', 'b']);
+}
+
+function testAccess() {
+  const { resolveExpenseScope: r } = mod('access');
+  assert.equal(r({ superAdmin: true, positionTitle: '', departmentId: 1 }), 'ALL');
+  for (const t of ['CEO', 'CFO', 'COO', 'Chief Financial Officer']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 9 }), 'ALL');
+  assert.deepEqual(r({ superAdmin: false, positionTitle: 'Manager', departmentId: 1 }), { departmentIds: [1] });
+  for (const t of ['Technician', '', 'Sales Rep']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 1 }), null);
+  const { buildReport } = mod('report');
+  const base = { input: fx(), today: '2026-12-21', comparison: 'PREVIOUS_PERIOD', isSuperAdmin: false, filters: filt() };
+  assert.equal(buildReport({ ...base, scope: { departmentIds: [1] } }).summary.totalCentavos, 50000);
+  const other = buildReport({ ...base, scope: { departmentIds: [1] }, filters: filt({ departmentIds: [2] }) });
+  assert.equal(other.summary.totalCentavos, 0);
+  assert.equal(other.receipts.length, 0);
+  assert.equal(buildReport({ ...base, scope: { departmentIds: [2] } }).summary.totalCentavos, 0);
+  const all = buildReport({ ...base, scope: 'ALL', isSuperAdmin: true });
+  assert.ok(all.quality);
+  assert.equal(buildReport({ ...base, scope: 'ALL' }).quality, undefined);
+  // previous period is Nov 1-21 (elapsed days), so the Nov 30 receipt is outside it: zero baseline, no percentage
+  assert.equal(all.previous.totalCentavos, 0);
+  assert.deepEqual(all.compare.totalCentavos, { change: 50000, pct: null });
+  const none = buildReport({ ...base, scope: 'ALL', comparison: 'NONE' });
+  assert.equal(none.previous, null);
+}
+
+function testReview() {
+  const b = mod('budget'), m = model(), { resolveExpenseScope: r } = mod('access');
+  // Important 2: another department's liquidation on the same FTI never leaks into a scoped budget panel
+  const x = fx();
+  x.liquidations.push(liq({ liquidationId: 'L9', controlNo: 'CTRL-1', userId: 'u2', approvedDate: '2026-12-08 02:00:00' }));
+  x.receipts.push(rc({ receiptItemId: 'r9', liquidationId: 'L9', amount: 700 }));
+  const scoped = b.budgetVsActual(x, filt({ source: 'FTI' }), [1]);
+  assert.equal(scoped.actualCentavos, 100000);
+  assert.deepEqual(scoped.flags.ambiguous, ['CTRL-1']);
+  assert.equal(scoped.utilizationPct, null);
+  assert.equal(b.budgetVsActual(x, filt({ source: 'FTI' }), 'ALL').actualCentavos, 170000);
+  // Important 3: only an exact "Manager" title gets department access
+  for (const t of ['Assistant Manager', 'Project Manager', 'Account Manager']) assert.equal(r({ superAdmin: false, positionTitle: t, departmentId: 1 }), null);
+  // Important 4: month grouping follows the date basis
+  const { rows } = m.buildRows(fx(), 'ALL');
+  const approval = m.selectRows(rows, filt({ basis: 'APPROVAL' })).approved;
+  const months = m.groupRows(approval, 'MONTH', 'APPROVAL');
+  assert.deepEqual(months.map((n) => [n.key, n.centavos]), [['2026-12', 130000]]);
+  assert.equal(m.groupRows(approval, 'MONTH').length, 2); // default stays receipt date
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview]];
+module.exports = { load, mod, sections };
+if (require.main === module) {
+  for (const [name, fn] of sections) { fn(); console.log('ok', name); }
+  console.log('expense-analytics: all passed');
+}
