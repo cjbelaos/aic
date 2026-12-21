@@ -1,4 +1,4 @@
-import { isPostgresBackend } from "@/lib/db/postgres";
+import { isPostgresBackend, tryExclusive } from "@/lib/db/postgres";
 // Direct Sales Order Tracker projection. The authoritative order is written
 // directly by the Next.js server; this module reconciles its Tracker rows
 // through the same authenticated Sheets API client.
@@ -164,7 +164,13 @@ export async function syncSalesOrderToTracker(order: SalesOrder, items: SalesOrd
   // A Sheets failure must not fail the save: the order is already stored and the mirror queue retries it.
   if (isPostgresBackend() && !inMirrorWindow()) {
     try {
-      await withMirrorWrites(() => writeTracker(order, items, documentLinks));
+      // One writer at a time: the mirror cycle holds the same lock while it writes trackers, so the two never both append a row.
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const held = await tryExclusive("aic:mirror", () => withMirrorWrites(() => writeTracker(order, items, documentLinks)));
+        if (held) return;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      // Still busy: the mirror queue already holds this order and writes it.
     } catch (error) {
       console.error("Sales Order Tracker realtime write failed; the mirror will retry:", error);
     }

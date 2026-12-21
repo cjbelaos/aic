@@ -86,6 +86,8 @@ export async function inTransaction<T>(actor: string, work: () => Promise<T>): P
     // COMMIT with ROLLBACK and no error. Report that as a failed save, never as success.
     const committed = await client.query("commit");
     if (committed.command !== "COMMIT") throw new Error("The save was rolled back because one of its steps failed.");
+    // Realtime Sheets mirror: the committed change is copied to Google Sheets right after the response, not 10 minutes later.
+    if (!actor.startsWith("system:mirror")) void import("@/lib/mirror/kick").then((module) => module.kickMirror()).catch(() => {});
     return result;
   } catch (error) {
     await client.query("rollback").catch(() => {});
