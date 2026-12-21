@@ -408,7 +408,99 @@ function testShareCore() {
   assert.equal(c.checkRequestedScope(s, { departmentIds: [1], range: { from: '2026-12-05', to: '2026-12-10' } }), true);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore]];
+function memRepo() {
+  const rows = [];
+  return {
+    rows,
+    insert: async (r) => { rows.push(structuredClone(r)); },
+    byDigest: async (d) => rows.find((r) => r.tokenDigest === d) ?? null,
+    byId: async (id) => rows.find((r) => r.id === id) ?? null,
+    list: async (c) => rows.filter((r) => c === 'ALL' || r.creatorId === c),
+    update: async (id, patch) => Object.assign(rows.find((r) => r.id === id), patch),
+    recordView: async (id, at) => { const r = rows.find((x) => x.id === id); r.viewCount++; r.firstViewedAt ??= at; r.lastViewedAt = at; },
+  };
+}
+async function testShareService() {
+  const sv = mod('sharing/service');
+  let current = fx(), scope = { departmentIds: [1] }, clock = new Date('2026-12-21T00:00:00Z'), n = 0;
+  const repo = memRepo();
+  const deps = { repo, now: () => clock, creatorScope: async () => scope, loadInput: async () => structuredClone(current), today: () => '2026-12-21', newId: () => 'id' + ++n };
+  const creator = { userId: 'u1', scope: { departmentIds: [1] } };
+  const mk = (mode, extra = {}) => sv.createShare(deps, creator, { name: 'Dec', mode, settings: { ...SHARE(), ...extra } });
+
+  const live = await mk('LIVE');
+  assert.equal(JSON.stringify(repo.rows).includes(live.token), false); // only the digest is stored
+  let r = await sv.resolveShare(deps, live.token);
+  assert.equal(r.ok, true);
+  assert.equal(r.model.summary.totalCentavos, 50000);
+  assert.equal(repo.rows[0].viewCount, 1);
+  assert.deepEqual(await sv.resolveShare(deps, 'x'.repeat(43)), { ok: false });
+  assert.deepEqual(await sv.resolveShare(deps, ''), { ok: false });
+
+  // a Manager cannot create for a department outside their scope
+  await assert.rejects(() => sv.createShare(deps, creator, { name: 'x', mode: 'LIVE', settings: { ...SHARE(), departmentIds: [1, 2] } }), /scope/);
+
+  // snapshot stays fixed, live changes
+  const snap = await mk('SNAPSHOT');
+  current.receipts.push(rc({ receiptItemId: 'r11', liquidationId: 'L2', amount: 100, date: '2026-12-03' }));
+  assert.equal((await sv.resolveShare(deps, snap.token)).model.summary.totalCentavos, 50000);
+  assert.equal((await sv.resolveShare(deps, live.token)).model.summary.totalCentavos, 60000);
+  current = fx();
+
+  // scope: refused, not clamped
+  const exec = await mk('EXECUTIVE', { allowPeriodChange: true });
+  assert.equal((await sv.resolveShare(deps, live.token, { departmentIds: [1] })).ok, false); // LIVE cannot pick departments
+  assert.equal((await sv.resolveShare(deps, live.token, { range: { from: '2026-12-01', to: '2026-12-05' } })).ok, false); // period change not allowed
+  assert.equal((await sv.resolveShare(deps, exec.token, { departmentIds: [2] })).ok, false);
+  assert.equal((await sv.resolveShare(deps, exec.token, { range: { from: '2026-11-01', to: '2026-12-05' } })).ok, false);
+  const ok = await sv.resolveShare(deps, exec.token, { departmentIds: [1], range: { from: '2026-12-01', to: '2026-12-02' } });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.model.summary.totalCentavos, 50000); // Dec 1-2 receipts: 200 + 300 pesos
+
+  // a department added later never appears; widening the creator's scope does not widen the link
+  scope = 'ALL';
+  const widened = await sv.resolveShare(deps, live.token);
+  assert.equal(widened.ok, true);
+  assert.deepEqual(widened.model.filters.departmentIds, [1]);
+  scope = { departmentIds: [1] };
+
+  // creator loses access: fails closed
+  scope = null;
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false);
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, false);
+  scope = { departmentIds: [1] };
+  scope = { departmentIds: [2] };
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false); // frozen departments no longer overlap
+  scope = { departmentIds: [1] };
+
+  // expiry, revoke, regenerate
+  const short = await sv.createShare(deps, creator, { name: 's', mode: 'LIVE', settings: SHARE() });
+  clock = new Date('2026-12-29T00:00:00Z'); // past the 7-day default
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, false);
+  const forever = await sv.createShare(deps, creator, { name: 'f', mode: 'LIVE', settings: SHARE(), expiresAt: 'NONE' });
+  assert.equal(forever.record.expiresAt, null);
+  assert.equal((await sv.resolveShare(deps, forever.token)).ok, true);
+  await sv.extendShare(deps, short.record.id, creator, '2027-01-30T00:00:00Z');
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, true);
+  const next = await sv.regenerateShare(deps, short.record.id, creator);
+  assert.equal((await sv.resolveShare(deps, short.token)).ok, false);
+  assert.equal((await sv.resolveShare(deps, next.token)).ok, true);
+  await sv.revokeShare(deps, short.record.id, creator);
+  assert.equal((await sv.resolveShare(deps, next.token)).ok, false);
+  await assert.rejects(() => sv.regenerateShare(deps, short.record.id, creator), /revoked/);
+
+  // only the creator (or an all-access user) can manage a link
+  await assert.rejects(() => sv.revokeShare(deps, live.record.id, { userId: 'u2', scope: { departmentIds: [2] } }), /not found/);
+  await sv.revokeShare(deps, live.record.id, { userId: 'boss', scope: 'ALL' });
+  assert.equal((await sv.resolveShare(deps, live.token)).ok, false);
+
+  // masking reaches the model: no real names or ids
+  const masked = await sv.createShare(deps, creator, { name: 'm', mode: 'SNAPSHOT', settings: { ...SHARE(), employeeDetail: false, descriptions: false } });
+  const json = JSON.stringify(masked.record.snapshot);
+  assert.equal(/Ana|Ben|"u1"|"u2"/.test(json), false);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {
