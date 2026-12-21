@@ -120,7 +120,7 @@ export default function PurchaseRequestsPage() {
 
   return (
     <>
-      <div className="min-w-0 space-y-4 p-3 sm:p-6">
+      <div className="min-w-0 space-y-6">
         <DocumentRegisterHeader
           title="Purchase Requests"
           loading={loading}

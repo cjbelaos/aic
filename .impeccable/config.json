@@ -53,6 +53,27 @@
         ],
         "createdAt": "2026-12-14T14:36:17.151Z",
         "reason": "Printed FTI header; user confirmed print outcomes must not change"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "helvetica",
+        "createdAt": "2026-12-21T08:21:32.303Z",
+        "reason": "react-pdf built-in PDF font, same as existing src/lib/ftiPdf.tsx; printed documents, not app UI (assistant judgment)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "helvetica-bold",
+        "createdAt": "2026-12-21T08:21:32.455Z",
+        "reason": "react-pdf built-in PDF font, same as existing src/lib/ftiPdf.tsx; printed documents, not app UI (assistant judgment)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "arial",
+        "files": [
+          "src/app/dashboard/stock-transfers/page.tsx"
+        ],
+        "createdAt": "2026-12-21T13:54:58.196Z",
+        "reason": "Claude decided: Arial is inside the printed Stock Transfer Slip HTML template (separate print window); print documents must keep their original fonts. Not app UI and not changed in this branch."
       }
     ]
   }

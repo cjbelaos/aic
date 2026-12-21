@@ -134,7 +134,7 @@ export default function ContractReleasesPage() {
     <>
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Contract Releases</h1>
+          <h1 className="sr-only">Contract Releases</h1>
           <p className="text-sm text-muted-foreground">What each customer is owed on their active agreements. Release it on one DR per agreement.</p>
         </div>
 

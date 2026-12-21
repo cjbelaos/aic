@@ -383,7 +383,7 @@ export default function InventoryPage() {
 
   return (
     <>
-      <div className="min-w-0 p-3 sm:p-6">
+      <div className="min-w-0">
         <EntityTable
           title="Stock on Hand"
           columns={columns}

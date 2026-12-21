@@ -80,7 +80,7 @@ export default function FTIFuelPricePage() {
 
   return (
     <div className="mx-auto max-w-xl space-y-6">
-      <div><h1 className="text-2xl font-bold">FTI Fuel Price Settings</h1><p className="text-sm text-muted-foreground">Set the fixed fuel price used for all technician FTI requests.</p></div>
+      <div><h1 className="sr-only">FTI Fuel Price Settings</h1><p className="text-sm text-muted-foreground">Set the fixed fuel price used for all technician FTI requests.</p></div>
       <Card>
         <CardHeader><CardTitle>Shared fuel price</CardTitle><CardDescription>Saving recalculates trips dated today or later (Philippine time) in unapproved FTIs using each technician&apos;s current km/L rate. Saved PDFs update automatically. Past trips and approved FTIs keep their saved amounts.</CardDescription></CardHeader>
         <CardContent className="space-y-4">

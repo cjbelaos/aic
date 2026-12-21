@@ -97,9 +97,9 @@ export default function Page() {
   }
 
   return (
-    <div style={{ padding: 24 }}>
+    <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 700 }}>Monthly Profit Summary</h1>
+        <h1 className="sr-only">Monthly Profit Summary</h1>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <Label>Month</Label>
           <Select value={String(month)} onValueChange={(v) => setMonth(parseInt(v, 10))}>

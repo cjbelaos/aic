@@ -2,10 +2,10 @@
 name: AIC Operations Desk
 description: A calm, rounded, soft-tinted operations dashboard in the blue-drop and green-leaf logo colors.
 colors:
-  background: "oklch(0.982 0.005 250)"
+  background: "oklch(0.972 0.01 250)"
   foreground: "oklch(0.24 0.045 262)"
   card: "oklch(1 0 0)"
-  primary: "oklch(0.46 0.15 259)"
+  primary: "oklch(0.5 0.16 255)"
   primary-foreground: "oklch(0.99 0.003 250)"
   secondary: "oklch(0.955 0.012 250)"
   muted: "oklch(0.962 0.008 250)"
@@ -16,7 +16,7 @@ colors:
   ring: "oklch(0.55 0.13 259)"
   destructive: "oklch(0.577 0.245 27.325)"
   success: "oklch(0.55 0.14 140)"
-  sidebar-accent: "oklch(0.945 0.03 250)"
+  sidebar-accent: "oklch(0.955 0.03 245)"
   tint-blue: "oklch(0.945 0.035 250)"
   tint-blue-ink: "oklch(0.36 0.12 260)"
   tint-sky: "oklch(0.95 0.035 220)"
@@ -113,7 +113,7 @@ It refuses the stock grey shadcn look and the loud gradient admin template. Desk
 A blue-family palette with a single green counterpoint, all tinted toward hue 250-262.
 
 ### Primary
-- **Drop Blue** (oklch(0.46 0.15 259)): primary buttons, links, selected-tile ring, sidebar primary. Dark theme lifts it to oklch(0.72 0.12 250).
+- **Drop Blue** (oklch(0.5 0.16 255)): links, focus ring, selected-tile ring, sidebar primary. Primary buttons fill with a left-to-right gradient from `--primary-from` oklch(0.52 0.13 235) to `--primary-to` oklch(0.4 0.15 266); both are reset to the solid neutral primary in print roots. Dark theme lifts it to oklch(0.72 0.12 250).
 - **Focus Blue** (oklch(0.55 0.13 259)): focus ring and rings at 50% alpha.
 
 ### Secondary
@@ -131,11 +131,11 @@ A blue-family palette with a single green counterpoint, all tinted toward hue 25
 Four pastel pairs (fill and ink): blue, sky, green, slate, defined as `--tint-*` and `--tint-*-fg`, with dark-theme counterparts.
 
 ### Named Rules
-**The Healthy-Gets-Color Rule.** Total, completed, paid and approved states take blue or green; pending and created take sky; draft, cancelled and deleted stay slate.
+**The Healthy-Gets-Color Rule.** Total, completed, paid and approved states take blue or green; pending and created take sky; draft and cancelled stay slate on the tile and the badge; deleted and rejected are soft red.
 **The Tinted-Neutral Rule.** No pure grey in the app shell; every neutral carries blue chroma. Only print roots (`.print-scale`, `.liquidation-document`) and `@media print` use true neutrals.
 
 ### Status and Warning
-Every register takes its status colour from one map, `src/lib/statusTone.ts`: the badge in a row and the tile above the table use the same tone, so a status never changes colour between pages. Created is sky, Printed is blue, Completed, Approved, Sent and Fulfilled are green, Draft is neutral, Cancelled, Deleted and Rejected are soft red, Void and Unpaid are outline.
+Every register takes its status colour from one map, `src/lib/statusTone.ts`: the badge in a row and the tile above the table use the same tone, so a status never changes colour between pages. Created is sky, Printed is blue, Completed, Approved, Sent and Fulfilled are green, Draft and Cancelled are slate, Deleted and Rejected are soft red, Void and Unpaid are outline.
 Warnings use `--warning` and `--tint-amber` (with `--tint-amber-fg`); there is no brand warning colour, so amber is the one hue outside the logo palette. Raw palette classes (blue-600, slate-500, amber-700 and similar) are not used in app screens; use the tokens. Print and preview documents are the exception.
 
 ## Typography
@@ -165,7 +165,7 @@ Base radius 0.75rem (12px). Scale: sm 7.2px, md 9.6px, lg 12px, xl 16.8px. Cards
 
 ## Components
 ### Buttons
-Soft and compact. Default: Drop Blue fill, near-white text, 9.6px radius, 27px high (`h-9`; row action buttons in registers are 24px), 1px press-down on active, 50% opacity disabled, 3px ring at 50% on focus. Outline sits on background with hairline border; secondary is pale blue; ghost and destructive (10% red tint) complete the set. Sizes: xs 6, sm 8, default 9, lg 10 spacing units (18 to 30px); icon variants square.
+Soft and compact. Default: blue gradient fill (hover shifts brightness: darker in light mode, lighter in dark mode), near-white text, 9.6px radius, 24px high on desktop (`h-9 md:h-8`; 36px on phones), 1px press-down on active, 50% opacity disabled, 3px ring at 50% on focus. Outline sits on background with hairline border; secondary is pale blue; ghost and destructive (10% red tint) complete the set. Sizes: xs 6, sm 8, default 9, lg 10 spacing units (18 to 30px); icon variants square.
 
 ### Badges
 Pill, pastel tint with tinted ink, 10px text, 500 weight, 6px side padding. Variants: default (blue), success (green), info (sky), secondary (slate), destructive (red 10%), outline, ghost, link.
@@ -177,10 +177,10 @@ White, 16.8px radius, 70% hairline border, card shadow, 6-unit vertical and hori
 One look for a document's scanned copy (`src/components/scan-status.tsx`). Default is a secondary badge with an external-link icon, or 10px muted text when unscanned. The `compact` variant is a 24px icon: green external-link when a scan exists, muted file-x when not. It sits beside the status badge in the Delivery Receipts status cell so the row keeps its two lines.
 
 ### Status Tiles (signature)
-Pastel buttons above each register: label (10px, 80% opacity), count (16px, 600, tabular), optional amount. Min width 20 units, 16.8px radius. Selected: card shadow plus 2px primary ring; hover lifts 1px. Dashboard module tiles are the larger version (min height 24 units, padding 4 units, lift 2px).
+White cards above each register: count (16px, 600, tabular), label (10px, muted), optional labelled amount ("Total ₱0.00"), and a pastel icon chip on the right whose glyph is specific to the status (Layers, FileCheck, FilePen, Ban, CircleSlash, Clock, BadgeCheck...). Min width 28 units, 16.8px radius, hairline border and card shadow. Selected: 2px primary ring; focus is a separate 2px outline with offset; hover lifts 1px. Dashboard module tiles are the larger version (min height 24 units, padding 4 units, lift 2px).
 
 ### Navigation
-White sidebar, grouped with labels. Active item (11px) is a full pill filled with sidebar-accent (oklch(0.945 0.03 250)), semibold, in accent-foreground blue. Hover uses the same fill.
+White sidebar, grouped with labels. Active item (11px) is a rounded-md pill filled with sidebar-accent (oklch(0.955 0.03 245)), semibold, in accent-foreground blue, with a 2px primary bar on its left edge (parents and sub-items alike). Hover uses the same fill.
 
 ## Do's and Don'ts
 ### Do:
@@ -189,8 +189,9 @@ White sidebar, grouped with labels. Active item (11px) is a full pill filled wit
 - **Do** keep desktop text at 11px body and 10px secondary with nothing below 10px, and phone at default sizes.
 - **Do** put `print-scale` on any new print root and give it an explicit text size.
 - **Do** use 12 to 17px radii and the single card shadow.
+- **Do** let the top bar own the page title: register pages keep an `sr-only` h1, record pages use one visible heading size (`text-lg font-semibold`, `SECTION_HEADING`), and the dashboard layout wraps every page in `PageFrame` (one 18px block gap, same start position under the top bar).
 ### Don't:
-- **Don't** use stock grey neutrals or gradient admin styling in the app shell.
+- **Don't** use stock grey neutrals in the app shell. The one gradient is the primary button fill; no gradient panels, text or backgrounds.
 - **Don't** let printed or PDF documents pick up the app theme.
 - **Don't** use green for anything but positive state.
 - **Don't** add new shadow values or hard offsets.

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageFrame } from "@/components/layout/page-frame";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -141,7 +142,7 @@ export default function SalesOrdersPage(): React.ReactNode {
   const categoryOptions = [...new Set([...ORDER_CATEGORIES, ...rows.map((row) => row.category).filter(Boolean), ...(category !== "all" ? [category] : [])])];
 
   return (
-    <div className="space-y-3 min-w-0">
+    <PageFrame>
       <DocumentRegisterHeader title={view === "services" ? "Services / Repair Orders" : "Sales Orders"} loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => router.push(view === "services" ? "/dashboard/sales-orders" : "/dashboard/sales-orders?view=services")}>{view === "services" ? <FileText className="mr-2 h-4 w-4" /> : <Wrench className="mr-2 h-4 w-4" />}{view === "services" ? "All Orders" : "Services / Repair"}</Button><Button onClick={() => router.push("/dashboard/sales-orders/new")}><Plus className="mr-2 h-4 w-4" />Create Order</Button></div>} cards={["all", ...ORDER_STATUSES].map(item => ({ label: item === "all" ? "Total" : item.replaceAll("_", " ").toLowerCase().replace(/^./, char => char.toUpperCase()), count: matchingRows.filter(row => item === "all" || row.order.orderStatus === item).length, selected: status === item, onClick: () => setStatus(item) }))} />
 
       {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p> : null}
@@ -185,6 +186,6 @@ export default function SalesOrdersPage(): React.ReactNode {
         </DialogContent>
       </Dialog>
       <ConfirmDeleteDialog open={!!deleteTarget} title="Delete draft Sales Order" description={`Delete ${deleteTarget?.order.salesOrderNo || "this draft Sales Order"} and its line items? This cannot be undone.`} onClose={() => setDeleteTarget(null)} onConfirm={async () => { if (!deleteTarget) return; try { await salesOrderService.deleteDraft(deleteTarget.order.salesOrderId); toast.success("Draft Sales Order deleted."); setDeleteTarget(null); await load(); } catch (caught) { toast.error(caught instanceof Error ? caught.message : "Failed to delete the draft Sales Order."); } }} />
-    </div>
+    </PageFrame>
   );
 }

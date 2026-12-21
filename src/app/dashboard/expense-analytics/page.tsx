@@ -94,7 +94,7 @@ export default function Page() {
     <div className="space-y-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-        <h1 className="text-lg font-semibold">Expense Analytics</h1>
+        <h1 className="sr-only">Expense Analytics</h1>
         {model && (
           <p className="text-[11px] text-muted-foreground">
             {deptNames && `${deptNames} · `}{model.filters.range.from} to {model.filters.range.to} · {model.filters.basis.toLowerCase()} date · {model.filters.source === "ALL" ? "all sources" : model.filters.source} · approved · PHP · generated {new Date(model.generatedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}

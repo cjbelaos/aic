@@ -854,7 +854,7 @@ export default function QuotationsPage() {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Create Quotation</h1>
+          <h1 className="text-lg font-semibold">Create Quotation</h1>
           <Button
             variant="outline"
             onClick={handleBackToList}
@@ -879,7 +879,7 @@ export default function QuotationsPage() {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">View Quotation</h1>
+          <h1 className="text-lg font-semibold">View Quotation</h1>
           <div className="flex gap-2">
             <Button variant="outline" disabled={!!previewLoading} onClick={() => selectedQuotation && void handlePrintable(selectedQuotation)} className="gap-2">
               <Printer className="h-4 w-4" />View printable
@@ -941,7 +941,7 @@ export default function QuotationsPage() {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">{selectedQuotation?.status === "SENT" || selectedQuotation?.revisionPending ? "Revise Quotation" : "Edit Quotation"}</h1>
+          <h1 className="text-lg font-semibold">{selectedQuotation?.status === "SENT" || selectedQuotation?.revisionPending ? "Revise Quotation" : "Edit Quotation"}</h1>
           <Button
             variant="outline"
             onClick={handleBackToList}
@@ -964,7 +964,7 @@ export default function QuotationsPage() {
   // Default: List Mode
   return (
     <>
-      <div className="space-y-3 min-w-0">
+      <div className="space-y-6 min-w-0">
       <DocumentRegisterHeader title="Quotations" loading={loading} actions={<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={loading} onClick={() => { setLoading(true); void loadQuotations().finally(() => setLoading(false)); }}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => setViewMode("create")}><Plus className="mr-2 h-4 w-4" />New quotation</Button></div>} cards={[{ label: "Total", count: matchingQuotations.length, selected: statusFilter === "all", onClick: () => setStatusFilter("all") }, ...["SAVED", "SENT", "DRAFT"].map(status => ({ label: status === "DRAFT" ? "Draft" : status === "SAVED" ? "Saved" : "Sent", count: matchingQuotations.filter(q => quotationStatus(q) === status).length, selected: statusFilter === status, onClick: () => setStatusFilter(status) }))]} />
       {printableModal}
       {historyModal}

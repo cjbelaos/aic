@@ -113,6 +113,7 @@ export default function MirrorStatusClient() {
         </div>
       </div>
 
+      <div className="overflow-x-auto rounded-xl border border-border/70 bg-card p-4 shadow-card">
       <Table>
         <TableHeader>
           <TableRow>
@@ -166,6 +167,7 @@ export default function MirrorStatusClient() {
           ))}
         </TableBody>
       </Table>
+      </div>
     </div>
   );
 }

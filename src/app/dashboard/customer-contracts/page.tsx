@@ -367,7 +367,7 @@ export default function CustomerContractsPage() {
         header: "Agreement",
         cell: ({ row }) => (
           <div className="space-y-1">
-            <Badge variant="secondary" className="text-xs">{row.original.agreementType}</Badge>
+            <Badge variant="secondary">{row.original.agreementType}</Badge>
             {row.original.poNumber && (
               <span className="block font-mono text-xs text-muted-foreground">PO {row.original.poNumber}</span>
             )}
@@ -891,7 +891,7 @@ export default function CustomerContractsPage() {
       <div className="space-y-6 [&_td]:py-3 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:text-muted-foreground">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Customer Contracts</h1>
+          <h1 className="sr-only">Customer Contracts</h1>
           <p className="text-sm text-muted-foreground">Manage customer agreements, paperwork, and product entitlements.</p>
         </div>
         <Button onClick={openCreate} className="shrink-0 gap-2"><Plus className="size-4" />New contract</Button>

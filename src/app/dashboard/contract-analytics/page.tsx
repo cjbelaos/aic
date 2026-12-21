@@ -246,7 +246,7 @@ export default function ContractAnalyticsPage() {
     <div className="space-y-6">
       {/* ── Header ─────────────────────────────────────── */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Contract Analytics</h1>
+        <h1 className="sr-only">Contract Analytics</h1>
         <p className="text-sm text-muted-foreground">
           BOD summary of contract releases, status, and trends.
         </p>
@@ -429,7 +429,7 @@ export default function ContractAnalyticsPage() {
                           -{row.entitledQty - row.releasedQty}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className="text-xs">{row.frequency}</Badge>
+                          <Badge variant="outline">{row.frequency}</Badge>
                         </TableCell>
                       </TableRow>
                     );
@@ -486,7 +486,7 @@ export default function ContractAnalyticsPage() {
                         {`${row.periodYear}-${String(row.periodMonth).padStart(2, "0")}`}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-xs">{row.frequency}</Badge>
+                        <Badge variant="outline">{row.frequency}</Badge>
                       </TableCell>
                       <TableCell>{row.entitledQty}</TableCell>
                       <TableCell>{row.releasedQty}</TableCell>

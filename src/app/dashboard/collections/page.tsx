@@ -581,7 +581,7 @@ export default function CollectionsPage() {
             <Button
               onClick={handleSaveCollection}
               disabled={logSaving}
-              className="bg-success hover:bg-success/90 text-primary-foreground"
+              className="bg-none bg-success hover:bg-success/90 text-primary-foreground"
             >
               {logSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{" "}
               Confirm Collection

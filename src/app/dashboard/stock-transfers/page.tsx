@@ -182,7 +182,7 @@ export default function StockTransfersPage() {
 
   return (
     <>
-      <div className="min-w-0 p-3 sm:p-6">
+      <div className="min-w-0">
         <EntityTable
           title="Stock Transfers"
           columns={columns}
