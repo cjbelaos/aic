@@ -1,5 +1,5 @@
 import type { ExpenseScope } from "@/lib/expenseAnalytics/access";
-import type { ComparisonMode, DateRange } from "@/lib/expenseAnalytics/periods";
+import { comparisonRange, type ComparisonMode, type DateRange } from "@/lib/expenseAnalytics/periods";
 import { buildReport, type ReportModel } from "@/lib/expenseAnalytics/report";
 import type { ReportInput } from "@/lib/expenseAnalytics/types";
 import {
@@ -50,12 +50,15 @@ const effective = (scope: ExpenseScope, ids: number[]) => (scope === "ALL" ? ids
 
 async function modelFor(deps: ShareDeps, settings: ShareSettings, departmentIds: number[], range: DateRange): Promise<ReportModel> {
   const input = maskInput(await deps.loadInput(), settings);
+  // A comparison window that starts before the permitted range would reveal data outside it.
+  const prev = comparisonRange(range, settings.comparison, deps.today());
+  const comparison: ComparisonMode = prev && prev.from < settings.range.from ? "NONE" : settings.comparison;
   const model = buildReport({
-    input, scope: { departmentIds }, today: deps.today(), comparison: settings.comparison as ComparisonMode,
+    input, scope: { departmentIds }, today: deps.today(), comparison,
     isSuperAdmin: false, now: deps.now(),
     filters: { departmentIds, range, basis: settings.basis, source: settings.source },
   });
-  return sanitizeModel(model, settings);
+  return sanitizeModel(model);
 }
 
 export async function createShare(
@@ -131,7 +134,8 @@ export async function resolveShare(
   const scope = await deps.creatorScope(record.creatorId);
   if (!scope) return NO;
   const departments = effective(scope, record.settings.departmentIds);
-  if (!departments.length) return NO;
+  // The creator must still hold every frozen department; losing one fails the whole link, snapshots included.
+  if (departments.length < record.settings.departmentIds.length) return NO;
 
   let model: ReportModel;
   if (record.mode === "SNAPSHOT") {

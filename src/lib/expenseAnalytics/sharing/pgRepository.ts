@@ -13,6 +13,8 @@ const toRecord = (r: Row): ShareRecord => ({
   firstViewedAt: iso(r.first_viewed_at), lastViewedAt: iso(r.last_viewed_at), createdAt: iso(r.created_at) ?? "",
 });
 
+const LIST_COLUMNS = "id, name, mode, token_digest, settings, creator_id, expires_at, revoked_at, null::jsonb as snapshot, view_count, first_viewed_at, last_viewed_at, created_at";
+
 const COLUMNS: Record<string, string> = {
   name: "name", tokenDigest: "token_digest", expiresAt: "expires_at", revokedAt: "revoked_at",
 };
@@ -37,8 +39,8 @@ export const pgShareRepository: ShareRepository = {
   async list(creatorId) {
     // The list never needs the snapshot body.
     const rows = creatorId === "ALL"
-      ? await dbQuery<Row>("select *, null::jsonb as snapshot from aic.shared_reports order by created_at desc")
-      : await dbQuery<Row>("select *, null::jsonb as snapshot from aic.shared_reports where creator_id = $1 order by created_at desc", [creatorId]);
+      ? await dbQuery<Row>(`select ${LIST_COLUMNS} from aic.shared_reports order by created_at desc`)
+      : await dbQuery<Row>(`select ${LIST_COLUMNS} from aic.shared_reports where creator_id = $1 order by created_at desc`, [creatorId]);
     return rows.map(toRecord);
   },
   async update(id, patch) {

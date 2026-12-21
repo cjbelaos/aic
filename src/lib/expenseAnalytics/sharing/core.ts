@@ -58,12 +58,47 @@ export function maskInput(input: ReportInput, settings: ShareSettings): ReportIn
   };
 }
 
-/** Removes what must not leave the server: data-quality details and raw receipt URLs. */
-export function sanitizeModel(model: ReportModel, settings: ShareSettings): ReportModel {
+/**
+ * Removes what must not leave the server: data-quality details and raw receipt URLs. Drive URLs are never
+ * returned, whatever the settings; allowed receipts are fetched through the token-checked receipt route.
+ */
+export function sanitizeModel(model: ReportModel): ReportModel {
   return {
     ...model,
     quality: undefined,
-    receipts: model.receipts.map((r) => (settings.receiptLinks || !r.imageUrl ? r : { ...r, imageUrl: "[hidden]" })),
+    receipts: model.receipts.map((r) => (r.imageUrl ? { ...r, imageUrl: "[hidden]" } : r)),
+  };
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const BOOLEANS = ["allowPeriodChange", "employeeDetail", "descriptions", "receipts", "receiptLinks", "excel", "pdf", "print"] as const;
+const COMPARISONS: ComparisonMode[] = ["PREVIOUS_PERIOD", "PREVIOUS_YEAR", "NONE"];
+const range = (v: unknown): DateRange | null => {
+  const r = v as DateRange | null;
+  return r && typeof r.from === "string" && typeof r.to === "string" && DATE.test(r.from) && DATE.test(r.to) && r.from <= r.to ? { from: r.from, to: r.to } : null;
+};
+
+/** Whitelists and type-checks client settings; unknown keys are dropped. `null` means invalid. */
+export function parseShareSettings(raw: unknown): ShareSettings | null {
+  const o = raw as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return null;
+  const ids = o.departmentIds;
+  if (!Array.isArray(ids) || !ids.length || !ids.every((d) => Number.isInteger(d))) return null;
+  const permitted = range(o.range), def = range(o.defaultRange);
+  if (!permitted || !def) return null;
+  if (!["RECEIPT", "APPROVAL", "CREATION"].includes(o.basis as string)) return null;
+  if (!["ALL", "FTI", "OTHER"].includes(o.source as string)) return null;
+  if (!COMPARISONS.includes(o.comparison as ComparisonMode)) return null;
+  if (!["EMPLOYEE", "CATEGORY", "MONTH", "FTI"].includes(o.grouping as string)) return null;
+  const flags = {} as Record<(typeof BOOLEANS)[number], boolean>;
+  for (const k of BOOLEANS) {
+    if (typeof o[k] !== "boolean") return null;
+    flags[k] = o[k] as boolean;
+  }
+  return {
+    departmentIds: [...new Set(ids as number[])], range: permitted, defaultRange: def,
+    basis: o.basis as DateBasis, source: o.source as SourceFilter, comparison: o.comparison as ComparisonMode,
+    grouping: o.grouping as GroupBy, ...flags,
   };
 }
 

@@ -400,7 +400,7 @@ function testShareCore() {
   const clean = c.sanitizeModel(model, SHARE());
   assert.equal(clean.quality, undefined);
   assert.ok(clean.receipts.every((r) => r.imageUrl === '[hidden]'));
-  assert.ok(c.sanitizeModel(model, { ...SHARE(), receiptLinks: true }).receipts.every((r) => r.imageUrl === 'img'));
+  assert.ok(c.sanitizeModel(model, { ...SHARE(), receiptLinks: true }).receipts.every((r) => r.imageUrl === '[hidden]')); // raw Drive URLs never leave
   const s = SHARE();
   assert.equal(c.checkRequestedScope(s, { departmentIds: [2] }), false);
   assert.equal(c.checkRequestedScope(s, { range: { from: '2026-11-30', to: '2026-12-05' } }), false);
@@ -508,7 +508,35 @@ function testDriveId() {
   assert.equal(driveFileId(''), null);
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService], ['drive id', testDriveId]];
+async function testReviewFixesC() {
+  const c = mod('sharing/core'), sv = mod('sharing/service');
+  // settings are whitelisted and type-checked
+  const ok = c.parseShareSettings({ ...SHARE(), extra: 'x' });
+  assert.ok(ok && !('extra' in ok));
+  assert.equal(c.parseShareSettings({ ...SHARE(), receiptLinks: 'false' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), departmentIds: '5' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), departmentIds: [] }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), range: { from: 'x', to: '2026-12-31' } }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), basis: 'NOPE' }), null);
+  assert.equal(c.parseShareSettings({ ...SHARE(), comparison: 'CUSTOM' }), null);
+  assert.equal(c.parseShareSettings(null), null);
+  // a snapshot fails closed when the creator loses one of its departments
+  let scope = 'ALL';
+  const repo = memRepo(), clock = new Date('2026-12-21T00:00:00Z');
+  const deps = { repo, now: () => clock, creatorScope: async () => scope, loadInput: async () => fx(), today: () => '2026-12-21', newId: () => 'id1' };
+  const snap = await sv.createShare(deps, { userId: 'boss', scope: 'ALL' }, { name: 's', mode: 'SNAPSHOT', settings: { ...SHARE(), departmentIds: [1, 2] } });
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, true);
+  scope = { departmentIds: [1] };
+  assert.equal((await sv.resolveShare(deps, snap.token)).ok, false);
+  // comparison never reaches before the permitted range
+  scope = 'ALL';
+  const live = await sv.createShare(deps, { userId: 'boss', scope: 'ALL' }, { name: 'l', mode: 'LIVE', settings: { ...SHARE(), comparison: 'PREVIOUS_PERIOD' } });
+  const model = (await sv.resolveShare(deps, live.token)).model;
+  assert.equal(model.previous, null);
+  assert.equal(model.comparison.mode, 'NONE');
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf], ['requests', testRequests], ['share core', testShareCore], ['share service', testShareService], ['drive id', testDriveId], ['review fixes C', testReviewFixesC]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {

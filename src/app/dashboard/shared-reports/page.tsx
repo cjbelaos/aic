@@ -33,7 +33,7 @@ export default function Page() {
   }, [load]);
 
   async function act(id: string, body: object, done: string) {
-    const res = await fetch(`/api/shared-reports/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`/api/shared-reports/manage/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) { toast.error(out.error ?? "That did not work."); return; }
     if (out.url) setFresh({ id, url: out.url });

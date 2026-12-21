@@ -20,7 +20,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const meta = await drive.files.get({ fileId, fields: "properties" });
     if (meta.data.properties?.purpose === "liquidation-return") return unavailable();
     const file = await drive.files.get({ fileId, alt: "media" }, { responseType: "arraybuffer" });
-    return new NextResponse(Buffer.from(file.data as ArrayBuffer), { headers: { ...SHARE_HEADERS, "Content-Type": String(file.headers["content-type"] || "image/png") } });
+    // Only images and PDFs are served inline; anything else (html, svg, scripts) is refused, and nothing is sniffed.
+    const type = String(file.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!/^image\/(png|jpe?g|gif|webp|heic|heif|bmp)$/.test(type) && type !== "application/pdf") return unavailable();
+    return new NextResponse(Buffer.from(file.data as ArrayBuffer), { headers: {
+      ...SHARE_HEADERS, "Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+    } });
   } catch {
     return unavailable();
   }

@@ -22,8 +22,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const s = result.record.settings;
   if ((format === "xlsx" && !s.excel) || (format === "pdf" && !s.pdf)) return unavailable(); // direct requests obey the same switches as the buttons
 
-  const model = result.model;
-  const tables = buildExportTables(model, sections, { receiptLinks: s.receiptLinks });
+  // Receipt links in a shared file point at the token-checked route, never at raw Drive URLs.
+  const origin = request.nextUrl.origin;
+  const withLinks = s.receipts && s.receiptLinks;
+  const model = {
+    ...result.model,
+    receipts: result.model.receipts.map((r) => ({
+      ...r, imageUrl: withLinks && r.imageUrl ? `${origin}/api/shared-reports/${encodeURIComponent(token)}/receipt/${encodeURIComponent(r.receiptItemId)}` : "",
+    })),
+  };
+  const tables = buildExportTables(model, sections, { receiptLinks: withLinks });
   const meta = {
     title: `Expense Analytics · ${result.record.name}`, generatedAt: model.generatedAt, filterLines: effectiveFilterLines(model),
     trend: model.groups.MONTH.map((n) => ({ label: n.label, centavos: n.centavos })),
