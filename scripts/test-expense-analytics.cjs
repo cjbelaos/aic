@@ -6,7 +6,7 @@ const cache = {};
 function load(file, mocks = {}) {
   const mod = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.React },
   }).outputText;
   new Function('require', 'module', 'exports', code)(id => id in mocks ? mocks[id] : require(id), mod, mod.exports);
   return mod.exports;
@@ -17,7 +17,7 @@ const aliases = new Proxy({}, {
   has: (_, id) => typeof id === 'string' && (id.startsWith(PREFIX) || id === '@/lib/liquidation-returns'),
   get: (_, id) => id === '@/lib/liquidation-returns' ? (cache.ret ??= load('src/lib/liquidation-returns.ts')) : mod(id.slice(PREFIX.length)),
 });
-const mod = (name) => cache[name] ??= load(D + name + '.ts', aliases);
+const mod = (name) => cache[name] ??= load(D + name + (fs.existsSync(D + name + '.tsx') ? '.tsx' : '.ts'), aliases);
 const money = () => mod('money');
 const classify = () => mod('classify');
 const periods = () => mod('periods');
@@ -338,7 +338,24 @@ async function testXlsx() {
   assert.ok(amounts.some((c) => c.value === 10)); // 1000 centavos stored as 10, numerically
 }
 
-const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx]];
+async function testPdf() {
+  const tb = mod('exportTables');
+  const model = reportFor({ basis: 'APPROVAL' });
+  const ids = tb.SECTIONS.map((s) => s.id);
+  const meta = { title: 'Expense Analytics', generatedAt: model.generatedAt, filterLines: tb.effectiveFilterLines(model), trend: model.groups.MONTH.map((n) => ({ label: n.label, centavos: n.centavos })) };
+  const pdf = await mod('exportPdf').renderPdf(tb.buildExportTables(model, ids), meta);
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+  assert.ok(pdf.length > 2048);
+  // empty data and a long table (page breaks, repeated header) do not throw
+  const empty = reportFor({ range: { from: '2020-01-01', to: '2020-01-31' } });
+  await mod('exportPdf').renderPdf(tb.buildExportTables(empty, ids), meta);
+  const big = reportFor({ basis: 'APPROVAL' });
+  big.receipts = Array.from({ length: 200 }, (_, i) => ({ ...big.receipts[0], receiptItemId: 'b' + i, description: 'Row ' + i }));
+  const long = await mod('exportPdf').renderPdf(tb.buildExportTables(big, ['TRANSACTIONS']), meta);
+  assert.ok(long.length > pdf.length / 4);
+}
+
+const sections = [['money+classify', testMoney], ['periods', testPeriods], ['model', testModel], ['budget', testBudget], ['insights', testInsights], ['access+report', testAccess], ['review fixes', testReview], ['export tables', testExportTables], ['xlsx', testXlsx], ['pdf', testPdf]];
 module.exports = { load, mod, sections };
 if (require.main === module) {
   (async () => {
