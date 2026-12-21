@@ -264,6 +264,7 @@ export default function DeliveryReleasePage() {
   const [editNoChargeNote, setEditNoChargeNote] = useState("");
   const [editComments, setEditComments] = useState("");
   const [editForCompanyId, setEditForCompanyId] = useState("");
+  const [editCompanyId, setEditCompanyId] = useState("");
   const [editDeliveredBy, setEditDeliveredBy] = useState("");
   const [editStatus, setEditStatus] = useState("");
   const [editLineItems, setEditLineItems] = useState<LineItem[]>([]);
@@ -522,14 +523,14 @@ export default function DeliveryReleasePage() {
     [contracts, effectiveForCompanyId],
   );
   const editForOptions = useMemo(() => {
-    const options = forCompanyOptions(companies, editTarget?.companyId ?? "");
+    const options = forCompanyOptions(companies, editCompanyId);
     const stored = editTarget?.forCompanyId;
     // Keep a stored client that is now inactive, so editing doesn't silently drop it.
     if (stored && !options.some((o) => o.value === stored)) {
       options.push({ value: stored, label: companies.find((c) => c.companyId === stored)?.companyName || stored });
     }
     return options;
-  }, [companies, editTarget]);
+  }, [companies, editTarget, editCompanyId]);
 
   const warehouseName = (id: string) => warehouses.find((w) => w.warehouseId === id)?.name || id || "this warehouse";
   const productIdOf = (line: { productId?: string; productCode?: string }) =>
@@ -683,6 +684,7 @@ export default function DeliveryReleasePage() {
     if (editing) {
       editChanged.current = true;
       setEditSalesOrderId(order.salesOrderId);
+      setEditCompanyId(order.customerId);
       setEditReferenceMode("SALES_ORDER");
       setEditTrNo("");
       setEditPoNo(order.customerPONo || "");
@@ -1429,6 +1431,7 @@ export default function DeliveryReleasePage() {
       setEditNoChargeNote(editTarget.noChargeNote || "");
       setEditComments(editTarget.comments);
       setEditForCompanyId(editTarget.forCompanyId || "");
+      setEditCompanyId(editTarget.companyId || "");
       setEditDeliveredBy(
         editTarget.deliveredById
           ? `user:${editTarget.deliveredById}`
@@ -1531,6 +1534,7 @@ export default function DeliveryReleasePage() {
       const payload = {
         date: editDate,
         poNo: editPoNo,
+        ...(editCompanyId && editCompanyId !== editTarget.companyId ? { companyId: editCompanyId } : {}),
         warehouseId: editWarehouseId || undefined,
         ...referencePayload(editReferenceMode, editSalesOrderId, editTrNo, editNoChargeReason, editNoChargeNote),
         comments: editComments,
@@ -1567,7 +1571,7 @@ export default function DeliveryReleasePage() {
         toast.message("Sent for approval. It can be printed once a manager approves it.");
       } else if (updatedDrNumber > 0 && ["created", "printed", "completed"].includes(res.status)) {
         try {
-          await deliveryService.savePdfToDrive(updatedDrNumber, editTarget.companyName, editDate);
+          await deliveryService.savePdfToDrive(updatedDrNumber, res?.companyName || editTarget.companyName, editDate);
         } catch {
           toast.warning("Receipt saved. The Drive PDF could not be updated.", {
             duration: Infinity,
@@ -2111,11 +2115,21 @@ export default function DeliveryReleasePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="edit-customer">Customer</Label>
-                <Input
-                  id="edit-customer"
-                  value={editTarget?.companyName ?? ""}
-                  readOnly
-                  className="bg-muted"
+                <SearchableSelect
+                  value={editCompanyId}
+                  triggerProps={{ id: "edit-customer", "aria-label": "Customer name" }}
+                  onValueChange={(v) => {
+                    if (v === editCompanyId) return;
+                    editChanged.current = true;
+                    setEditCompanyId(v);
+                    // The FOR client belongs to the old customer; a linked Sales Order must still match.
+                    setEditForCompanyId("");
+                    if (editReferenceMode === "SALES_ORDER" && editSalesOrderId && editSalesOrderId !== editTarget?.salesOrderId) {
+                      setEditSalesOrderId("");
+                    }
+                  }}
+                  options={companyOptions}
+                  placeholder="Select Customer"
                 />
               </div>
               <div className="space-y-2">

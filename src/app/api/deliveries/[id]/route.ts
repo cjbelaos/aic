@@ -216,8 +216,18 @@ async function updateDeliveryRelease(session: SessionUser, drNumber: number, bod
         return NextResponse.json({ error: `This DR already counted toward Sales Order ${previous.order.salesOrderNo}, so its Sales Order can't be changed.` }, { status: 422 });
       }
     }
+    // Changing the customer (a wrong client was picked): the DR must not already be tied to the old one.
+    const companyChanged = Boolean(body.companyId) && body.companyId !== stored?.companyId;
+    if (companyChanged) {
+      if ((await getContractReleases()).some((r) => r.drNumber === drNumber && r.status !== "Deleted")) {
+        return NextResponse.json({ error: "This DR released contract items, so its customer can't change." }, { status: 422 });
+      }
+    }
     if (linkedOrderId) {
       const order = await getOrderDetail(linkedOrderId);
+      if (companyChanged && order.order.customerId !== body.companyId) {
+        return NextResponse.json({ error: "The linked Sales Order belongs to a different customer. Choose that order's customer, or pick another Sales Order." }, { status: 422 });
+      }
       if (linkedOrderId !== storedOrderId) {
         if (order.order.orderStatus !== "CONFIRMED" && order.order.orderStatus !== "ON_HOLD") {
           return NextResponse.json({ error: "A Delivery Release can be linked only to a confirmed or on-hold Sales Order." }, { status: 422 });
