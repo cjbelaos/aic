@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { LogOut, UserRound, ChevronDown, PenLine, Loader2 } from "lucide-react";
+import { LogOut, UserRound, ChevronDown, ChevronsUpDown, PenLine, Loader2 } from "lucide-react";
 import { UserAvatar } from "@/components/user-avatar";
 import { ACCOUNT_UPDATED_EVENT } from "@/lib/accountEvents";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ interface StoredUser {
   isSuperAdmin?: boolean;
 }
 
-export function UserMenu() {
+export function UserMenu({ variant = "header" }: { variant?: "header" | "sidebar" }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [user, setUser] = useState<StoredUser>({ userName: "User" });
@@ -110,9 +110,34 @@ export function UserMenu() {
 
   const displayName = user.fullName || user.userName || "User";
   const viewOnly = user.userRoleId === ACCOUNTING_ROLE_ID && !user.isSuperAdmin;
+  const roleLabel = user.isSuperAdmin
+    ? "Super Admin"
+    : user.userRoleId === 1
+      ? "Admin"
+      : viewOnly
+        ? "Accounting (View Only)"
+        : "User";
+  const inSidebar = variant === "sidebar";
 
   return (
     <div ref={menuRef} className="relative">
+      {inSidebar ? (
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-xl p-1.5 text-left outline-hidden ring-sidebar-ring transition-colors hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-expanded={open}
+          aria-haspopup="true"
+          aria-label={`Account menu for ${displayName}`}
+        >
+          <UserAvatar name={displayName} avatar={user.avatar} size={28} />
+          <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+            <span className="block truncate text-xs font-semibold leading-tight">{displayName}</span>
+            <span className="block truncate text-[10px] font-medium uppercase leading-tight tracking-wider text-muted-foreground">{roleLabel}</span>
+          </span>
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden" />
+        </button>
+      ) : (
       <Button
         type="button"
         variant="ghost"
@@ -129,10 +154,15 @@ export function UserMenu() {
           }`}
         />
       </Button>
+      )}
 
       {open && (
         <div
-          className="absolute right-0 z-50 mt-1 w-56 origin-top-right rounded-md border border-border bg-popover p-1 shadow-md"
+          className={
+            inSidebar
+              ? "absolute bottom-full left-0 z-50 mb-2 w-56 origin-bottom-left rounded-xl border border-border bg-popover p-1 shadow-lg group-data-[collapsible=icon]:bottom-0 group-data-[collapsible=icon]:left-full group-data-[collapsible=icon]:mb-0 group-data-[collapsible=icon]:ml-3"
+              : "absolute right-0 z-50 mt-1 w-56 origin-top-right rounded-md border border-border bg-popover p-1 shadow-md"
+          }
           role="menu"
         >
           <div className="flex items-center gap-2 rounded-sm px-3 py-2">
@@ -140,15 +170,7 @@ export function UserMenu() {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{displayName}</p>
               {(user.userRoleId || user.isSuperAdmin) && (
-                <p className="text-xs text-muted-foreground capitalize">
-                  {user.isSuperAdmin
-                    ? "Super Admin"
-                    : user.userRoleId === 1
-                      ? "Admin"
-                      : viewOnly
-                        ? "Accounting (View Only)"
-                        : "User"}
-                </p>
+                <p className="text-xs text-muted-foreground capitalize">{roleLabel}</p>
               )}
             </div>
           </div>

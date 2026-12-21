@@ -26,20 +26,22 @@ export default function DashboardLayout({
           {/* Added min-w-0 to prevent the flex item from expanding beyond its boundary container */}
           <div className="flex min-h-screen flex-1 min-w-0 flex-col overflow-hidden">
             {/* ── Top header bar ─────────────────────────────── */}
-            <header className="sticky top-0 z-20 h-14 shrink-0 bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-              <div className="flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-4">
+            {/* Same surface, radius, border and 8px gutter as the floating sidebar, and the same 56px height as its logo row, so the two read as one chrome. */}
+            <header className="sticky top-0 z-20 shrink-0 px-2 pt-2">
+              <div className="flex h-14 items-center gap-2 rounded-xl border border-sidebar-border bg-sidebar px-3 text-sidebar-foreground shadow-card sm:gap-3">
                 {/* Left: sidebar trigger + page title */}
-                <SidebarTrigger className="-ml-1" />
+                <SidebarTrigger className="size-8 rounded-xl" />
                 <Separator orientation="vertical" className="h-5 data-vertical:self-center" />
                 <div className="min-w-0">
                   <DashboardPageTitle />
                 </div>
 
                 {/* Right: admin bell + theme toggle + user menu */}
-                <div className="ml-auto flex items-center gap-1 flex-shrink-0">
+                <div className="ml-auto flex flex-shrink-0 items-center gap-1 [&_[data-slot=button]]:rounded-xl">
                   <InactiveProductBell />
                   <ThemeToggle />
-                  <UserMenu />
+                  {/* Desktop shows the account menu in the sidebar footer; phones keep it here. */}
+                  <div className="md:hidden"><UserMenu /></div>
                 </div>
               </div>
             </header>

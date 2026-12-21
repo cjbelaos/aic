@@ -42,6 +42,7 @@ import {
   Sidebar,
   SidebarContent,
   SidebarHeader,
+  SidebarFooter,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -52,8 +53,8 @@ import {
   SidebarGroupLabel,
   SidebarGroupContent,
   useSidebar,
-  SidebarSeparator,
 } from "@/components/ui/sidebar";
+import { UserMenu } from "@/components/user-menu";
 import { ACCOUNTING_ROLE_ID } from "@/lib/auth/accountingAccess";
 
 interface StoredUser {
@@ -151,7 +152,7 @@ function NavigationGroup({
   return (
     <SidebarGroup className="py-1">
       {!iconRail && (
-        <SidebarGroupLabel asChild className="h-10 justify-between text-left hover:bg-sidebar-accent md:h-8">
+        <SidebarGroupLabel asChild className="h-10 justify-between rounded-lg text-left text-[10px] font-semibold uppercase tracking-wider hover:bg-sidebar-accent md:h-8">
           <button type="button" aria-expanded={open} aria-controls={contentId} onClick={toggle}>
             {label}
             <ChevronDown className={open ? "rotate-180" : undefined} />
@@ -177,6 +178,8 @@ export function AppSidebar() {
   const [canSeeMonthlySummary, setCanSeeMonthlySummary] = useState(false);
   const [canSeeExpenseAnalytics, setCanSeeExpenseAnalytics] = useState(false);
   const [canManageFuelPrice, setCanManageFuelPrice] = useState(false);
+  // Collapsed rail: the item whose sub-links are showing, positioned beside it (fixed, so the scrolling rail cannot clip it).
+  const [flyout, setFlyout] = useState<{ href: string; top: number; left: number } | null>(null);
   const canSeeTravel = departmentId === 1 || superAdmin;
   const isAdmin = roleId === 1 || superAdmin;
   const viewOnly = roleId === ACCOUNTING_ROLE_ID && !superAdmin;
@@ -343,38 +346,63 @@ const sections: { label: string; items: NavigationItem[] }[] = [
   }
 
   const iconRail = !isMobile && state === "collapsed";
-  const activeStyle = "data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground";
+  const activeStyle = "rounded-lg data-[active=true]:[&>svg]:text-sidebar-primary data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold data-[active=true]:text-sidebar-accent-foreground";
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar collapsible="icon" variant="floating">
       <SidebarHeader className="h-14 shrink-0 justify-center border-b border-sidebar-border p-0">
         <Link
           href="/dashboard"
           aria-label="AIC dashboard"
-          className="flex h-full items-center gap-2 px-3 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+          className="flex h-full items-center gap-2 rounded-t-xl px-3 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
         >
           <Image src="/logo.png" alt="" width={28} height={28} className="shrink-0 object-contain" />
-          <span className="text-base font-bold tracking-tight text-primary group-data-[collapsible=icon]:hidden">AIC</span>
+          <span className="bg-linear-to-r from-[oklch(0.42_0.16_264)] via-[oklch(0.55_0.12_225)] to-[oklch(0.56_0.16_140)] bg-clip-text text-lg font-extrabold leading-none tracking-[0.16em] text-transparent group-data-[collapsible=icon]:hidden dark:from-[oklch(0.76_0.12_240)] dark:via-[oklch(0.8_0.12_200)] dark:to-[oklch(0.82_0.18_135)]">AIC</span>
         </Link>
       </SidebarHeader>
 
       <SidebarContent role="navigation" aria-label="Dashboard navigation">
-        {visibleSections.map(({ label, items }, index) => (
+        {visibleSections.map(({ label, items }) => (
           <Fragment key={label}>
-            {index > 0 && <SidebarSeparator />}
             <NavigationGroup
               label={label}
               active={items.some((item) => isActive(item) || item.children?.some(isActive))}
               route={pathname}
             >
               {items.map((item) => (
-                <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton asChild isActive={isActive(item) || (iconRail && item.children?.some(isCurrent))} tooltip={item.label} className={activeStyle}>
+                <SidebarMenuItem
+                  key={item.href}
+                  onMouseEnter={item.children && iconRail ? (event) => { const box = event.currentTarget.getBoundingClientRect(); setFlyout({ href: item.href, top: box.top, left: box.right }); } : undefined}
+                  onMouseLeave={item.children && iconRail ? () => setFlyout(null) : undefined}
+                  onFocus={item.children && iconRail ? (event) => { const box = event.currentTarget.getBoundingClientRect(); setFlyout({ href: item.href, top: box.top, left: box.right }); } : undefined}
+                  onBlur={item.children && iconRail ? (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFlyout(null); } : undefined}
+                >
+                  <SidebarMenuButton asChild isActive={isActive(item) || (iconRail && item.children?.some(isCurrent))} tooltip={item.children && iconRail ? undefined : item.label} className={activeStyle}>
                     <Link href={item.href} aria-current={isCurrent(item) ? "page" : isActive(item) ? "location" : undefined}>
                       <item.icon />
                       <span>{item.label}</span>
                     </Link>
                   </SidebarMenuButton>
+                  {item.children && iconRail && flyout?.href === item.href && (
+                    <div className="fixed z-50 pl-3" style={{ top: flyout.top, left: flyout.left }}>
+                      <div role="menu" aria-label={item.label} className="w-48 rounded-xl border border-sidebar-border bg-popover p-1 text-popover-foreground shadow-lg">
+                        <p className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{item.label}</p>
+                        {item.children.map((child) => (
+                          <Link
+                            key={child.href}
+                            href={child.href}
+                            role="menuitem"
+                            aria-current={isCurrent(child) ? "page" : undefined}
+                            className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sidebar-accent data-[active=true]:bg-sidebar-accent data-[active=true]:font-semibold"
+                            data-active={isCurrent(child)}
+                          >
+                            <child.icon className="size-4 shrink-0" />
+                            <span className="truncate">{child.label}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {item.children && (
                     <SidebarMenuSub>
                       {item.children.map((child) => (
@@ -395,6 +423,10 @@ const sections: { label: string; items: NavigationItem[] }[] = [
           </Fragment>
         ))}
       </SidebarContent>
+
+      <SidebarFooter className="shrink-0 border-t border-sidebar-border">
+        <UserMenu variant="sidebar" />
+      </SidebarFooter>
     </Sidebar>
   );
 }

@@ -51,7 +51,7 @@ export function InactiveProductBell() {
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative" aria-label={label}>
+              <Button variant="ghost" size="icon" className="relative size-8" aria-label={label}>
                 <Bell className="h-4 w-4" />
                 {documentCount > 0 && (
                   <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold leading-none text-white dark:text-background">
