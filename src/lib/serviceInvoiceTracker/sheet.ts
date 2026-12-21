@@ -47,12 +47,22 @@ export function configuredId(name: string, live: string): string {
 const isBlank = (value: unknown) => value == null || value === "";
 const isFormula = (value: unknown) => typeof value === "string" && value.startsWith("=");
 
-export async function readTrackerSnapshot(sheets: sheets_v4.Sheets): Promise<TrackerSnapshot> {
-  const spreadsheetId = configuredId("SERVICE_INVOICE_TRACKER_SPREADSHEET_ID", TRACKER_SPREADSHEET_ID);
-  const sheetId = Number(process.env.SERVICE_INVOICE_TRACKER_SHEET_ID || TRACKER_SHEET_ID);
+/** Which tracker tab a snapshot reads. Service Invoice is the default. */
+export interface TrackerTarget { label?: string; spreadsheetEnvs?: string[]; sheetIdEnv?: string; defaultSheetId?: number }
+
+export function resolveTrackerTarget(target: TrackerTarget = {}): { label: string; spreadsheetId: string; sheetId: number } {
+  const envs = target.spreadsheetEnvs ?? ["SERVICE_INVOICE_TRACKER_SPREADSHEET_ID"];
+  const set = envs.find(name => process.env[name]?.trim());
+  const spreadsheetId = set ? process.env[set]!.trim() : configuredId(envs[0], TRACKER_SPREADSHEET_ID);
+  const sheetId = Number(process.env[target.sheetIdEnv ?? "SERVICE_INVOICE_TRACKER_SHEET_ID"] || target.defaultSheetId || TRACKER_SHEET_ID);
+  return { label: target.label ?? "Service Invoice", spreadsheetId, sheetId };
+}
+
+export async function readTrackerSnapshot(sheets: sheets_v4.Sheets, target: TrackerTarget = {}): Promise<TrackerSnapshot> {
+  const { label, spreadsheetId, sheetId } = resolveTrackerTarget(target);
   const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title,gridProperties(rowCount))" });
   const tab = metadata.data.sheets?.find(sheet => sheet.properties?.sheetId === sheetId);
-  if (!tab?.properties?.title) throw new Error("Service Invoice tracker tab was not found.");
+  if (!tab?.properties?.title) throw new Error(`${label} tracker tab was not found.`);
   const title = `'${tab.properties.title.replace(/'/g, "''")}'`;
   const directorySpreadsheetId = configuredId("SERVICE_INVOICE_DIRECTORY_SPREADSHEET_ID", DIRECTORY_SPREADSHEET_ID);
   // Tracker rows need FORMULA render (to spot formulas). The directory is read from its source, which
@@ -62,7 +72,7 @@ export async function readTrackerSnapshot(sheets: sheets_v4.Sheets): Promise<Tra
     sheets.spreadsheets.values.get({ spreadsheetId: directorySpreadsheetId, range: "'Client Directory'!A1:G", valueRenderOption: "UNFORMATTED_VALUE" }),
   ]);
   const rows = (response.data.valueRanges?.[0]?.values ?? []) as unknown[][];
-  if (EXPECTED_HEADER.some((name, index) => rows[0]?.[index] !== name)) throw new Error("Service Invoice tracker headers changed; sync stopped to protect its data.");
+  if (EXPECTED_HEADER.some((name, index) => rows[0]?.[index] !== name)) throw new Error(`${label} tracker headers changed; sync stopped to protect its data.`);
   const directoryRows = (directory.data.values ?? []) as unknown[][];
   if (Object.entries(DIRECTORY_HEADER).some(([index, name]) => directoryRows[0]?.[Number(index)] !== name)) throw new Error("SALES ORDER TRACKER Client Directory headers changed; sync stopped to protect its data.");
   const directoryNames = new Set(directoryRows.slice(1).map(row => String(row[1] ?? "")).filter(Boolean));

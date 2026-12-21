@@ -54,6 +54,113 @@ test('cancelledSalesRowFromLastWritten keeps only the category', () => {
   assert.deepEqual(projection().cancelledSalesRowFromLastWritten(['Parts', 'P', 46377, 'X', 'd', 5]), { a: 'Parts', b: 'CANCELLED', c: '', e: '', h: '', j: '' });
 });
 
+// ---------- Task 2: sync ----------
+const HEADER = ['Category', 'Purchase Order No.', 'Date', 'Invoice No.', 'Customer Name', 'TIN', 'Address', 'Description', 'Classification', 'Total Amount'];
+const LOOKUP_F = "=ifna(xlookup(E2,'Client Directory'!$B$2:$B,'Client Directory'!$F$2:$F),\"\")";
+const LOOKUP_G = "=ifna(xlookup(E2,'Client Directory'!$B$2:$B,'Client Directory'!$G$2:$G),\"\")";
+const trackerRow = (d, cells = {}) => { const row = ['', '', '', d, '', LOOKUP_F, LOOKUP_G, '', '', '']; for (const [k, v] of Object.entries(cells)) row[Number(k)] = v; return row; };
+const TRACKER_ID = '1izCz-qWLqLhAxOeUtn8qp11iLpdxRn3qnhxumutB43A';
+const SOURCE_ID = '14G57IKQ73FCxjZyba216vZlsbsqPYsgPGsjVKzcyzwY';
+const salesWorld = ({ trackerRows, dbRows, summaries, directory = ['X'], companies, readDelay = 0, log = [] }) => {
+  const calls = [];
+  const db = { rows: dbRows };
+  const sheets = { spreadsheets: {
+    get: async () => ({ data: { sheets: [{ properties: { sheetId: 355757038, title: 'Sales Invoice', gridProperties: { rowCount: 1481 } } }] } }),
+    batchUpdate: async (req) => { calls.push(['trackerBatchUpdate', req]); },
+    values: {
+      get: async (req) => {
+        if (req.spreadsheetId === SOURCE_ID) return { data: { values: [['', 'Company Name', '', '', '', 'TIN', 'Address'], ...directory.map(n => ['', n, '', '', '', '', ''])] } };
+        assert.equal(req.spreadsheetId, 'db'); calls.push(['dbGet', req.range]); return { data: { values: db.rows } };
+      },
+      batchGet: async (req) => {
+        if (req.spreadsheetId === TRACKER_ID) { log.push('start'); if (readDelay) await new Promise(r => setTimeout(r, readDelay)); log.push('end'); return { data: { valueRanges: [{ values: trackerRows }] } }; }
+        return { data: { valueRanges: req.ranges.map(range => ({ values: [[db.rows[Number(range.match(/T(\d+)$/)[1]) - 1][19] ?? '']] })) } };
+      },
+      append: async (req) => { calls.push(['append', req]); },
+      batchUpdate: async (req) => { calls.push(['dbWrite', req]); for (const entry of req.requestBody.data) { assert.match(entry.range, /^SalesInvoices!T/); db.rows[Number(entry.range.match(/T(\d+)$/)[1]) - 1][19] = entry.values[0][0]; } },
+    },
+  } };
+  const mocks = {
+    '@/lib/googleSheets': { getSheetsClient: async () => sheets, getDatabaseSpreadsheetId: async () => 'db' },
+    '@/lib/serviceInvoiceSheets': { getServiceInvoices: async () => [] },
+    '@/lib/salesInvoiceSheets': { getServiceInvoices: async () => summaries() },
+    '@/lib/companySheets': { getCompanies: async () => companies ?? [{ companyId: 'C1', companyName: 'X', tin: '1', address: 'A' }] },
+    '@/lib/salesOrders/repository': { readSalesOrderItemsAll: async () => [] },
+  };
+  const serviceSync = load('src/lib/serviceInvoiceTracker/sync.ts', mocks);
+  const salesSync = load('src/lib/salesInvoiceTracker/sync.ts', { ...mocks, '@/lib/serviceInvoiceTracker/sync': serviceSync });
+  return { calls, db, serviceSync, salesSync, log };
+};
+const dbRow = (no, status, meta = {}) => { const r = Array(21).fill(''); r[0] = no; r[8] = status; r[19] = JSON.stringify({ assignedPicUserId: 'U9', assignedPicName: 'Pic', manualCategories: ['Parts'], ...meta }); return r; };
+const summary = (no, extra = {}) => ({ invoiceNo: no, status: 'created', date: '2026-12-21', customerId: 'C1', companyName: 'X', manualCategories: ['Consumables', 'Supplies'], items: [item('SEDIMENT FILTER', 1000)], ...extra });
+const salesTrackerRows = () => [HEADER, trackerRow('2311', { 0: 'Project', 4: 'OLD', 7: 'typed by accountants', 9: 5 }), trackerRow('2312', { 0: 'Project', 4: 'OLD', 7: 'typed by accountants', 9: 6 })];
+
+test('sales sync: 2313 is appended; 2251-2312 are never planned', async () => {
+  const w = salesWorld({ trackerRows: salesTrackerRows(), dbRows: [Array(21).fill('H'), dbRow('2311', 'created'), dbRow('2312', 'created'), dbRow('2313', 'created')], summaries: () => [summary('2311'), summary('2312'), summary('2313', { poNo: 'SJEM-101526' })] });
+  const report = await w.salesSync.syncSalesInvoicesToTracker();
+  assert.deepEqual(report.results.map(r => [r.invoiceNo, r.outcome, r.row]), [['2313', 'added', 4]]);
+  const batch = w.calls.find(c => c[0] === 'trackerBatchUpdate')[1].requestBody.requests;
+  assert.ok(batch.every(r => !r.updateCells || r.updateCells.range.startRowIndex === 3), 'only row 4 is written');
+  const written = batch.filter(r => r.updateCells).map(r => r.updateCells.rows[0].values.map(v => v.userEnteredValue && (v.userEnteredValue.stringValue ?? v.userEnteredValue.numberValue)));
+  assert.deepEqual(written[0], ['Supplies/ Consumables', 'SJEM-101526', 46377]);
+  assert.ok(written.some(v => v[0] === '2313'), 'D written on the appended row');
+});
+
+test('sales sync: metadata keeps the PIC and categories beside trackerSync', async () => {
+  const w = salesWorld({ trackerRows: salesTrackerRows(), dbRows: [Array(21).fill('H'), dbRow('2313', 'created')], summaries: () => [summary('2313')] });
+  await w.salesSync.syncSalesInvoicesToTracker(['2313']);
+  const meta = JSON.parse(w.db.rows[1][19]);
+  assert.equal(meta.assignedPicUserId, 'U9'); assert.deepEqual(meta.manualCategories, ['Parts']);
+  assert.equal(meta.trackerSync.status, 'synced'); assert.equal(meta.trackerSync.row, 4);
+  assert.deepEqual(meta.trackerSync.values, ['Supplies/ Consumables', '', 46377, 'X', 'SEDIMENT FILTER', 1000]);
+});
+
+test('sales sync: cancelled invoice (customer unknown) gets the accountants\' CANCELLED row, not a failure', async () => {
+  const rows = [...salesTrackerRows(), trackerRow('2314')];
+  const w = salesWorld({ trackerRows: rows, dbRows: [Array(21).fill('H'), dbRow('2314', 'cancelled')], summaries: () => [summary('2314', { status: 'cancelled', customerId: 'GONE', manualCategories: ['Project'] })] });
+  const report = await w.salesSync.syncSalesInvoicesToTracker();
+  assert.deepEqual(report.results.map(r => [r.invoiceNo, r.outcome]), [['2314', 'added']]);
+  assert.deepEqual(JSON.parse(w.db.rows[1][19]).trackerSync.values, ['Project', 'CANCELLED', '', '', '', '']);
+  assert.deepEqual(w.calls.filter(c => c[0] === 'append'), [], 'no customer is added to the directory');
+});
+
+test('sales sync: deleted invoice never written is skipped; written one becomes CANCELLED keeping A', async () => {
+  const rows = [...salesTrackerRows(), trackerRow('2314', { 0: 'Parts', 2: 46377, 4: 'X', 7: 'd', 9: 5 })];
+  const w = salesWorld({ trackerRows: rows, dbRows: [Array(21).fill('H'), dbRow('2313', 'deleted'), dbRow('2314', 'deleted', { trackerSync: { status: 'synced', row: 4, syncedAt: 'x', values: ['Parts', '', 46377, 'X', 'd', 5] } })], summaries: () => [] });
+  const report = await w.salesSync.syncSalesInvoicesToTracker();
+  assert.deepEqual(report.results.map(r => [r.invoiceNo, r.outcome]), [['2314', 'updated']]);
+  assert.deepEqual(JSON.parse(w.db.rows[2][19]).trackerSync.values, ['Parts', 'CANCELLED', '', '', '', '']);
+});
+
+test('sales sync: a row an accountant filled for that number is left alone (needs_review)', async () => {
+  const rows = [...salesTrackerRows(), trackerRow('2313', { 0: 'Project', 4: 'TYPED', 7: 'by hand', 9: 9 })];
+  const w = salesWorld({ trackerRows: rows, dbRows: [Array(21).fill('H'), dbRow('2313', 'created')], summaries: () => [summary('2313')] });
+  const report = await w.salesSync.syncSalesInvoicesToTracker();
+  assert.equal(report.results[0].outcome, 'needs_review');
+  assert.deepEqual(w.calls.filter(c => c[0] === 'trackerBatchUpdate'), []);
+});
+
+test('sales sync: new customer is added to the Client Directory once', async () => {
+  const w = salesWorld({ trackerRows: salesTrackerRows(), dbRows: [Array(21).fill('H'), dbRow('2313', 'created'), dbRow('2314', 'created')], directory: ['OTHER'], summaries: () => [summary('2313'), summary('2314')] });
+  const report = await w.salesSync.syncSalesInvoicesToTracker();
+  assert.deepEqual(report.customersAdded, ['X']);
+  assert.equal(w.calls.filter(c => c[0] === 'append').length, 1);
+});
+
+test('service and sales syncs run one at a time', async () => {
+  const log = [];
+  const w = salesWorld({ trackerRows: salesTrackerRows(), dbRows: [Array(21).fill('H'), dbRow('2313', 'created')], summaries: () => [summary('2313')], readDelay: 20, log });
+  await Promise.all([w.salesSync.syncSalesInvoicesToTracker(['2313']), w.salesSync.syncSalesInvoicesToTracker(['2313'])]);
+  assert.deepEqual(log, ['start', 'end', 'start', 'end']);
+});
+
+test('sales sync: the sheet id is Sales Invoice 355757038 and the headers are checked', async () => {
+  const rows = salesTrackerRows(); rows[0] = [...HEADER]; rows[0][7] = 'Item';
+  const w = salesWorld({ trackerRows: rows, dbRows: [Array(21).fill('H'), dbRow('2313', 'created')], summaries: () => [summary('2313')] });
+  await assert.rejects(w.salesSync.syncSalesInvoicesToTracker(['2313']), { message: 'Sales Invoice tracker headers changed; sync stopped to protect its data.' });
+  assert.equal(JSON.parse(w.db.rows[1][19]).trackerSync.status, 'failed');
+});
+
 module.exports = { tests, test };
 if (require.main === module) {
   (async () => {
