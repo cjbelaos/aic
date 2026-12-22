@@ -1,4 +1,5 @@
-import { dbQuery, pgErrorCode, withTransaction } from "@/lib/db/postgres";
+import { pgErrorCode, withTransaction } from "@/lib/db/postgres";
+import { cachedRead } from "@/lib/db/readCache";
 import { getSession } from "@/lib/auth/session";
 import type { User } from "@/types/user";
 
@@ -61,7 +62,8 @@ async function actor(): Promise<string> {
 }
 
 export async function listUsers(): Promise<User[]> {
-  const rows = await dbQuery<UserRow>(
+  const rows = await cachedRead<UserRow>(
+    "aic.users",
     `select ${COLUMNS} from aic.users where btrim(coalesce(username, '')) <> '' order by source_row nulls last, created_at, user_id`,
   );
   return rows.map(toUser);

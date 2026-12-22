@@ -1,4 +1,4 @@
-import { dbQuery } from "@/lib/db/postgres";
+import { cachedRead } from "@/lib/db/readCache";
 import { SHEET_COLUMNS } from "@/lib/db/sheetColumns.generated";
 
 /**
@@ -34,13 +34,16 @@ const TIE_BREAKER = new Map(Object.values(SHEET_COLUMNS).map((spec) => [spec.tab
 
 export async function sheetRows(table: string, columns: string[], where = "true", params: unknown[] = []): Promise<string[][]> {
   if (!TABLE.test(table)) throw new Error(`Invalid table name: ${table}`);
-  // Inside a save, dbQuery reads through the save's transaction (as a savepoint), so the save sees
-  // its own writes and a tolerated read failure does not abort it.
-  const rows = await dbQuery<{ r: string[] }>(
+  // Inside a save, the read goes through the save's transaction (as a savepoint), so the save sees
+  // its own writes and a tolerated read failure does not abort it. Outside a save, an unchanged table
+  // is served from the read cache (egress: these whole-table reads were most of the database traffic).
+  const rows = await cachedRead<{ r: string[] }>(
+    table,
     `select array[${columns.join(", ")}] as r from ${table} where ${where} order by source_row nulls last, created_at nulls last${TIE_BREAKER.has(table) ? `, ${TIE_BREAKER.get(table)}` : ""}`,
     params,
   );
-  return rows.map((row) => row.r);
+  // Copies: callers may change the rows they get, and the cache keeps the originals.
+  return rows.map((row) => [...row.r]);
 }
 
 const columnIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
