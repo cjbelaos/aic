@@ -1062,6 +1062,92 @@ export const SHEET_COLUMNS: Record<string, { table: string; pk: string | null; h
       }
     }
   },
+  "VehicleBookings": {
+    "table": "aic.vehicle_bookings",
+    "pk": "booking_id",
+    "headers": [
+      "BookingId",
+      "VehicleId",
+      "StartAt",
+      "EndAt",
+      "DepartmentId",
+      "AssignedUserIds",
+      "Purpose",
+      "Notes",
+      "CreatedBy",
+      "CreatedAt",
+      "UpdatedBy",
+      "UpdatedAt"
+    ],
+    "columns": {
+      "BookingId": "coalesce(booking_id::text, '')",
+      "VehicleId": "coalesce(vehicle_id::text, import_raw->>'VehicleId', '')",
+      "StartAt": "coalesce(to_char(start_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "EndAt": "coalesce(to_char(end_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "DepartmentId": "coalesce(department_id::text, import_raw->>'DepartmentId', '')",
+      "AssignedUserIds": "coalesce(assigned_user_ids::text, '')",
+      "Purpose": "coalesce(purpose::text, '')",
+      "Notes": "coalesce(notes::text, '')",
+      "CreatedBy": "coalesce(created_by::text, '')",
+      "CreatedAt": "coalesce(to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')",
+      "UpdatedBy": "coalesce(updated_by::text, '')",
+      "UpdatedAt": "coalesce(to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), '')"
+    },
+    "targets": {
+      "BookingId": {
+        "column": "booking_id",
+        "type": "text"
+      },
+      "VehicleId": {
+        "column": "vehicle_id",
+        "type": "text"
+      },
+      "StartAt": {
+        "column": "start_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "EndAt": {
+        "column": "end_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "DepartmentId": {
+        "column": "department_id",
+        "type": "integer"
+      },
+      "AssignedUserIds": {
+        "column": "assigned_user_ids",
+        "type": "text"
+      },
+      "Purpose": {
+        "column": "purpose",
+        "type": "text"
+      },
+      "Notes": {
+        "column": "notes",
+        "type": "text"
+      },
+      "CreatedBy": {
+        "column": "created_by",
+        "type": "text"
+      },
+      "CreatedAt": {
+        "column": "created_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      },
+      "UpdatedBy": {
+        "column": "updated_by",
+        "type": "text"
+      },
+      "UpdatedAt": {
+        "column": "updated_at",
+        "type": "timestamptz",
+        "clock": "iso"
+      }
+    }
+  },
   "Miscellaneous": {
     "table": "aic.miscellaneous",
     "pk": "code",

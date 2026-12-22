@@ -37,6 +37,7 @@ import {
   PackageMinus,
   BadgeCheck,
   RefreshCw,
+  CalendarClock,
 } from "lucide-react";
 import {
   Sidebar,
@@ -178,6 +179,7 @@ export function AppSidebar() {
   const [canSeeMonthlySummary, setCanSeeMonthlySummary] = useState(false);
   const [canSeeExpenseAnalytics, setCanSeeExpenseAnalytics] = useState(false);
   const [canManageFuelPrice, setCanManageFuelPrice] = useState(false);
+  const [canSeeVehicleSchedule, setCanSeeVehicleSchedule] = useState(false);
   // Collapsed rail: the item whose sub-links are showing, positioned beside it (fixed, so the scrolling rail cannot clip it).
   const [flyout, setFlyout] = useState<{ href: string; top: number; left: number } | null>(null);
   const canSeeTravel = departmentId === 1 || superAdmin;
@@ -263,6 +265,21 @@ export function AppSidebar() {
     };
   }, [viewOnly]);
 
+  /** Vehicle Schedule: Admin department and Super Admin only; the server decides and enforces it. */
+  useEffect(() => {
+    if (viewOnly) return;
+    let mounted = true;
+    void fetch("/api/vehicle-schedule/access")
+      .then(async (response) => (response.ok ? ((await response.json()) as ReportAccessResponse).canAccess === true : false))
+      .catch(() => false)
+      .then((canAccess) => {
+        if (mounted) setCanSeeVehicleSchedule(canAccess);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [viewOnly]);
+
 const sections: { label: string; items: NavigationItem[] }[] = [
     { label: "Main", items: [
         { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -283,6 +300,7 @@ const sections: { label: string; items: NavigationItem[] }[] = [
         { href: "/dashboard/product-units", label: "Product Units", icon: Ruler },
         { href: "/dashboard/machines", label: "Machines", icon: Cpu },
         { href: "/dashboard/vehicles", label: "Vehicles", icon: Car },
+        ...(canSeeVehicleSchedule ? [{ href: "/dashboard/vehicle-schedule", label: "Vehicle Schedule", icon: CalendarClock }] : []),
     ] },
     { label: "Purchasing", items: [
         { href: "/dashboard/purchase-requests", label: "Purchase Requests", icon: ClipboardList },
