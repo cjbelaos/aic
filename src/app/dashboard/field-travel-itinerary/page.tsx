@@ -65,6 +65,7 @@ import {
   FTIRequestSummary,
   FTIRequestFull,
   isEditableStatus,
+  canWithdrawStatus,
   computeFuelCost,
   computeDetailTotal,
   getReturnApprovedBlockReason,
@@ -217,6 +218,7 @@ export default function FieldTravelItineraryPage() {
   const [sharingImage, setSharingImage] = useState(false);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [pullBackTarget, setPullBackTarget] = useState<FTIRequestSummary | null>(null);
   const [submittedFtiRef, setSubmittedFtiRef] = useState<string | null>(null);
   const [savingRow, setSavingRow] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -1683,6 +1685,17 @@ export default function FieldTravelItineraryPage() {
     }
   };
 
+  /** Returns a submitted request to draft and opens it for editing. */
+  const confirmPullBack = async () => {
+    if (!pullBackTarget) return;
+    const full = await ftiService.withdrawRequest(pullBackTarget.controlNo);
+    setPullBackTarget(null);
+    loadRequestIntoForm(full);
+    setViewMode("edit");
+    toast.success(`${full.controlNo} is a draft again. Submit it when you finish editing.`);
+    await loadFTIRequests();
+  };
+
   const handleDeleteListItem = (item: FTIRequestSummary) => {
     if (!isEditableStatus(item.status)) {
       toast.error(`Cannot delete: status is ${item.status}.`);
@@ -1877,6 +1890,17 @@ export default function FieldTravelItineraryPage() {
                   <Pencil className="h-4 w-4" />
                 </Button>
               )}
+              {canWithdrawStatus(item.status) && item.userId === formInfo?.currentUserId && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => setPullBackTarget(item)}
+                  title="Edit"
+                >
+                  <Pencil className="h-4 w-4" />
+                </Button>
+              )}
               {editable && (
                 <Button
                   variant="ghost"
@@ -1972,11 +1996,11 @@ export default function FieldTravelItineraryPage() {
             <CheckCircle2 className="h-16 w-16 text-success" />
             <h1 className="text-lg font-semibold">FTI Request Submitted</h1>
             <p className="text-muted-foreground">
-              Your request was sent to your approver and is now read-only.
+              Your request was sent to your approver.
             </p>
             <p className="text-xs text-muted-foreground">
-              Submitted by mistake? Ask your approver to request a change, and it
-              will be returned to you for editing.
+              Submitted by mistake? Use Edit on this request in the list, any time
+              before it is approved.
             </p>
             <div className="w-full rounded-lg border bg-muted px-4 py-3 font-mono text-xs break-all sm:text-sm">
               FTI Control No: {submittedFtiRef}
@@ -2052,6 +2076,16 @@ export default function FieldTravelItineraryPage() {
           description={`Delete ${deleteTarget?.controlNo} and all associated itinerary and expense records? This cannot be undone.`}
           onConfirm={confirmDelete}
           onClose={() => setDeleteTarget(null)}
+        />
+
+        <ConfirmSubmitDialog
+          open={!!pullBackTarget}
+          title="Edit this submitted request?"
+          description="It goes back to draft and leaves your approver's queue. Submit it again when you finish, or it will not be approved."
+          summary={[{ label: "FTI control no.", value: pullBackTarget?.controlNo || "" }]}
+          confirmLabel="Edit request"
+          onConfirm={confirmPullBack}
+          onClose={() => setPullBackTarget(null)}
         />
 
         {/* View breakdown modal */}
@@ -3004,7 +3038,7 @@ export default function FieldTravelItineraryPage() {
       <ConfirmSubmitDialog
         open={confirmSubmitOpen}
         title="Submit this FTI request?"
-        description="Once submitted, the request is sent to your approver and can no longer be edited. Check the details below first."
+        description="The request is sent to your approver. You can still edit it until it is approved. Check the details below first."
         summary={[
           { label: "FTI control no.", value: formData.ftiRef || "Assigned on submit" },
           { label: "Itinerary rows", value: String(sortedBatchItems.length) },

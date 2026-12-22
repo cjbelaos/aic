@@ -16,7 +16,7 @@ import {
 import { getUserApprovers } from "@/lib/userApproverSheets";
 import { getSession } from "@/lib/auth/session";
 import type { FTIDetailInput } from "@/types/fti";
-import { isEditableStatus, getReturnApprovedBlockReason } from "@/types/fti";
+import { isEditableStatus, canWithdrawStatus, getReturnApprovedBlockReason } from "@/types/fti";
 
 type RouteContext = { params: Promise<{ controlNo: string }> };
 export const maxDuration = 60;
@@ -108,7 +108,8 @@ async function patchRequest(req: NextRequest, context: RouteContext) {
 
     // A draft may not exist in the sheet yet (memory-stage). Only enforce
     // permission when the request already exists.
-    const full = await getFTIRequestFull(decoded);
+    // Read fresh: the requester may have pulled it back and resubmitted on another server.
+    const full = await getFTIRequestFull(decoded, true);
     if (full) {
       const isAdmin = session.userRoleId === 1;
       const isApprover = await isAuthorizedApprover(
@@ -121,18 +122,20 @@ async function patchRequest(req: NextRequest, context: RouteContext) {
       }
     }
 
-    // Only administrators may reopen a submitted request.
+    // The requester (or an admin) can pull a submitted request back to edit it
+    // until the approver has decided on it.
     if (body.action === "withdraw") {
       if (!full) {
         return NextResponse.json({ error: "Request not found" }, { status: 404 });
       }
-      if (session.userRoleId !== 1) {
+      const isAdmin = session.userRoleId === 1;
+      if ((!isAdmin && full.userId !== session.userId) || !canWithdrawStatus(full.status)) {
         return NextResponse.json(
-          { error: "Submitted FTI requests are read-only." },
+          { error: "Only the requester can edit a submitted FTI, and only before it is approved." },
           { status: 403 },
         );
       }
-      await withdrawFTIRequest(decoded, session.userId, body.force === true);
+      await withdrawFTIRequest(decoded, session.userId, isAdmin);
       return NextResponse.json(await getFTIRequestFull(decoded));
     }
 

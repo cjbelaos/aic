@@ -27,6 +27,7 @@ import {
   computeDetailTotal,
   computeFuelCost,
   isEditableStatus,
+  canWithdrawStatus,
   getReturnApprovedBlockReason,
 } from "@/types/fti";
 
@@ -1387,11 +1388,8 @@ async function withdrawFTIRequestUnlocked(
   if (isPostgresBackend()) {
     const req = (await getAllFTIRequests()).find((row) => row.controlNo === controlNo);
     if (!req) throw new Error(`FTI request ${controlNo} not found`);
-    if (req.status.toUpperCase() !== "SENT") {
-      throw new Error(`Cannot withdraw request ${controlNo}: status is "${req.status}". Only SENT requests can be withdrawn.`);
-    }
-    if (!force && req.approvedByUserId) {
-      throw new Error(`Cannot withdraw request ${controlNo}: an approver has already been assigned. Contact an administrator.`);
+    if (!canWithdrawStatus(req.status)) {
+      throw new Error(`Cannot withdraw request ${controlNo}: status is "${req.status}". Only submitted requests can be withdrawn.`);
     }
     if (!force && req.userId !== userId) throw new Error("You can only withdraw your own requests.");
     await txQuery(
@@ -1408,12 +1406,8 @@ async function withdrawFTIRequestUnlocked(
   const idx = all.findIndex((r) => r.controlNo === controlNo);
   if (idx === -1) throw new Error(`FTI request ${controlNo} not found`);
   const req = all[idx];
-  const st = (req.status || "").toUpperCase();
-  if (st !== "SENT") {
-    throw new Error(`Cannot withdraw request ${controlNo}: status is "${req.status}". Only SENT requests can be withdrawn.`);
-  }
-  if (!force && req.approvedByUserId) {
-    throw new Error(`Cannot withdraw request ${controlNo}: an approver has already been assigned. Contact an administrator.`);
+  if (!canWithdrawStatus(req.status || "")) {
+    throw new Error(`Cannot withdraw request ${controlNo}: status is "${req.status}". Only submitted requests can be withdrawn.`);
   }
   if (!force && req.userId !== userId) {
     throw new Error("You can only withdraw your own requests.");
