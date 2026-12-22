@@ -56,7 +56,7 @@ class FakeResponse {
 globalThis.Response = FakeResponse;
 const departments = [{ departmentId: 1, departmentName: 'After Sales' }, { departmentId: 3, departmentName: 'Admin' }];
 
-function routes({ session, superAdmin = false, postgres = true, recordDepartmentId }) {
+function routes({ session, superAdmin = false, postgres = true, recordDepartmentId, recordFails = false }) {
   const calls = [];
   const repo = {
     list: async () => { calls.push('list'); return []; },
@@ -71,7 +71,10 @@ function routes({ session, superAdmin = false, postgres = true, recordDepartment
     '@/lib/db/postgres': { isPostgresBackend: () => postgres },
     '@/lib/departmentSheets': { getDepartments: async () => departments },
     '@/lib/userSheets': {
-      getUserById: async (id) => (session && id === session.userId ? { userId: id, departmentId: recordDepartmentId ?? session.departmentId } : null),
+      getUserById: async (id) => {
+        if (recordFails) throw new Error('Sheets quota');
+        return session && id === session.userId ? { userId: id, departmentId: recordDepartmentId ?? session.departmentId } : null;
+      },
       getUsers: async () => [],
     },
     '@/lib/vehicleSheets': { getVehicles: async () => [] },
@@ -152,10 +155,25 @@ run('vehicle schedule', [
     assert.equal(core.monthGrid('2026-02').length, 4, 'Feb 2026 starts on Sunday and fills four weeks');
     assert.equal(core.shiftMonth('2026-12', 1), '2027-01');
     assert.equal(core.shiftMonth('2026-01', -1), '2025-12');
+    for (const bad of ['2026-00', '2026-13', '2026-1', 'Dec']) {
+      assert.equal(core.isYearMonth(bad), false, bad);
+      assert.throws(() => core.monthGrid(bad), /Invalid month/);
+      assert.throws(() => core.shiftMonth(bad, 1), /Invalid month/);
+    }
     assert.deepEqual(core.parseListRange('2026-11-29', '2027-01-02'), { from: '2026-11-28T16:00:00.000Z', to: '2027-01-02T16:00:00.000Z' });
     assert.equal(core.parseListRange('2026-12-02', '2026-12-01'), null);
     assert.equal(core.parseListRange('2026-01-01', '2026-12-31'), null, 'too long a window');
     assert.equal(core.parseListRange(null, '2026-12-01'), null);
+  }],
+  ['an older month load that finishes last is dropped', () => {
+    const loads = core.latestOnly();
+    const november = loads.begin();
+    const december = loads.begin();
+    assert.equal(loads.isLatest(december), true);
+    assert.equal(loads.isLatest(november), false, 'the older response would overwrite the newer month');
+    const january = loads.begin();
+    assert.equal(loads.isLatest(december), false);
+    assert.equal(loads.isLatest(january), true);
   }],
   ['times read in Manila time', () => {
     assert.equal(core.formatBookingRange(core.manilaInstant('2026-12-22', '08:00'), core.manilaInstant('2026-12-22', '17:00')).replace(/\s/g, ' '), 'Tue, Dec 22, 8:00 AM to 5:00 PM');
@@ -208,7 +226,7 @@ run('vehicle schedule', [
     const repo2 = fakeRepo({ vehicles: { 'VEH-1': liteAce }, activeUsers: ['u1', 'u2'] });
     await service.createBooking(repo2, 'a', input({ assignedUserIds: ['u2'] }));
     repo2.rows[0].assignedUserIds = ['gone'];
-    assert.ok(await service.updateBooking(repo2, 'a', 'b1', input({ assignedUserIds: ['gone'] })), 'a deactivated user already on it was refused');
+    assert.ok(await service.updateBooking(repo2, 'a', 'b1', input({ assignedUserIds: ['gone'] })), 'expected the edit to keep a deactivated user who was already on the booking');
     await rejects(service.updateBooking(repo2, 'a', 'b1', input({ assignedUserIds: ['gone', 'ghost'] })), 400, /active AIC user/);
   }],
   ['deleting: gone is gone', async () => {
@@ -237,6 +255,10 @@ run('vehicle schedule', [
     assert.equal((await moved.list.GET(req('?from=2026-12-01&to=2026-12-31'))).status, 403);
     const joined = routes({ session: user(1), recordDepartmentId: 3 });
     assert.equal((await joined.list.GET(req('?from=2026-12-01&to=2026-12-31'))).status, 200);
+    // A failed lookup must not fall back to the department in the cookie.
+    const unreadable = routes({ session: user(3), recordFails: true });
+    assert.equal((await unreadable.list.GET(req('?from=2026-12-01&to=2026-12-31'))).status, 403);
+    assert.equal((await (await unreadable.access.GET()).json()).canAccess, false);
   }],
   ['routes: Admin department and Super Admin get in; bad input is refused before any write', async () => {
     const admin = routes({ session: user(3) });

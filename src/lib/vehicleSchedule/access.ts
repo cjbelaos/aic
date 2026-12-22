@@ -10,13 +10,14 @@ import type { SessionUser } from "@/types/user";
 /**
  * Vehicle Schedule is for the Admin department and the Super Admin allow-list. The department is read from
  * the user's current record (not the cookie), so moving someone out of Admin takes effect at once, and it is
- * matched by name so the rule does not depend on the department's numeric id.
+ * matched by name so the rule does not depend on the department's numeric id. A failed read refuses access.
  */
 export async function canUseVehicleSchedule(session: SessionUser): Promise<boolean> {
   if (isSuperAdmin(session)) return true;
   const [user, departments] = await Promise.all([getUserById(session.userId).catch(() => null), getDepartments()]);
-  const departmentId = user?.departmentId ?? session.departmentId;
-  const departmentName = departments.find((d) => d.departmentId === departmentId)?.departmentName;
+  // No fallback to the cookie's department: if the record can't be read, access is refused (fails closed).
+  if (!user) return false;
+  const departmentName = departments.find((d) => d.departmentId === user.departmentId)?.departmentName;
   return canAccessVehicleSchedule({ superAdmin: false, departmentName });
 }
 

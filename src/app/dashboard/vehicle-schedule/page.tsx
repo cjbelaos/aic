@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CalendarPlus, ChevronLeft, ChevronRight, Loader2, Pencil, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import {
   bookingsOnDay,
   formatBookingRange,
   formatManilaTime,
+  latestOnly,
   manilaParts,
   manilaToday,
   monthGrid,
@@ -81,9 +82,12 @@ export default function VehicleSchedulePage() {
   const today = manilaToday();
   const [month, setMonth] = useState(today.slice(0, 7));
   const [selectedDate, setSelectedDate] = useState(today);
-  const [data, setData] = useState<ScheduleData | null>(null);
+  // Each load is tagged with the range it asked for, so the grid never shows another month's bookings.
+  const [loaded, setLoaded] = useState<{ range: string; data: ScheduleData } | null>(null);
+  const [failedRange, setFailedRange] = useState<string | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const loads = useRef(latestOnly());
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<VehicleBooking | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm(today));
@@ -95,18 +99,25 @@ export default function VehicleSchedulePage() {
   const gridFrom = weeks[0][0];
   const gridTo = weeks[weeks.length - 1][6];
 
+  const range = `${gridFrom}_${gridTo}`;
   const load = useCallback(async () => {
+    // Switching months quickly starts overlapping loads; only the newest one may update the page.
+    const ticket = loads.current.begin();
     setLoading(true);
+    setFailedRange(null);
     try {
       const res = await fetch(`/api/vehicle-schedule?from=${gridFrom}&to=${gridTo}`, { cache: "no-store" });
       const body = await res.json().catch(() => ({}));
-      if (res.status === 403 || res.status === 503) { setBlocked(body.error ?? "You can't open the Vehicle Schedule."); return; }
+      if (!loads.current.isLatest(ticket)) return;
+      if ((res.status === 403 || res.status === 503) && typeof body.error === "string") { setBlocked(body.error); return; }
       if (!res.ok) throw new Error(body.error ?? "load");
-      setData(body as ScheduleData);
+      setLoaded({ range: `${gridFrom}_${gridTo}`, data: body as ScheduleData });
     } catch {
+      if (!loads.current.isLatest(ticket)) return;
+      setFailedRange(`${gridFrom}_${gridTo}`);
       toast.error("Could not load the vehicle schedule. Try again.");
     } finally {
-      setLoading(false);
+      if (loads.current.isLatest(ticket)) setLoading(false);
     }
   }, [gridFrom, gridTo]);
 
@@ -115,6 +126,9 @@ export default function VehicleSchedulePage() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  // The vehicles, departments and users stay usable while a new month loads; the bookings only when they match it.
+  const data = loaded?.data ?? null;
+  const bookingsReady = loaded?.range === range;
   const vehicles = useMemo(() => new Map((data?.vehicles ?? []).map((v) => [v.vehicleId, v])), [data]);
   const departments = useMemo(() => new Map((data?.departments ?? []).map((d) => [d.departmentId, d.departmentName])), [data]);
   const users = useMemo(() => new Map((data?.users ?? []).map((u) => [u.userId, u])), [data]);
@@ -131,7 +145,7 @@ export default function VehicleSchedulePage() {
     return parts.join(", ");
   };
 
-  const bookings = data?.bookings ?? [];
+  const bookings = bookingsReady ? data?.bookings ?? [] : [];
   const dayBookings = bookingsOnDay(bookings, selectedDate);
 
   function openCreate(date: string) {
@@ -193,7 +207,14 @@ export default function VehicleSchedulePage() {
   }
 
   if (blocked) {
-    return <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">{blocked}</CardContent></Card>;
+    return (
+      <Card>
+        <CardContent className="space-y-3 py-10 text-center text-sm text-muted-foreground">
+          <p>{blocked}</p>
+          <Button variant="outline" onClick={() => { setBlocked(null); void load(); }}>Try again</Button>
+        </CardContent>
+      </Card>
+    );
   }
   if (!data && loading) return <PageLoader label="Loading the vehicle schedule…" />;
 
@@ -216,6 +237,13 @@ export default function VehicleSchedulePage() {
           {loading && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading" />}
           <Button className="ml-auto" onClick={() => openCreate(selectedDate)}><CalendarPlus className="mr-1 size-4" />Book a vehicle</Button>
         </div>
+
+        {failedRange === range && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive">
+            The bookings for {monthTitle(month)} didn&apos;t load, so the calendar may look emptier than it is.
+            <Button size="sm" variant="outline" className="ml-auto" onClick={() => void load()}>Try again</Button>
+          </div>
+        )}
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <Card className="overflow-hidden p-0">
@@ -276,12 +304,15 @@ export default function VehicleSchedulePage() {
                 <h3 className="text-sm font-semibold">{dayTitle(selectedDate)}</h3>
                 <Button size="sm" variant="outline" onClick={() => openCreate(selectedDate)}><CalendarPlus className="mr-1 size-4" />Add</Button>
               </div>
-              {dayBookings.length === 0 ? (
+              {!bookingsReady ? (
+                <p className="text-sm text-muted-foreground">{failedRange === range ? "Bookings didn't load." : "Loading bookings…"}</p>
+              ) : dayBookings.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No vehicle is booked on this day.</p>
               ) : (
                 <ul className="space-y-2">
                   {dayBookings.map((b) => {
                     const vehicle = vehicles.get(b.vehicleId);
+                    const assigned = assignedTo(b);
                     return (
                       <li key={b.bookingId} className="rounded-lg border p-3">
                         <div className="flex items-start justify-between gap-2">
@@ -293,7 +324,7 @@ export default function VehicleSchedulePage() {
                             </p>
                             <p className="text-xs tabular-nums">{formatBookingRange(b.startAt, b.endAt)}</p>
                             <p className="text-sm">{b.purpose}</p>
-                            {assignedTo(b) && <p className="text-xs text-muted-foreground">Assigned to {assignedTo(b)}</p>}
+                            {assigned && <p className="text-xs text-muted-foreground">Assigned to {assigned}</p>}
                             {b.notes && <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.notes}</p>}
                           </div>
                           <div className="flex shrink-0 gap-1">

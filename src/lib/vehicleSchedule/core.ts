@@ -183,8 +183,7 @@ export function bookingsOnDay(bookings: readonly VehicleBooking[], date: string)
 
 /** The weeks (Sunday first) that show a month, as yyyy-mm-dd dates, including the days of the next and previous months that fill them. */
 export function monthGrid(yearMonth: string): string[][] {
-  const m = /^(\d{4})-(\d{2})$/.exec(yearMonth);
-  if (!m) throw new Error(`Invalid month: ${yearMonth}`);
+  if (!isYearMonth(yearMonth)) throw new Error(`Invalid month: ${yearMonth}`);
   const first = `${yearMonth}-01`;
   const weekday = new Date(`${first}T00:00:00Z`).getUTCDay();
   const start = addDays(first, -weekday);
@@ -201,7 +200,23 @@ export function monthGrid(yearMonth: string): string[][] {
   return weeks;
 }
 
+/** A yyyy-mm month with a real month number (01 to 12). */
+export function isYearMonth(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})$/.exec(value);
+  return !!m && Number(m[2]) >= 1 && Number(m[2]) <= 12;
+}
+
+/**
+ * Keeps only the newest of several overlapping loads: begin() returns a ticket, and isLatest(ticket) is false
+ * once a newer load has begun, so an older response that arrives last is dropped instead of shown.
+ */
+export function latestOnly(): { begin(): number; isLatest(ticket: number): boolean } {
+  let newest = 0;
+  return { begin: () => ++newest, isLatest: (ticket) => ticket === newest };
+}
+
 export function shiftMonth(yearMonth: string, delta: number): string {
+  if (!isYearMonth(yearMonth)) throw new Error(`Invalid month: ${yearMonth}`);
   const [y, m] = yearMonth.split("-").map(Number);
   const index = y * 12 + (m - 1) + delta;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
