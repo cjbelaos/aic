@@ -67,6 +67,7 @@ import {
   isEditableStatus,
   computeFuelCost,
   computeDetailTotal,
+  getReturnApprovedBlockReason,
 } from "@/types/fti";
 import { ColumnDef } from "@tanstack/react-table";
 
@@ -1559,6 +1560,33 @@ export default function FieldTravelItineraryPage() {
     } finally { setApprovalInProgress(false); }
   };
 
+  const handleReturnApproved = async (comment: string) => {
+    if (!viewRequest) return;
+    setApprovalInProgress(true);
+    try {
+      await ftiService.returnApproved(viewRequest.controlNo, comment);
+      toast.success(`${viewRequest.controlNo} was returned to the requester for changes.`);
+      setViewModalOpen(false);
+      setApprovedBy("");
+      setApprovedBySignatureUrl("");
+      await loadFTIRequests();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to return the FTI.");
+      throw err;
+    } finally { setApprovalInProgress(false); }
+  };
+
+  /** The assigned approver (not the requester) or an admin can return an approved FTI. */
+  const canReturnApproved = (request: { status: string; userId: string; approvedByUserId?: string }) => {
+    if (request.status.toUpperCase() !== "APPROVED") return false;
+    if (formInfo?.isAdmin) return true;
+    const currentUserId = formInfo?.currentUserId;
+    if (!currentUserId || request.userId === currentUserId) return false;
+    return request.approvedByUserId === currentUserId || approvers.some(
+      (m) => m.approverUserId === currentUserId && m.requesterUserId === request.userId,
+    );
+  };
+
   const getLiquidationPrintElement = () =>
     document.getElementById("fti-liquidation-print-content");
 
@@ -2098,6 +2126,18 @@ export default function FieldTravelItineraryPage() {
                     onReject: (comment) =>
                       handleApprovalAction("reject", comment),
                     actionInProgress: approvalInProgress,
+                  }
+                : undefined
+            }
+            returnApproved={
+              canReturnApproved(viewRequest)
+                ? {
+                    onReturn: handleReturnApproved,
+                    blockedReason: getReturnApprovedBlockReason({
+                      status: viewRequest.status,
+                      hasLiquidation: !!liquidationsSummary[viewRequest.controlNo],
+                    }),
+                    inProgress: approvalInProgress,
                   }
                 : undefined
             }
