@@ -141,3 +141,32 @@ export function canWithdrawStatus(status: string): boolean {
   return upper === 'SENT' || upper === 'SUBMITTED';
 }
 
+
+/** Longest comment an approver can leave when returning an approved FTI. */
+export const FTI_RETURN_COMMENT_MAX = 1000;
+
+/**
+ * Why an approved FTI can't be returned to its requester, or null when it
+ * can. Shared by the API route and the approval screen so both show the same
+ * message.
+ */
+export function getReturnApprovedBlockReason(input: {
+  status: string;
+  hasLiquidation: boolean;
+  comment?: string;
+}): string | null {
+  if ((input.status || "").toUpperCase() !== "APPROVED") {
+    return "Only an approved FTI can be returned to the requester.";
+  }
+  if (input.hasLiquidation) {
+    return "This FTI already has an expense liquidation, so it can't be returned. Remove or settle the liquidation first.";
+  }
+  if (input.comment !== undefined) {
+    const trimmed = input.comment.trim();
+    if (!trimmed) return "Please enter a comment so the requester knows what to change.";
+    if (trimmed.length > FTI_RETURN_COMMENT_MAX) {
+      return `Keep the comment under ${FTI_RETURN_COMMENT_MAX} characters.`;
+    }
+  }
+  return null;
+}

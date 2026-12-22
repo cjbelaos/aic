@@ -12,6 +12,7 @@ import {
   ReceiptText,
   ImageIcon,
   Share2,
+  Undo2,
 } from "lucide-react";
 import {
   Dialog,
@@ -24,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmRejectDialog } from "@/components/ui/confirm-reject-dialog";
+import { ReturnApprovedFTIDialog } from "@/components/fti-return-dialog";
 import FTIPrintDocument from "@/components/fti-print-document";
 
 // Re-export shared types so existing imports keep working.
@@ -57,6 +59,13 @@ interface FTIPreviewModalProps {
     onReject: (comment: string) => void;
     actionInProgress?: boolean;
   };
+  // ── Return an approved FTI to its requester (approver or admin) ──
+  returnApproved?: {
+    onReturn: (comment: string) => void | Promise<void>;
+    /** Why it can't be returned (e.g. a liquidation uses it); disables the button. */
+    blockedReason?: string | null;
+    inProgress?: boolean;
+  };
   approvalComment?: string;
   approvalStatus?: string;
   pdfStatus?: string;
@@ -86,6 +95,7 @@ export default function FTIPreviewModal({
   savingData = false,
   readOnly = false,
   approvalActions,
+  returnApproved,
   approvalComment,
   approvalStatus,
   pdfStatus,
@@ -97,6 +107,7 @@ export default function FTIPreviewModal({
   const printRef = useRef<HTMLDivElement>(null);
   const [comment, setComment] = useState("");
   const [rejectConfirmationOpen, setRejectConfirmationOpen] = useState(false);
+  const [returnConfirmationOpen, setReturnConfirmationOpen] = useState(false);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -130,6 +141,7 @@ export default function FTIPreviewModal({
           onShareImage ||
           (!readOnly && onSaveData) ||
           approvalActions ||
+          returnApproved ||
           readOnly) && (
           <div className="flex flex-col gap-3 pt-3 border-t shrink-0">
             {/* 1. Approval Action & Comment Box */}
@@ -198,6 +210,30 @@ export default function FTIPreviewModal({
                     </Button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* 1b. Return an approved FTI to the requester */}
+            {returnApproved && (
+              <div className="w-full rounded-lg border border-amber-600/30 bg-tint-amber/40 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-muted-foreground">
+                  {returnApproved.blockedReason ||
+                    "Need changes after approving? Send it back so the requester can edit and resubmit it."}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-9 w-full shrink-0 text-amber-500 border-amber-600/40 hover:bg-tint-amber sm:w-auto"
+                  onClick={() => setReturnConfirmationOpen(true)}
+                  disabled={!!returnApproved.blockedReason || returnApproved.inProgress}
+                >
+                  {returnApproved.inProgress ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Undo2 className="mr-1.5 h-4 w-4" />
+                  )}
+                  Return to Requester
+                </Button>
               </div>
             )}
 
@@ -326,6 +362,15 @@ export default function FTIPreviewModal({
         onClose={() => setRejectConfirmationOpen(false)}
         onConfirm={() => approvalActions?.onReject(comment)}
       />
+      {returnApproved && (
+        <ReturnApprovedFTIDialog
+          open={returnConfirmationOpen}
+          controlNo={ftiRef}
+          requesterName={fullName}
+          onConfirm={(note) => returnApproved.onReturn(note)}
+          onClose={() => setReturnConfirmationOpen(false)}
+        />
+      )}
     </Dialog>
   );
 }

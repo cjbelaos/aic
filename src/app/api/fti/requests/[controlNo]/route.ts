@@ -9,12 +9,14 @@ import {
   updateFTIApproval,
   saveFullFTIRequest,
   withdrawFTIRequest,
+  returnApprovedFTIRequest,
   FTIApproverRequiredError,
+  FTIReturnBlockedError,
 } from "@/lib/ftiSheets";
 import { getUserApprovers } from "@/lib/userApproverSheets";
 import { getSession } from "@/lib/auth/session";
 import type { FTIDetailInput } from "@/types/fti";
-import { isEditableStatus } from "@/types/fti";
+import { isEditableStatus, getReturnApprovedBlockReason } from "@/types/fti";
 
 type RouteContext = { params: Promise<{ controlNo: string }> };
 export const maxDuration = 60;
@@ -134,6 +136,30 @@ async function patchRequest(req: NextRequest, context: RouteContext) {
       return NextResponse.json(await getFTIRequestFull(decoded));
     }
 
+    // The approver (or an admin) can send an approved FTI back to the
+    // requester for changes, as long as no liquidation uses it yet.
+    if (body.action === "return_approved") {
+      if (!full) {
+        return NextResponse.json({ error: "Request not found" }, { status: 404 });
+      }
+      const isAdmin = session.userRoleId === 1;
+      const isApprover = full.userId !== session.userId &&
+        await isAuthorizedApprover(session.userId, isAdmin, full);
+      if (!isAdmin && !isApprover) {
+        return NextResponse.json(
+          { error: "Only the assigned approver or an administrator can return an approved FTI." },
+          { status: 403 },
+        );
+      }
+      const comment = typeof body.comment === "string" ? body.comment : "";
+      const invalid = getReturnApprovedBlockReason({ status: full.status, hasLiquidation: false, comment });
+      if (invalid) {
+        return NextResponse.json({ error: invalid }, { status: 400 });
+      }
+      await returnApprovedFTIRequest(decoded, comment);
+      return NextResponse.json(await getFTIRequestFull(decoded));
+    }
+
     // Approval actions remain available to authorized approvers.
     if (body.action) {
       if (!full) {
@@ -224,7 +250,7 @@ async function patchRequest(req: NextRequest, context: RouteContext) {
             ? error.message
             : "Failed to update FTI request",
       },
-      { status: error instanceof FTIApproverRequiredError ? 422 : 500 },
+      { status: error instanceof FTIApproverRequiredError ? 422 : error instanceof FTIReturnBlockedError ? 409 : 500 },
     );
   }
 }

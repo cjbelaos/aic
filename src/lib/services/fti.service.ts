@@ -88,6 +88,19 @@ export const ftiService = {
     return res.data;
   },
 
+  /**
+   * Send an APPROVED request back to the requester for changes.
+   * Only the assigned approver (or admin), and only while no liquidation
+   * uses the FTI. A comment is required.
+   */
+  async returnApproved(controlNo: string, comment: string): Promise<FTIRequestFull> {
+    const res = await api.patch<FTIRequestFull>(
+      `/fti/requests/${encodeURIComponent(controlNo)}`,
+      { action: "return_approved", comment },
+    );
+    return res.data;
+  },
+
   async regeneratePdf(controlNo: string, expectedRevision?: string): Promise<void> {
     await api.post("/fti/save-pdf-to-drive", { controlNo, expectedRevision });
   },
