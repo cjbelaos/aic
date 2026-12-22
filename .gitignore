@@ -54,3 +54,9 @@ next-env.d.ts
 
 # Generated sample printouts
 /output/
+
+# Local reference file
+AZI-Warehouse-Inventory.pdf
+
+# Supabase CLI local state
+supabase/.temp/
