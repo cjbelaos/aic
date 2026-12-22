@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { canPerform, type AccessLevel, type EntryType, type HistoryRow } from "@/lib/inventory/domain";
-import { exportStockMovements } from "@/lib/inventory/export";
+import { exportStockMovements, exportStockOnHand } from "@/lib/inventory/export";
 import { hasStockOnHand, matchesStockSearch, pivotStock, warehouseSortValue, type ProductRow, type StockRow } from "@/lib/inventory/pivot";
 
 const NEG_ON_HAND = "font-semibold text-destructive";
@@ -118,6 +118,7 @@ export default function InventoryPage() {
   const [entryLines, setEntryLines] = useState<{ productId: string; qty: string }[]>([{ productId: "", qty: "" }]);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportingStock, setExportingStock] = useState(false);
 
   const load = useCallback(
     () => api<{ level: AccessLevel; warehouses: { warehouseId: string; name: string }[]; products: { productId: string; productCode: string; productName: string }[]; rows: StockRow[] }>("/api/inventory")
@@ -161,6 +162,25 @@ export default function InventoryPage() {
       toast.error(error instanceof Error ? error.message : "Failed to export movements.");
     } finally {
       setExporting(false);
+    }
+  };
+
+  /** The stock on hand as currently filtered, one row per product. */
+  const exportStock = async () => {
+    if (visible.length === 0) { toast.message("No products to export."); return; }
+    setExportingStock(true);
+    try {
+      const filterText = [
+        inStockOnly ? "In stock only" : "All products",
+        categoryFilter !== "all" ? `Category: ${categoryFilter}` : "",
+        search.trim() ? `Search: ${search.trim()}` : "",
+      ].filter(Boolean).join("; ");
+      await exportStockOnHand(visible, shownWarehouses, { warehouse: allWarehouses ? "All warehouses" : warehouseName, filters: filterText });
+      toast.success(`Exported ${visible.length} product${visible.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to export stock.");
+    } finally {
+      setExportingStock(false);
     }
   };
 
@@ -421,6 +441,9 @@ export default function InventoryPage() {
           toolbarFilters={filters}
           headerActions={(
             <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => void exportStock()} disabled={exportingStock || loading || loadError} title="Download the stock on hand currently shown">
+                {exportingStock ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}Export stock
+              </Button>
               <Button variant="outline" onClick={() => void exportMovements()} disabled={exporting} title="Download every stock movement for the selected warehouse">
                 {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}Export movements
               </Button>
