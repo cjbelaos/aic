@@ -315,22 +315,30 @@ run('fti-liquidation-postgres', [
     assert.equal(segment.count, 1);
     assert.equal(Number(request.total_amount), expectedFuel + 7 + 3.5);
   })],
-  ['FTI detail delete protects referenced children', () => inRolledBack(async () => {
+  ['FTI detail and draft deletes remove their legs, segments and expenses', () => inRolledBack(async () => {
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');
     const controlNo = `test-${randomUUID()}`;
-    const referenced = randomUUID();
-    const empty = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
     await db.txQuery("insert into aic.fti_requests (control_no, user_id, status) values ($1, $2, 'DRAFT')", [controlNo, user.user_id]);
-    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, fuel_sub_total) values ($1, $3, '2026-11-28', 10), ($2, $3, '2026-11-29', 5)", [referenced, empty, controlNo]);
-    await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id, amount) values ($1, $2, 2)', [randomUUID(), referenced]);
-    await assert.rejects(fti.deleteFTIDetailRow(referenced), /in use/);
-    const [kept] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [referenced]);
-    assert.equal(kept.count, 1);
-    assert.equal(await fti.deleteFTIDetailRow(empty), undefined);
-    const [deleted] = await db.txQuery('select count(*)::int count from aic.fti_details where detail_id = $1', [empty]);
+    await db.txQuery("insert into aic.fti_details (detail_id, control_no, detail_date, fuel_sub_total) values ($1, $3, '2026-11-28', 10), ($2, $3, '2026-11-29', 5)", [first, second, controlNo]);
+    for (const detailId of [first, second]) {
+      const legId = randomUUID();
+      await db.txQuery('insert into aic.fti_expenses (expense_id, detail_id, amount) values ($1, $2, 2)', [randomUUID(), detailId]);
+      await db.txQuery('insert into aic.fti_legs (leg_id, detail_id, control_no) values ($1, $2, $3)', [legId, detailId, controlNo]);
+      await db.txQuery('insert into aic.fti_segments (segment_id, leg_id, detail_id, control_no) values ($1, $2, $3, $4)', [randomUUID(), legId, detailId, controlNo]);
+    }
+    const count = async (table, column, value) => (await db.txQuery(`select count(*)::int count from aic.${table} where ${column} = $1`, [value]))[0].count;
+    assert.equal(await fti.deleteFTIDetailRow(first), undefined);
+    for (const table of ['fti_details', 'fti_expenses', 'fti_legs', 'fti_segments']) {
+      assert.equal(await count(table, 'detail_id', first), 0);
+      assert.equal(await count(table, 'detail_id', second), 1);
+    }
     const [request] = await db.txQuery('select total_amount from aic.fti_requests where control_no = $1', [controlNo]);
-    assert.equal(deleted.count, 0);
-    assert.equal(Number(request.total_amount), 12);
+    assert.equal(Number(request.total_amount), 7);
+    await fti.deleteFTIRequest(controlNo);
+    assert.equal(await count('fti_requests', 'control_no', controlNo), 0);
+    assert.equal(await count('fti_segments', 'control_no', controlNo), 0);
   })],
   ['FTI full save replaces rows and preserves submitted total', () => inRolledBack(async () => {
     const [user] = await db.txQuery('select user_id from aic.users order by source_row limit 1');

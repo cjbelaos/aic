@@ -988,20 +988,19 @@ export default function FieldTravelItineraryPage() {
   };
 
   const handleRemoveBatchItem = async (id: string) => {
-    setBatchItems((prev) =>
-      prev
-        .filter((item) => item.id !== id)
-        .sort((a, b) => (a.date || "").localeCompare(b.date || "")),
-    );
-    if (editingItemId === id) setEditingItemId(null);
+    // The row leaves the list only once the server has deleted it; a hidden row
+    // that still exists would be submitted with the request.
     try {
       await ftiService.deleteDetailRow(id);
-      toast.success("Itinerary row deleted.");
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to delete itinerary row.",
       );
+      return;
     }
+    setBatchItems((prev) => prev.filter((item) => item.id !== id));
+    if (editingItemId === id) setEditingItemId(null);
+    toast.success("Itinerary row deleted.");
   };
 
   const handleClearDraft = () => {

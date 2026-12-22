@@ -1229,6 +1229,16 @@ async function appendFTIDetailUnlocked(
   return { controlNo, detailId };
 }
 
+/** Expenses, legs and segments reference a detail row, so they go first. */
+async function deletePostgresDetailChildren(detailId: string): Promise<void> {
+  await txQuery(
+    `delete from aic.fti_segments where detail_id = $1 or leg_id in
+     (select leg_id from aic.fti_legs where detail_id = $1)`, [detailId],
+  );
+  await txQuery("delete from aic.fti_expenses where detail_id = $1", [detailId]);
+  await txQuery("delete from aic.fti_legs where detail_id = $1", [detailId]);
+}
+
 /** Replace a single detail row (used when editing an itinerary row). */
 async function updateFTIDetailUnlocked(
   controlNo: string,
@@ -1240,12 +1250,7 @@ async function updateFTIDetailUnlocked(
     await guardEditableStatus(controlNo);
     const existing = (await getAllDetails()).find((row) => row.detailId === detailId);
     if (!existing || existing.controlNo !== controlNo) throw new Error("FTI detail not found.");
-    await txQuery(
-      `delete from aic.fti_segments where detail_id = $1 or leg_id in
-       (select leg_id from aic.fti_legs where detail_id = $1)`, [detailId],
-    );
-    await txQuery("delete from aic.fti_expenses where detail_id = $1", [detailId]);
-    await txQuery("delete from aic.fti_legs where detail_id = $1", [detailId]);
+    await deletePostgresDetailChildren(detailId);
     await appendFTIDetailUnlocked(controlNo, { ...detail, detailId }, userId);
     return;
   }
@@ -1261,12 +1266,8 @@ async function deleteFTIDetailRowUnlocked(detailId: string): Promise<void> {
   if (!det) return;
   await guardEditableStatus(det.controlNo);
   if (isPostgresBackend()) {
-    try {
-      await txQuery("delete from aic.fti_details where detail_id = $1", [detailId]);
-    } catch (error) {
-      if (pgErrorCode(error) === "23503") throw new Error("FTI detail is in use and can't be deleted.");
-      throw error;
-    }
+    await deletePostgresDetailChildren(detailId);
+    await txQuery("delete from aic.fti_details where detail_id = $1", [detailId]);
     invalidateFTICache();
     await recomputeRequestTotal(det.controlNo);
     return;
@@ -1503,6 +1504,7 @@ async function returnApprovedFTIRequestUnlocked(
 async function deleteFTIRequestUnlocked(controlNo: string): Promise<void> {
   await guardEditableStatus(controlNo);
   if (isPostgresBackend()) {
+    await deleteDetailsAndExpensesForRequest(controlNo);
     try {
       const deleted = await txQuery<{ control_no: string }>(
         "delete from aic.fti_requests where control_no = $1 returning control_no", [controlNo],
