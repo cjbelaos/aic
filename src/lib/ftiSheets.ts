@@ -27,6 +27,7 @@ import {
   computeDetailTotal,
   computeFuelCost,
   isEditableStatus,
+  getReturnApprovedBlockReason,
 } from "@/types/fti";
 
 // ── Constants ──
@@ -1429,6 +1430,76 @@ async function withdrawFTIRequestUnlocked(
   invalidateFTICache();
 }
 
+/** A rule stops an approved FTI from going back to its requester. */
+export class FTIReturnBlockedError extends Error {}
+
+/**
+ * Sends an APPROVED request back to its requester as REQUESTED_FOR_CHANGE,
+ * so they can edit and resubmit it. Clears the approval (approver, name,
+ * signature, date) so the next submission is routed and signed again, and
+ * stores the comment for the requester. A saved PDF is queued to be redrawn
+ * without the signature. Refused once any expense liquidation uses the FTI.
+ */
+async function returnApprovedFTIRequestUnlocked(
+  controlNo: string,
+  comment: string,
+): Promise<void> {
+  const note = comment.trim();
+  const commentError = getReturnApprovedBlockReason({ status: "APPROVED", hasLiquidation: false, comment: note });
+  if (commentError) throw new FTIReturnBlockedError(commentError);
+  if (isPostgresBackend()) {
+    // One statement checks status and liquidations, so neither can change
+    // between the check and the write.
+    const returned = await txQuery<{ control_no: string }>(
+      `update aic.fti_requests set status = 'REQUESTED_FOR_CHANGE', approved_by_user_id = null,
+       approved_by_name = null, approved_by_signature_url = null, approved_date = null,
+       approval_comment = $2,
+       pdf_status = case when coalesce(fti_file_link, '') <> '' then 'PENDING' else pdf_status end,
+       pdf_retry_at = case when coalesce(fti_file_link, '') <> '' then null else pdf_retry_at end,
+       pdf_attempts = case when coalesce(fti_file_link, '') <> '' then 0 else pdf_attempts end
+       where control_no = $1 and upper(status) = 'APPROVED'
+         and not exists (select 1 from aic.liquidations l where l.control_no = $1)
+       returning control_no`,
+      [controlNo, note],
+    );
+    if (!returned.length) {
+      const [row] = await txQuery<{ status: string; has_liquidation: boolean }>(
+        `select status, exists (select 1 from aic.liquidations l where l.control_no = r.control_no) as has_liquidation
+         from aic.fti_requests r where control_no = $1`,
+        [controlNo],
+      );
+      if (!row) throw new Error(`FTI request ${controlNo} not found`);
+      throw new FTIReturnBlockedError(
+        getReturnApprovedBlockReason({ status: row.status || "", hasLiquidation: row.has_liquidation })
+          || "This FTI can't be returned right now. Refresh and try again.",
+      );
+    }
+    invalidateFTICache();
+    return;
+  }
+  const all = await getAllFTIRequests();
+  const idx = all.findIndex((r) => r.controlNo === controlNo);
+  if (idx === -1) throw new Error(`FTI request ${controlNo} not found`);
+  const req = all[idx];
+  const { getAllLiquidations, invalidateLiquidationCache } = await import("@/lib/liquidationSheets");
+  invalidateLiquidationCache();
+  const hasLiquidation = (await getAllLiquidations()).some((l) => l.controlNo === controlNo);
+  const blocked = getReturnApprovedBlockReason({ status: req.status, hasLiquidation });
+  if (blocked) throw new FTIReturnBlockedError(blocked);
+  await ensureFTIWorkflowSchema();
+  const row = idx + 2;
+  const sheets = await getSheetsClient();
+  await sheets.spreadsheets.values.batchUpdate({
+    spreadsheetId: await getDatabaseSpreadsheetId(),
+    requestBody: { valueInputOption: "RAW", data: [
+      { range: `${FTI_REQUEST_SHEET}!C${row}`, values: [["REQUESTED_FOR_CHANGE"]] },
+      { range: `${FTI_REQUEST_SHEET}!G${row}:K${row}`, values: [["", "", "", "", note]] },
+      ...(req.ftiFileLink ? [{ range: `${FTI_REQUEST_SHEET}!L${row}:N${row}`, values: [["PENDING", "", 0]] }] : []),
+    ] },
+  });
+  invalidateFTICache();
+}
+
 async function deleteFTIRequestUnlocked(controlNo: string): Promise<void> {
   await guardEditableStatus(controlNo);
   if (isPostgresBackend()) {
@@ -1887,5 +1958,6 @@ export const updateFTIDetail = ftiMutation(updateFTIDetailUnlocked, controlNo =>
 export const deleteFTIDetailRow = ftiMutation(deleteFTIDetailRowUnlocked, requestForDetail);
 export const withdrawFTIRequest = ftiMutation(withdrawFTIRequestUnlocked, controlNo => controlNo);
 export const deleteFTIRequest = ftiMutation(deleteFTIRequestUnlocked);
+export const returnApprovedFTIRequest = ftiMutation(returnApprovedFTIRequestUnlocked);
 export const saveFullFTIRequest = ftiMutation(saveFullFTIRequestUnlocked, controlNo => controlNo);
 export const submitFTIEntries = ftiMutation(submitFTIEntriesUnlocked);
