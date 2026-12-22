@@ -69,7 +69,7 @@ export function DatePicker({
           captionLayout="dropdown"
           disabled={disabled}
           startMonth={startMonth}
-          endMonth={endMonth}
+          endMonth={endMonth ?? new Date(new Date().getFullYear() + 5, 11, 31)}
           required={required}
           onSelect={(date: Date | undefined) => {
             setInternalDate(date);
