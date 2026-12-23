@@ -49,6 +49,15 @@ const soLines = presentation.salesOrderInvoiceItems([source, { ...source, salesO
 assert.deepEqual(soLines.map(line => line.salesOrderItemId), ["SO-L1"], "SO refresh keeps active, priced, uncancelled, non-shipping lines");
 assert.ok(Math.abs(soLines[0].unitPrice - 112) < 0.001);
 console.log("PASS corrected-copy change detection and SO line mapping");
+// A DR with a Sales Order bills the order's lines, not what was physically delivered.
+const orderLine = (salesOrderItemId, description, quantity, unitPrice) => ({ ...source, salesOrderItemId, productId: salesOrderItemId, description, quantity, unitPrice, taxMode: "VAT_INCLUSIVE", cancelledQty: 0, quotationLineReference: "Q1:1" });
+const order = [orderLine("L1", "CHEMICAL SYSTEM CONVERSION", 1, 35000), orderLine("L2", "SOLENOID VALVE", 1, 1100), orderLine("L3", "AIR PUMP", 1, 4500), orderLine("L4", "CABLE GLAND", 6, 45)];
+const delivered = [{ description: "PERISTALTIC PUMP", quantity: 1, productId: "PUMP" }];
+const billed = presentation.invoiceItemsForDelivery(delivered, order);
+assert.deepEqual(billed.map(line => line.salesOrderItemId), ["L1", "L2", "L3", "L4"]);
+assert.equal(invoiceTotals({ items: billed }).grandTotal, 40870);
+assert.deepEqual(presentation.invoiceItemsForDelivery(delivered).map(line => line.description), ["PERISTALTIC PUMP"], "A DR without a Sales Order bills its own items");
+console.log("PASS DR with a Sales Order bills the order lines");
 fs.mkdirSync("tmp/invoice-print-check", { recursive: true });
 fs.writeFileSync("tmp/invoice-print-check/si-1773.html", `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;background:white">${html}</body></html>`);
 console.log("PASS package persistence, totals, printed numeric blanks, branch notation, legacy isolation, DR quantity and SO price mapping");

@@ -3,7 +3,7 @@ import { DatePickerInput, parseDateValue, MonthPickerInput } from "@/components/
 import { InvoiceDiscountEditor } from "@/components/invoice-discount-editor";
 import { InvoiceItemsTally } from "@/components/invoice-items-tally";
 import { defaultDiscount } from "@/lib/discounts";
-import { invoiceItemsDiffer, invoiceItemsFromDelivery, printOverflowMessage, salesOrderInvoiceItems } from "@/lib/serviceInvoicePresentation";
+import { invoiceItemsDiffer, invoiceItemsForDelivery, printOverflowMessage, salesOrderInvoiceItems } from "@/lib/serviceInvoicePresentation";
 import { printedLineCount } from "@/components/service-invoice-print-document";
 import { invoiceTotals } from "@/lib/serviceInvoiceDiscounts";
 import { customerKey, type WithholdingHint } from "@/lib/serviceInvoiceTracker/withholding";
@@ -863,7 +863,7 @@ export default function ServiceInvoicesClient({
       const orderId = dr ? dr.salesOrderId : editTarget.salesOrderId;
       const order = orderId ? await salesOrderService.get(orderId) : undefined;
       if (!active) return;
-      if (dr && !isSales) setCorrectedCopySource({ label: `DR #${dr.drNumber}${order ? ` / ${order.order.salesOrderNo}` : ""}`, items: invoiceItemsFromDelivery(dr.items, order?.items) });
+      if (dr && !isSales) setCorrectedCopySource({ label: `DR #${dr.drNumber}${order ? ` / ${order.order.salesOrderNo}` : ""}`, items: invoiceItemsForDelivery(dr.items, order?.items) });
       else if (order) setCorrectedCopySource({ label: order.order.salesOrderNo, items: salesOrderInvoiceItems(order.items) });
     })().catch(() => { /* The notice is advisory; the save still validates against the SO. */ });
     return () => { active = false; };
@@ -890,7 +890,7 @@ export default function ServiceInvoicesClient({
       // companyId stays the DR company (contract / SO owner); the label shows the FOR client when set.
       const site = dr.forCompanyId ? companies.find(c => c.companyId === dr.forCompanyId) : undefined;
       setServiceBranch({ companyId: dr.companyId, companyName: site?.companyName || dr.companyName });
-      if (!isSales && billingMode !== "PMS_CONTRACT") setLineItems(invoiceItemsFromDelivery(dr.items, order?.items));
+      if (!isSales && billingMode !== "PMS_CONTRACT") setLineItems(invoiceItemsForDelivery(dr.items, order?.items));
       loadedDr.current = linkedDrNumber;
     }).catch(error => { if (active) { setDrLoadError(error.message); toast.error(error.message); } })
       .finally(() => { if (active) setDrLoading(false); });
@@ -2814,7 +2814,7 @@ export default function ServiceInvoicesClient({
                         if (value) setLinkedSalesOrderId("");
                       };
                       if (!isSales && value !== linkedDrNumber && lineItems.length) {
-                        setReplaceConfirm({ message: "Replace the current items with the selected DR items?", run: select });
+                        setReplaceConfirm({ message: "Replace the current items? A DR with a Sales Order uses the order's items.", run: select });
                         return;
                       }
                       select();
@@ -3260,7 +3260,7 @@ export default function ServiceInvoicesClient({
                         const payerId = branch?.billingCompanyId || dr.companyId;
                         if (!companies.some(c => c.companyId === payerId && c.status === "active" && c.companyType !== "Supplier")) throw new Error("The DR billing customer is unavailable.");
                         const order = editBillingMode !== "PMS_CONTRACT" && dr.salesOrderId ? await salesOrderService.get(dr.salesOrderId) : undefined;
-                        if (editBillingMode !== "PMS_CONTRACT") setEditLineItems(invoiceItemsFromDelivery(dr.items, order?.items));
+                        if (editBillingMode !== "PMS_CONTRACT") setEditLineItems(invoiceItemsForDelivery(dr.items, order?.items));
                         setEditServiceBranch({ companyId: dr.companyId, companyName: (dr.forCompanyId && companies.find((c) => c.companyId === dr.forCompanyId)?.companyName) || dr.companyName });
                         setEditBillingCustomer(payerId);
                       } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to load DR."); return; }
@@ -3270,7 +3270,7 @@ export default function ServiceInvoicesClient({
                     if (value) setEditSalesOrderId("");
                     };
                     if (value && value !== editDrNumber && !isSales && editTarget?.serviceContext && editLineItems.length) {
-                      setReplaceConfirm({ message: "Replace the current items with the selected DR items?", run: select });
+                      setReplaceConfirm({ message: "Replace the current items? A DR with a Sales Order uses the order's items.", run: select });
                       return;
                     }
                     void select();

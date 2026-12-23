@@ -38,6 +38,12 @@ export function invoiceItemsDiffer(current: readonly ServiceInvoiceItem[], sourc
   return a.length !== b.length || a.some((value, index) => value !== b[index]);
 }
 
+/** A DR linked to a Sales Order bills the order's lines; the DR's own items apply only without billable order lines. */
+export function invoiceItemsForDelivery(items: DeliveryItem[], orderItems: readonly SalesOrderItem[] = []): ServiceInvoiceItem[] {
+  const ordered = salesOrderInvoiceItems(orderItems);
+  return ordered.length ? ordered : invoiceItemsFromDelivery(items, orderItems);
+}
+
 /** Only an unambiguous, active SO line supplies a price. DR quantities always win. */
 export function invoiceItemsFromDelivery(items: DeliveryItem[], orderItems: readonly SalesOrderItem[] = []): ServiceInvoiceItem[] {
   return items.map(item => {
