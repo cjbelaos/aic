@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Isolated harness; Google is faked. */
 const assert = require('node:assert/strict');
-const { createHarness } = require('./lib/ts-harness.cjs');
+const { createHarness, googleMocks } = require('./lib/ts-harness.cjs');
 
 function fakeGoogle(calls) {
   const record = (name) => async (params) => { calls.push([name, params]); return { data: { id: 'new-file' } }; };
@@ -18,7 +18,7 @@ async function main() {
   delete process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
   delete process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE;
   const calls = [];
-  const lib = createHarness({ '@/lib/googleSheets': undefined, googleapis: fakeGoogle(calls) });
+  const lib = createHarness({ '@/lib/googleSheets': undefined, ...googleMocks(fakeGoogle(calls).google) });
   const googleSheets = lib.load('src/lib/googleSheets.ts');
   const clients = async () => [await googleSheets.getDriveUploadClient(), (await googleSheets.getSheetsAndDriveClient()).drive];
   const upload = () => ({ requestBody: { name: 'a.pdf', parents: ['live-folder'] }, media: { body: 'x' } });

@@ -6,7 +6,6 @@ import {
 } from "@/lib/serviceReports/service";
 import { createSheetsServiceReportStore } from "@/lib/serviceReports/store";
 import { createServiceReportDrive } from "@/lib/serviceReports/drive";
-import { renderServiceReportPdf } from "@/lib/serviceReports/pdf";
 import {
   requireReportActor,
   serviceReportErrorResponse,
@@ -25,7 +24,8 @@ export function reportContext() {
     cachedContext = createOperationContext(
       createSheetsServiceReportStore(),
       createServiceReportDrive(),
-      { pdfRenderer: renderServiceReportPdf },
+      // The PDF library loads only when a PDF is made, not on every cold start of these routes (Vercel CPU, Dec 2026).
+      { pdfRenderer: async (...args) => (await import("@/lib/serviceReports/pdf")).renderServiceReportPdf(...args) },
     );
   }
   return cachedContext;

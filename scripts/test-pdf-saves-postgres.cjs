@@ -3,7 +3,7 @@
 // runs against a fake googleapis, so nothing reaches Google; a Sheets read would fail the test.
 //   node --env-file=.env.local scripts/test-pdf-saves-postgres.cjs
 const assert = require('node:assert/strict');
-const { createHarness, usePostgresStaging, closePool, run } = require('./lib/ts-harness.cjs');
+const { createHarness, googleMocks, usePostgresStaging, closePool, run } = require('./lib/ts-harness.cjs');
 
 if (!usePostgresStaging()) { console.log('SKIP pdf-saves-postgres: no STAGING_APP_DATABASE_URL'); process.exit(0); }
 for (const name of ['GOOGLE_PRIVATE_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN']) process.env[name] = 'test';
@@ -32,7 +32,7 @@ const h = createHarness({
   'next/headers': { cookies: async () => ({ get: (n) => (cookieJar.has(n) ? { value: cookieJar.get(n) } : undefined), set: () => {}, delete: () => {} }) },
   'next/server': { NextResponse },
   '@/lib/googleSheets': google,
-  googleapis: { google: { auth: { OAuth2: class { setCredentials() {} }, JWT: class {} }, drive: () => ({ files: { ...files } }), sheets: () => ({ spreadsheets: { values: { append: async () => {} } } }) } },
+  ...googleMocks({ auth: { OAuth2: class { setCredentials() {} }, JWT: class {} }, drive: () => ({ files: { ...files } }), sheets: () => ({ spreadsheets: { values: { append: async () => {} } } }) }),
 });
 Object.assign(google, h.load('src/lib/googleSheets.ts'));
 const db = h.load('src/lib/db/postgres.ts');
