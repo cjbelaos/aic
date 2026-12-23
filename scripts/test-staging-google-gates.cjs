@@ -2,7 +2,7 @@
 // On PostgreSQL (staging) these follow-up syncs are not ported yet. They must do nothing:
 // no Google call at all, and no error that would report the user's save as failed.
 const assert = require('node:assert/strict');
-const { createHarness, run } = require('./lib/ts-harness.cjs');
+const { createHarness, googleMocks, run } = require('./lib/ts-harness.cjs');
 
 process.env.DATA_BACKEND = 'postgres';
 process.env.DATABASE_URL = 'postgres://unused:unused@127.0.0.1:1/unused'; // a gate that reaches the database fails fast
@@ -27,7 +27,7 @@ const invoices = (kind) => load(`src/lib/${kind}InvoiceSheets.ts`);
 // A Drive client that only notes what reaches Google.
 const reached = [];
 const fakeDriveApi = () => ({ files: Object.fromEntries(['create', 'update', 'delete', 'get'].map((op) => [op, async () => { reached.push(op); return { data: { name: 'SI-SCANNED_x' } }; }])) });
-const driveHarness = () => createHarness({ googleapis: { google: { auth: { OAuth2: class { setCredentials() {} } }, drive: fakeDriveApi } } });
+const driveHarness = () => createHarness(googleMocks({ auth: { OAuth2: class { setCredentials() {} } }, drive: fakeDriveApi }));
 Object.assign(process.env, { GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REFRESH_TOKEN: 'x' });
 
 run('staging-google-gates', [

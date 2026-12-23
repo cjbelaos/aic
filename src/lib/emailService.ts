@@ -1,4 +1,3 @@
-import nodemailer from "nodemailer";
 import { isStagingSite } from "@/lib/staging";
 
 /**
@@ -29,6 +28,8 @@ export async function sendEmail({
     return { success: false };
   }
 
+  // Loaded on first send, not on every cold start of the routes that may email (Vercel CPU, Dec 2026).
+  const { default: nodemailer } = await import("nodemailer");
   const transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: parseInt(process.env.SMTP_PORT || "587", 10),

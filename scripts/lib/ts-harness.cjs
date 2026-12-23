@@ -17,7 +17,21 @@ const refuseGoogle = (what) => new Proxy({}, {
     };
   },
 });
-const GOOGLE_REFUSED = { '@/lib/googleSheets': refuseGoogle('googleSheets'), googleapis: { google: refuseGoogle('googleapis') } };
+const GOOGLE_REFUSED = {
+  '@/lib/googleSheets': refuseGoogle('googleSheets'),
+  googleapis: { google: refuseGoogle('googleapis') },
+  // googleSheets.ts loads only these two APIs (Vercel CPU, Dec 2026).
+  'googleapis/build/src/apis/sheets': refuseGoogle('googleapis sheets'),
+  'googleapis/build/src/apis/drive': refuseGoogle('googleapis drive'),
+};
+/** Mocks for a test's fake `google` object under every id googleSheets.ts may load it by. */
+function googleMocks(google) {
+  return {
+    googleapis: { google },
+    'googleapis/build/src/apis/sheets': { sheets: google.sheets, auth: google.auth },
+    'googleapis/build/src/apis/drive': { drive: google.drive, auth: google.auth },
+  };
+}
 
 function createHarness(overrides = {}, { allowGoogle = false } = {}) {
   // allowGoogle is for the mirror rehearsal only, which talks to copies of the workbooks (scripts/mirror/rehearse.cjs).
@@ -64,4 +78,4 @@ async function run(name, tests) {
   if (failed) process.exitCode = 1;
 }
 
-module.exports = { createHarness, usePostgresStaging, closePool, run };
+module.exports = { createHarness, googleMocks, usePostgresStaging, closePool, run };
