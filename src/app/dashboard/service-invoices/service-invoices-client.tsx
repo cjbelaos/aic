@@ -6,6 +6,7 @@ import { defaultDiscount } from "@/lib/discounts";
 import { invoiceItemsDiffer, invoiceItemsFromDelivery, printOverflowMessage, salesOrderInvoiceItems } from "@/lib/serviceInvoicePresentation";
 import { printedLineCount } from "@/components/service-invoice-print-document";
 import { invoiceTotals } from "@/lib/serviceInvoiceDiscounts";
+import { customerKey, type WithholdingHint } from "@/lib/serviceInvoiceTracker/withholding";
 import { SERVICE_INVOICE_PROFILE, type BatchInvoiceInfo } from "@/lib/scannedInvoiceBatch";
 
 import { InvoiceReferenceTypeSelector } from "@/components/delivery-release-reference-field";
@@ -446,7 +447,10 @@ export default function ServiceInvoicesClient({
   const [discountSettings, setDiscountSettings] = useState(defaultDiscount());
   const [editDiscountSettings, setEditDiscountSettings] =
     useState(defaultDiscount());
-  const [withholdingApplied, setWithholdingApplied] = useState(false);
+  /** The user's own choice. On Service Invoices it counts only for the customer it was made for. */
+  const [withholdingChoice, setWithholdingChoice] = useState<{ customerId: string; applied: boolean } | null>(null);
+  /** Payment history by customer: null while loading. */
+  const [withholdingHints, setWithholdingHints] = useState<Record<string, WithholdingHint> | "failed" | null>(null);
   const [editWithholdingApplied, setEditWithholdingApplied] = useState(false);
   const [editDrLoading, setEditDrLoading] = useState(false);
   const [editServiceBranch, setEditServiceBranch] = useState<{ companyId: string; companyName: string } | null>(null);
@@ -776,6 +780,31 @@ export default function ServiceInvoicesClient({
     () => (isSales || !selectedCustomer ? [] : companies.filter((c) => c.billingCompanyId === selectedCustomer && c.status === "active").map((c) => ({ value: c.companyId, label: c.companyName }))),
     [companies, isSales, selectedCustomer],
   );
+  useEffect(() => {
+    if (!modalOpen || isSales) return;
+    let active = true;
+    serviceInvoiceService.getWithholdingHints()
+      .then((hints) => { if (active) setWithholdingHints(hints); })
+      .catch(() => { if (active) setWithholdingHints((current) => current && current !== "failed" ? current : "failed"); });
+    return () => { active = false; };
+  }, [modalOpen, isSales, serviceInvoiceService]);
+
+  /* Withholding follows the customer's payment history until the user sets it for that customer. */
+  const withholdingCustomer = companies.find((c) => c.companyId === selectedCustomer);
+  const withholdingHint = withholdingCustomer && withholdingHints && withholdingHints !== "failed"
+    ? withholdingHints[customerKey(withholdingCustomer.companyName)] : undefined;
+  // Sales Invoices have no hint, so there the choice stands whatever the customer.
+  const ownWithholding = withholdingChoice && (isSales || withholdingChoice.customerId === selectedCustomer) ? withholdingChoice : null;
+  const withholdingApplied = ownWithholding ? ownWithholding.applied : !isSales && withholdingHint?.status === "withholds";
+  const withholdingPending = !isSales && !!selectedCustomer && !ownWithholding && withholdingHints === null;
+  const withholdingNote = isSales || !selectedCustomer ? ""
+    : withholdingHints === null ? "Checking payment history…"
+    : withholdingHints === "failed" ? "Could not read the payment history. Set this yourself."
+    : !withholdingHint ? "No clear payment history. Ask the customer if they withhold tax."
+    : withholdingHint.status === "withholds" ? `This customer withholds tax. Last payment: SI ${withholdingHint.lastInvoiceNo}, ${withholdingHint.rate}% withheld.${withholdingHint.rate === 1 ? " The invoice still prints 2%." : ""}`
+    : withholdingHint.status === "full" ? `This customer pays in full. Last payment: SI ${withholdingHint.lastInvoiceNo}.`
+    : "Recent payments differ: some with tax withheld, some in full. Confirm with the customer.";
+
   const customerOptions = useMemo(
     () =>
       companies.map((c) => ({
@@ -1595,7 +1624,7 @@ export default function ServiceInvoicesClient({
     setLineItems([]);
     loadedDr.current = ""; setServiceBranch(null);
     setDiscountSettings(defaultDiscount());
-    setWithholdingApplied(false);
+    setWithholdingChoice(null);
     setLinkedDrNumber("");
     setLinkedSalesOrderId("");
     setReferenceMode(null);
@@ -1750,6 +1779,7 @@ export default function ServiceInvoicesClient({
   const requestFinalize = () => {
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
     if (drLoading || drLoadError) { toast.error(drLoadError || "Wait for the DR items to load."); return; }
+    if (withholdingPending) { toast.error("Still checking whether this customer withholds tax. Wait a moment, or set the checkbox yourself."); return; }
     if (rejectInvalid(true)) return;
     setFinalizeOpen(true);
   };
@@ -1810,6 +1840,7 @@ export default function ServiceInvoicesClient({
   const handleSaveDraft = async () => {
     if (drLoading || drLoadError) { toast.error(drLoadError || "Wait for the DR items to load."); return; }
     if (loadingOrderItems || loadingEditOrderItems || orderItemsError) { toast.error(orderItemsError || "Wait for Sales Order items to load."); return; }
+    if (withholdingPending) { toast.error("Still checking whether this customer withholds tax. Wait a moment, or set the checkbox yourself."); return; }
     if (rejectInvalid(false)) return;
 
     setDrafting(true);
@@ -2923,9 +2954,10 @@ export default function ServiceInvoicesClient({
                   />
                 </div>
                 <div className="flex items-center gap-2">
-                  <Checkbox id="withholding-applied" checked={withholdingApplied} onCheckedChange={(checked) => setWithholdingApplied(checked === true)} />
+                  <Checkbox id="withholding-applied" checked={withholdingApplied} aria-describedby={withholdingNote ? "withholding-note" : undefined} onCheckedChange={(checked) => setWithholdingChoice({ customerId: selectedCustomer, applied: checked === true })} />
                   <Label htmlFor="withholding-applied" className="font-normal">Apply withholding tax ({invoiceKind === "sales" ? "1%" : "2%"})</Label>
                 </div>
+                {withholdingNote && <p id="withholding-note" role="status" className="text-sm text-muted-foreground">{withholdingNote}</p>}
 
               </div>
             </FormSection>

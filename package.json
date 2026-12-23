@@ -57,6 +57,7 @@
     "test:service-invoice-billing": "node scripts/test-service-invoice-billing.cjs",
     "test:company-audit": "node scripts/test-company-audit.cjs",
     "test:service-invoice-tracker": "node scripts/test-service-invoice-tracker.cjs",
+    "test:withholding-hint": "node scripts/test-withholding-hint.cjs",
     "test:expense-analytics": "node scripts/test-expense-analytics.cjs",
     "test:vehicle-schedule": "node scripts/test-vehicle-schedule.cjs",
     "test:sales-invoice-tracker": "node scripts/test-sales-invoice-tracker.cjs",

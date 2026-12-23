@@ -5,6 +5,7 @@ import {
   ServiceInvoiceSummary,
 } from "@/types/serviceInvoice";
 import type { UpdateServiceInvoicePayload } from "@/lib/serviceInvoiceSheets";
+import type { WithholdingHint } from "@/lib/serviceInvoiceTracker/withholding";
 
 export function createInvoiceService(kind: "service" | "sales") {
 const API_BASE_URL = `/api/${kind}-invoices`;
@@ -21,6 +22,9 @@ const serviceInvoiceService = {
   updatePayment: async (invoiceNo: string, paymentStatus: string): Promise<void> => {
     await axios.patch(`${API_BASE_URL}/${encodeURIComponent(invoiceNo)}`, { paymentStatus, requestId: crypto.randomUUID() });
   },
+  /** Service Invoices only. Gives up after 20 seconds so a slow tracker never holds up an invoice. */
+  getWithholdingHints: async (): Promise<Record<string, WithholdingHint>> =>
+    (await axios.get<Record<string, WithholdingHint>>(`${API_BASE_URL}/withholding-hints`, { timeout: 20_000 })).data,
   getAll: async (): Promise<ServiceInvoiceSummary[]> => {
     try {
       const response = await axios.get<ServiceInvoiceSummary[]>(API_BASE_URL);
