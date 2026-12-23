@@ -1438,26 +1438,42 @@ export class FTIReturnBlockedError extends Error {}
 async function returnApprovedFTIRequestUnlocked(
   controlNo: string,
   comment: string,
+  options: { selfReopenBy?: string } = {},
 ): Promise<void> {
-  const note = comment.trim();
-  const commentError = getReturnApprovedBlockReason({ status: "APPROVED", hasLiquidation: false, comment: note });
-  if (commentError) throw new FTIReturnBlockedError(commentError);
+  // The owner reopening their own auto-approved FTI needs no comment.
+  const selfReopenBy = options.selfReopenBy?.trim() || "";
+  const note = selfReopenBy ? "" : comment.trim();
+  if (!selfReopenBy) {
+    const commentError = getReturnApprovedBlockReason({ status: "APPROVED", hasLiquidation: false, comment: note });
+    if (commentError) throw new FTIReturnBlockedError(commentError);
+  }
   if (isPostgresBackend()) {
     // One statement checks status and liquidations, so neither can change
     // between the check and the write.
     const returned = await txQuery<{ control_no: string }>(
       `update aic.fti_requests set status = 'REQUESTED_FOR_CHANGE', approved_by_user_id = null,
        approved_by_name = null, approved_by_signature_url = null, approved_date = null,
-       approval_comment = $2,
+       approval_comment = nullif($2, ''),
        pdf_status = case when coalesce(fti_file_link, '') <> '' then 'PENDING' else pdf_status end,
        pdf_retry_at = case when coalesce(fti_file_link, '') <> '' then null else pdf_retry_at end,
        pdf_attempts = case when coalesce(fti_file_link, '') <> '' then 0 else pdf_attempts end
        where control_no = $1 and upper(status) = 'APPROVED'
+         and ($3 = '' or (user_id = $3 and approved_by_user_id = user_id))
          and not exists (select 1 from aic.liquidations l where l.control_no = $1)
        returning control_no`,
-      [controlNo, note],
+      [controlNo, note, selfReopenBy],
     );
     if (!returned.length) {
+      if (selfReopenBy) {
+        const [own] = await txQuery<{ user_id: string; approved_by_user_id: string | null; status: string }>(
+          "select user_id, approved_by_user_id, status from aic.fti_requests where control_no = $1",
+          [controlNo],
+        );
+        if (own && (own.status || "").toUpperCase() === "APPROVED"
+          && (own.user_id !== selfReopenBy || own.approved_by_user_id !== own.user_id)) {
+          throw new FTIReturnBlockedError("Only an FTI that was auto-approved can be reopened by its requester.");
+        }
+      }
       const [row] = await txQuery<{ status: string; has_liquidation: boolean }>(
         `select status, exists (select 1 from aic.liquidations l where l.control_no = r.control_no) as has_liquidation
          from aic.fti_requests r where control_no = $1`,
@@ -1481,6 +1497,9 @@ async function returnApprovedFTIRequestUnlocked(
   const hasLiquidation = (await getAllLiquidations()).some((l) => l.controlNo === controlNo);
   const blocked = getReturnApprovedBlockReason({ status: req.status, hasLiquidation });
   if (blocked) throw new FTIReturnBlockedError(blocked);
+  if (selfReopenBy && (req.userId !== selfReopenBy || req.approvedByUserId !== req.userId)) {
+    throw new FTIReturnBlockedError("Only an FTI that was auto-approved can be reopened by its requester.");
+  }
   await ensureFTIWorkflowSchema();
   const row = idx + 2;
   const sheets = await getSheetsClient();

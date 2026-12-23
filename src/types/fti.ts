@@ -142,6 +142,16 @@ export function canWithdrawStatus(status: string): boolean {
 }
 
 
+/**
+ * True for an FTI that was approved by its requester's own "no approval
+ * needed" setting (the submit stores the requester as the approver). The
+ * requester may reopen such an FTI to edit it; resubmitting approves it again.
+ */
+export function isSelfApprovedFTI(request: { status: string; userId: string; approvedByUserId?: string }): boolean {
+  return (request.status || "").toUpperCase() === "APPROVED"
+    && !!request.userId && request.approvedByUserId === request.userId;
+}
+
 /** Longest comment an approver can leave when returning an approved FTI. */
 export const FTI_RETURN_COMMENT_MAX = 1000;
 

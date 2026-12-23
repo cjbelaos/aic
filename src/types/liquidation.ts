@@ -44,6 +44,29 @@ export function canWithdrawStatus(status: string): boolean {
 
 
 /** Parent row in the `Liquidations` sheet. */
+/**
+ * Why the owner can't reopen an auto-approved liquidation to edit it, or null
+ * when they can. Auto-approval (the requester's "no approval needed" setting)
+ * stores the requester as the approver; any other approval stays locked, and
+ * so does one whose cash return is already recorded.
+ */
+export function getReopenSelfApprovedBlockReason(liquidation: {
+  status: string;
+  userId: string;
+  approvedByUserId?: string;
+  returnDate?: string;
+  returnUpdatedAt?: string;
+}): string | null {
+  if ((liquidation.status || "").toUpperCase() !== "APPROVED") return "Only an approved liquidation can be reopened.";
+  if (!liquidation.userId || liquidation.approvedByUserId !== liquidation.userId) {
+    return "Only a liquidation that was auto-approved can be reopened by its owner.";
+  }
+  if (liquidation.returnDate || liquidation.returnUpdatedAt) {
+    return "A cash return is already recorded on this liquidation, so it can't be reopened.";
+  }
+  return null;
+}
+
 export interface Liquidation {
   liquidationId: string;
   /** Links the liquidation to an FTI request (e.g. CTRL-20260812...). Empty for "Other" liquidations. */

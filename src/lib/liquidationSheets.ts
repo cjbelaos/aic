@@ -4,6 +4,7 @@ import { getSheetsClient, getDatabaseSpreadsheetId } from "@/lib/googleSheets";
 import { currentActor, dbQuery, inTransaction, isPostgresBackend, pgErrorCode, txQuery } from "@/lib/db/postgres";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
 import { applyReferenceEdit } from "@/lib/liquidation-reference-edit";
+import { getReopenSelfApprovedBlockReason } from "@/types/liquidation";
 import type {
   Liquidation,
   LiquidationFull,
@@ -1687,6 +1688,43 @@ export async function withdrawLiquidation(
   }
   await touchLiquidationAuditColumns(row, userId);
   invalidateLiquidationCache();
+}
+
+/**
+ * The owner reopens their own auto-approved liquidation so they can edit it.
+ * It goes back to SAVED with the approval cleared; submitting it again
+ * auto-approves it again. Approvals by anyone else stay locked, and so does a
+ * liquidation whose cash return is already recorded.
+ */
+export async function reopenSelfApprovedLiquidation(liquidationId: string, userId: string): Promise<void> {
+  if (!isPostgresBackend()) throw new Error("Reopening an auto-approved liquidation needs the database backend.");
+  await inTransaction(currentActor() ?? userId, async () => {
+    const [liq] = await txQuery<{
+      status: string; user_id: string; approved_by_user_id: string | null;
+      return_date: string | null; return_updated_at: string | null;
+    }>(
+      "select status, user_id, approved_by_user_id, return_date::text, return_updated_at::text from aic.liquidations where liquidation_id = $1 for update",
+      [liquidationId],
+    );
+    if (!liq) throw new Error(`Liquidation ${liquidationId} not found.`);
+    if (liq.user_id !== userId) throw new Error("You can only reopen your own liquidations.");
+    const blocked = getReopenSelfApprovedBlockReason({
+      status: liq.status || "",
+      userId: liq.user_id,
+      approvedByUserId: liq.approved_by_user_id ?? undefined,
+      returnDate: liq.return_date ?? undefined,
+      returnUpdatedAt: liq.return_updated_at ?? undefined,
+    });
+    if (blocked) throw new Error(blocked);
+    const now = new Date().toISOString();
+    await txQuery(
+      `update aic.liquidations set status = 'SAVED', approved_by_user_id = null,
+       approved_by_name = null, approved_by_signature_url = null, approved_date = null,
+       approval_comment = null, updated_by = $2, updated_at = $3 where liquidation_id = $1`,
+      [liquidationId, userId, now],
+    );
+    invalidateLiquidationCache();
+  });
 }
 
 export async function deleteLiquidation(

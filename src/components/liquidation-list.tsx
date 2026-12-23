@@ -56,7 +56,8 @@ import { toReviewReceipt } from "@/lib/receipt-review";
 import LiquidationPrintDocument, {
   type LiquidationFtiComparison,
 } from "@/components/liquidation-print-document";
-import type { LiquidationFull } from "@/types/liquidation";
+import { getReopenSelfApprovedBlockReason, type LiquidationFull } from "@/types/liquidation";
+import { ConfirmSubmitDialog } from "@/components/ui/confirm-submit-dialog";
 import { LiquidationReferenceDialog } from "@/components/liquidation-reference-dialog";
 import { LiquidationReturnDialog } from "@/components/liquidation-return-dialog";
 import { getLiquidationReturnAmount, getLiquidationReturnStatus, RETURN_STATUS_LABELS } from "@/lib/liquidation-returns";
@@ -156,6 +157,7 @@ export function LiquidationList() {
   const [createInitialControlNo, setCreateInitialControlNo] = useState("");
   const [editingLiquidation, setEditingLiquidation] =
     useState<LiquidationFull | null>(null);
+  const [reopenTarget, setReopenTarget] = useState<LiquidationFull | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LiquidationFull | null>(
     null,
   );
@@ -304,6 +306,33 @@ export function LiquidationList() {
     if (liquidation.userId !== currentUserId) return false;
     const status = (liquidation.status || "").toUpperCase();
     return status === "SAVED" || status === "REQUESTED_FOR_CHANGE";
+  };
+
+  /** Own auto-approved liquidation, with no cash return recorded yet. */
+  const canReopenSelfApproved = (liquidation: LiquidationFull): boolean =>
+    liquidation.userId === currentUserId && getReopenSelfApprovedBlockReason(liquidation) === null;
+
+  /** Reopens the owner's auto-approved liquidation and opens it for editing. */
+  const confirmReopen = async () => {
+    const target = reopenTarget;
+    if (!target) return;
+    await liquidationService.reopenSelfApproved(target.liquidationId);
+    setReopenTarget(null);
+    setEditingLiquidation({
+      ...target,
+      status: "SAVED",
+      approvedByUserId: undefined,
+      approvedByName: undefined,
+      approvedBySignatureUrl: undefined,
+      approvedDate: undefined,
+      approvalComment: undefined,
+    });
+    toast.success("Liquidation reopened. Submit it again when you finish, and it will be approved again.");
+    try {
+      await refreshList();
+    } catch {
+      toast.error("Reopened, but the list could not refresh. Reload to see the latest status.");
+    }
   };
 
   const canApprove = (liquidation: LiquidationFull): boolean => {
@@ -683,6 +712,17 @@ export function LiquidationList() {
                 size="icon"
                 className="h-8 w-8"
                 onClick={() => setEditingLiquidation(liquidation)}
+                title="Edit"
+              >
+                <Pencil className="h-4 w-4" />
+              </Button>
+            )}
+            {canReopenSelfApproved(liquidation) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => setReopenTarget(liquidation)}
                 title="Edit"
               >
                 <Pencil className="h-4 w-4" />
@@ -1128,6 +1168,16 @@ export function LiquidationList() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmSubmitDialog
+        open={reopenTarget !== null}
+        title="Edit this auto-approved liquidation?"
+        description="It reopens for editing and is no longer approved until you submit it again. Submitting approves it again right away."
+        summary={[{ label: "FTI control no.", value: reopenTarget?.controlNo || "No FTI" }]}
+        confirmLabel="Edit liquidation"
+        onConfirm={confirmReopen}
+        onClose={() => setReopenTarget(null)}
+      />
 
       {/* Delete confirmation */}
       <ConfirmDeleteDialog

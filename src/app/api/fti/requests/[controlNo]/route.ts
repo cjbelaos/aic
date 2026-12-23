@@ -16,7 +16,7 @@ import {
 import { getUserApprovers } from "@/lib/userApproverSheets";
 import { getSession } from "@/lib/auth/session";
 import type { FTIDetailInput } from "@/types/fti";
-import { isEditableStatus, canWithdrawStatus, getReturnApprovedBlockReason } from "@/types/fti";
+import { isEditableStatus, canWithdrawStatus, getReturnApprovedBlockReason, isSelfApprovedFTI } from "@/types/fti";
 
 type RouteContext = { params: Promise<{ controlNo: string }> };
 export const maxDuration = 60;
@@ -144,6 +144,14 @@ async function patchRequest(req: NextRequest, context: RouteContext) {
     if (body.action === "return_approved") {
       if (!full) {
         return NextResponse.json({ error: "Request not found" }, { status: 404 });
+      }
+      // The requester may reopen their own auto-approved FTI to edit it,
+      // without a comment; resubmitting approves it again.
+      if (full.userId === session.userId && isSelfApprovedFTI(full)) {
+        const blocked = getReturnApprovedBlockReason({ status: full.status, hasLiquidation: false });
+        if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
+        await returnApprovedFTIRequest(decoded, "", { selfReopenBy: session.userId });
+        return NextResponse.json(await getFTIRequestFull(decoded));
       }
       const isAdmin = session.userRoleId === 1;
       const isApprover = full.userId !== session.userId &&

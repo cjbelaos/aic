@@ -69,6 +69,7 @@ import {
   computeFuelCost,
   computeDetailTotal,
   getReturnApprovedBlockReason,
+  isSelfApprovedFTI,
 } from "@/types/fti";
 import { ColumnDef } from "@tanstack/react-table";
 
@@ -219,6 +220,7 @@ export default function FieldTravelItineraryPage() {
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [pullBackTarget, setPullBackTarget] = useState<FTIRequestSummary | null>(null);
+  const [reopenTarget, setReopenTarget] = useState<FTIRequestSummary | null>(null);
   const [submittedFtiRef, setSubmittedFtiRef] = useState<string | null>(null);
   const [savingRow, setSavingRow] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
@@ -1696,6 +1698,21 @@ export default function FieldTravelItineraryPage() {
     await loadFTIRequests();
   };
 
+  /** Reopens the requester's own auto-approved FTI and opens it for editing. */
+  const confirmReopen = async () => {
+    if (!reopenTarget) return;
+    const full = await ftiService.reopenSelfApproved(reopenTarget.controlNo);
+    setReopenTarget(null);
+    loadRequestIntoForm(full);
+    setViewMode("edit");
+    toast.success(`${full.controlNo} is open for editing. Submit it again when you finish, and it will be approved again.`);
+    await loadFTIRequests();
+  };
+
+  /** Own auto-approved FTI that no liquidation uses yet. */
+  const canReopenSelfApproved = (item: FTIRequestSummary) =>
+    item.userId === formInfo?.currentUserId && isSelfApprovedFTI(item) && !liquidationsSummary[item.controlNo];
+
   const handleDeleteListItem = (item: FTIRequestSummary) => {
     if (!isEditableStatus(item.status)) {
       toast.error(`Cannot delete: status is ${item.status}.`);
@@ -1885,6 +1902,17 @@ export default function FieldTravelItineraryPage() {
                   size="icon"
                   className="h-8 w-8"
                   onClick={() => handleEditListItem(item)}
+                  title="Edit"
+                >
+                  <Pencil className="h-4 w-4" />
+                </Button>
+              )}
+              {canReopenSelfApproved(item) && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => setReopenTarget(item)}
                   title="Edit"
                 >
                   <Pencil className="h-4 w-4" />
@@ -2086,6 +2114,16 @@ export default function FieldTravelItineraryPage() {
           confirmLabel="Edit request"
           onConfirm={confirmPullBack}
           onClose={() => setPullBackTarget(null)}
+        />
+
+        <ConfirmSubmitDialog
+          open={!!reopenTarget}
+          title="Edit this auto-approved request?"
+          description="It reopens for editing and is no longer approved until you submit it again. Submitting approves it again right away."
+          summary={[{ label: "FTI control no.", value: reopenTarget?.controlNo || "" }]}
+          confirmLabel="Edit request"
+          onConfirm={confirmReopen}
+          onClose={() => setReopenTarget(null)}
         />
 
         {/* View breakdown modal */}
