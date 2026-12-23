@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ExternalLink, FilePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { isNoChargeDelivery } from "@/lib/deliveryReference";
@@ -58,12 +59,12 @@ export function useReceiptInvoices() {
         {inline && active[0] && (linked.length === 1
           ? <Badge asChild variant="secondary"><a href={linkedHref} aria-label={`View linked invoice ${active[0].invoiceNo}`}>{active[0].invoiceNo}</a></Badge>
           : <Badge variant="secondary">{active[0].invoiceNo}</Badge>)}
-        {linked.length > 0 && !(inline && linked.length === 1 && active.length === 1) && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
+        {linked.length > 0 && !(inline && linked.length === 1 && active.length === 1) && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{!inline && <ExternalLink className="mr-1.5 h-4 w-4" />}{linkedLabel}</a></Button>}
         {(!inline || active.length === 0) && canCreateInvoice(receipt) && (
           <Button variant="outline" size="sm" aria-label={inline ? `Create Service Invoice for DR ${receipt.drNumber}` : undefined} title={inline ? "Create Service Invoice" : undefined} onClick={() => {
             sessionStorage.setItem("siPrefill", JSON.stringify({ drNumber: receipt.drNumber, companyName: receipt.companyName }));
             router.push("/dashboard/service-invoices");
-          }}>{inline ? "+ Invoice" : active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
+          }}>{!inline && <FilePlus className="mr-1.5 h-4 w-4" />}{inline ? "+ Invoice" : active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
         )}
       </div>
     );

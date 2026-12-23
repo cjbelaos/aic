@@ -118,7 +118,7 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
             </Button>
           )}
         </div>
-        <div className="dr-preview-actions flex shrink-0 flex-wrap items-center gap-2 [&>button]:h-auto [&>button]:whitespace-normal">
+        <div className="dr-preview-actions flex shrink-0 flex-wrap items-center gap-2 [&_[data-slot=button]]:h-auto [&_[data-slot=button]]:whitespace-normal">
           {legacy && dr.printUrl && (
             <Button
               variant="outline"
