@@ -511,6 +511,7 @@ export default function ServiceInvoicesClient({
 
   /* Invoice details modal */
   const [viewSi, setViewSi] = useState<ServiceInvoiceResponse | null>(null);
+  const [previewTab, setPreviewTab] = useState<"details" | "print">("details");
   const [previewing, setPreviewing] = useState<string | null>(null);
 
   /* Edit modal state */
@@ -1819,9 +1820,16 @@ export default function ServiceInvoicesClient({
         assignedTechnicianUserId: technicianId || undefined,
       };
       const res = await serviceInvoiceService.createAndPopulateSheet(payload);
-      setCreatedTitle("Congratulations");
       setHighlightNo(payload.invoiceNo);
-      setCreatedMessage(`${invoiceLabel} #${payload.invoiceNo} created for ${customerOptions.find((option) => option.value === selectedCustomer)?.label ?? "the customer"}.`);
+      const message = `${invoiceLabel} #${payload.invoiceNo} created for ${customerOptions.find((option) => option.value === selectedCustomer)?.label ?? "the customer"}.`;
+      if (isSales) {
+        setCreatedTitle("Congratulations");
+        setCreatedMessage(message);
+      } else {
+        toast.success(message);
+        setPreviewTab("print");
+        setViewSi(res);
+      }
       if (res.trackerAssignmentWarning)
         toast.warning(res.trackerAssignmentWarning);
       setModalOpen(false);
@@ -3766,10 +3774,14 @@ export default function ServiceInvoicesClient({
       </Dialog>
       {/* View Invoice Modal */}
       <ServiceInvoicePreviewModal
+        initialTab={previewTab}
         si={viewSi}
         open={!!viewSi}
         onOpenChange={(v) => {
-          if (!v) setViewSi(null);
+          if (!v) {
+            setViewSi(null);
+            setPreviewTab("details");
+          }
         }}
       />
 

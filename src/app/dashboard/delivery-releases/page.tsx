@@ -40,7 +40,7 @@ import productUnitService from "@/lib/services/product-unit.service";
 import productCategoryService from "@/lib/services/product-category.service";
 import contractService from "@/lib/services/contract.service";
 import deliveryService from "@/lib/services/delivery.service";
-import serviceInvoiceService from "@/lib/services/service-invoice.service";
+import { useReceiptInvoices } from "@/components/receipt-invoice-action";
 import salesOrderService, { type SalesOrderDetail } from "@/lib/services/sales-order.service";
 import { deliveryPrefillNotes, isDeliverableProductLine, remainingQty } from "@/lib/deliverySalesOrderLines";
 import contractItemService from "@/lib/services/contract-item.service";
@@ -67,7 +67,6 @@ import { ProductUnit } from "@/types/product-unit";
 import {
   deliveryReferenceDisplay,
   deliveryReferenceKindLabel,
-  isNoChargeDelivery,
   legacyTrNumberForRecord,
   referenceModeForRecord,
   resolveDeliveryReference,
@@ -137,12 +136,6 @@ const receiptStatuses = {
   cancelled: { label: "Cancelled", variant: statusTone("cancelled") },
 } as const;
 
-type InvoiceReceipt = Pick<DeliveryReceiptSummary, "drNumber" | "companyName" | "status" | "noChargeReason">;
-
-function canCreateInvoice(receipt: InvoiceReceipt) {
-  return receipt.drNumber > 0 && ["created", "printed", "completed"].includes(receipt.status) && !isNoChargeDelivery(receipt);
-}
-
 function getDeliveryAssigneeKey(receipt: DeliveryReceiptSummary) {
   if (receipt.deliveredById) return `user:${receipt.deliveredById}`;
   if (receipt.deliveredByOptionId) {
@@ -179,9 +172,7 @@ export default function DeliveryReleasePage() {
   const [drivers, setDrivers] = useState<DeliveryPersonOption[]>([]);
   const [salesOrders, setSalesOrders] = useState<Awaited<ReturnType<typeof salesOrderService.list>>["rows"]>([]);
 
-  /* SI lookup: drNumber → list of linked ServiceInvoice summaries */
-  const [siLookup, setSiLookup] = useState<Map<number, Awaited<ReturnType<typeof serviceInvoiceService.getAll>>> | null>(null);
-  const [invoiceLookupError, setInvoiceLookupError] = useState(false);
+  const { siLookup, invoiceAction, invoiceLookupError, loadLinkedInvoices } = useReceiptInvoices();
 
   /* Create modal state */
   const [modalOpen, setModalOpen] = useState(false);
@@ -424,23 +415,6 @@ export default function DeliveryReleasePage() {
       .catch(() => setSalesOrders([]));
   }, []);
 
-  const loadLinkedInvoices = useCallback(() => {
-    void serviceInvoiceService
-      .getAll()
-      .then((sis) => {
-        const map = new Map<number, typeof sis>();
-        for (const si of sis) {
-          if (!si.drNumber) continue;
-          const list = map.get(si.drNumber) || [];
-          list.push(si);
-          map.set(si.drNumber, list);
-        }
-        setSiLookup(map);
-        setInvoiceLookupError(false);
-      })
-      .catch(() => setInvoiceLookupError(true));
-  }, []);
-
   const loadPreparedBy = useCallback(() => {
     void fetch("/api/auth/me", { cache: "no-store" })
       .then(async (response) => {
@@ -459,9 +433,8 @@ export default function DeliveryReleasePage() {
   }, []);
 
   useEffect(() => {
-    loadLinkedInvoices();
     loadPreparedBy();
-  }, [loadLinkedInvoices, loadPreparedBy]);
+  }, [loadPreparedBy]);
 
   useEffect(() => {
     if (!selectedCompany) {
@@ -806,34 +779,6 @@ export default function DeliveryReleasePage() {
       setPreviewingDr(null);
     }
   }, []);
-
-  const invoiceAction = useCallback((receipt: InvoiceReceipt, inline = false) => {
-    if (receipt.drNumber <= 0 || receipt.status === "draft") return null;
-    if (!siLookup) {
-      if (!canCreateInvoice(receipt)) return null;
-      return invoiceLookupError
-        ? inline ? <span className="text-xs text-muted-foreground">Lookup unavailable</span> : <Button variant="ghost" size="sm" onClick={loadLinkedInvoices}>Retry invoice lookup</Button>
-        : <span role="status" className="text-xs text-muted-foreground">Checking invoices…</span>;
-    }
-    const linked = siLookup.get(receipt.drNumber) ?? [];
-    const active = linked.filter(invoice => invoice.status !== "cancelled" && invoice.status !== "deleted");
-    const linkedHref = `/dashboard/service-invoices?viewDR=${receipt.drNumber}`;
-    const linkedLabel = inline ? `${linked.length} linked` : "View linked invoices";
-    return (
-      <div className={`flex flex-wrap items-center ${inline ? "gap-1" : "gap-2"}`}>
-        {inline && active[0] && (linked.length === 1
-          ? <Badge asChild variant="secondary"><a href={linkedHref} aria-label={`View linked invoice ${active[0].invoiceNo}`}>{active[0].invoiceNo}</a></Badge>
-          : <Badge variant="secondary">{active[0].invoiceNo}</Badge>)}
-        {linked.length > 0 && !(inline && linked.length === 1 && active.length === 1) && <Button asChild variant="outline" size="sm"><a href={linkedHref}>{linkedLabel}</a></Button>}
-        {(!inline || active.length === 0) && canCreateInvoice(receipt) && (
-          <Button variant="outline" size="sm" aria-label={inline ? `Create Service Invoice for DR ${receipt.drNumber}` : undefined} title={inline ? "Create Service Invoice" : undefined} onClick={() => {
-            sessionStorage.setItem("siPrefill", JSON.stringify({ drNumber: receipt.drNumber, companyName: receipt.companyName }));
-            router.push("/dashboard/service-invoices");
-          }}>{inline ? "+ Invoice" : active.length > 0 ? "Create another invoice" : "Create Service Invoice"}</Button>
-        )}
-      </div>
-    );
-  }, [invoiceLookupError, loadLinkedInvoices, router, siLookup]);
 
   /* Table columns */
   const columns: ColumnDef<DeliveryReceiptSummary>[] = useMemo(

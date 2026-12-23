@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isAxiosError } from "axios";
 import { BusinessDocumentPrintFrame, type BusinessDocumentPrintHandle } from "./business-document-print-frame";
 import { DeliveryReceiptPrintDocument } from "./delivery-receipt-print-document";
+import { ReceiptInvoiceAction } from "./receipt-invoice-action";
 import { defaultDeliveryReceiptPrintForm, type DeliveryReceiptPrintForm } from "@/lib/deliveryPrintForm";
-import { Printer, Save, Loader2, ExternalLink, FileText } from "lucide-react";
+import { Printer, Save, Loader2, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -154,7 +155,7 @@ export function DeliveryReceiptPreviewModal({ dr: initialDr, open, onOpenChange,
             )}
             {dr.driveFileLink ? "Update Drive PDF" : "Save to Drive"}
           </Button>}
-          {invoiceAction ?? (invoiceAction === undefined && !isDraft && <Button asChild variant="outline" size="sm"><a href={`/dashboard/service-invoices?viewDR=${dr.drNumber}`}><FileText className="h-4 w-4" />View linked invoices</a></Button>)}
+          {invoiceAction === undefined && !isDraft ? <ReceiptInvoiceAction receipt={dr} /> : invoiceAction}
         </div>
         {/* PDF Preview Container */}
         <div className="dr-preview-document flex-1 min-h-48 w-full my-2 border rounded-md overflow-hidden bg-muted/20">

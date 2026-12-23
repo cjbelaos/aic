@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import type { ServiceInvoiceResponse } from "@/types/serviceInvoice";
 
 interface Props {
+  initialTab?: "details" | "print";
   si: ServiceInvoiceResponse | null;
   open: boolean;
   onOpenChange: (value: boolean) => void;
@@ -63,7 +64,7 @@ function Field({
   );
 }
 
-export function ServiceInvoicePreviewModal({ si, open, onOpenChange }: Props) {
+export function ServiceInvoicePreviewModal({ si, open, onOpenChange, initialTab = "details" }: Props) {
   const [printing, setPrinting] = useState(false);
   const [signature, setSignature] = useState<{
     invoiceNo: string;
@@ -310,7 +311,7 @@ export function ServiceInvoicePreviewModal({ si, open, onOpenChange }: Props) {
         {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
           {printable ? (
-            <Tabs defaultValue="details" className="space-y-4">
+            <Tabs defaultValue={initialTab} className="space-y-4">
               <TabsList className="grid w-full grid-cols-2 sm:w-auto sm:inline-grid">
                 <TabsTrigger value="details">Details</TabsTrigger>
                 <TabsTrigger value="print">Print preview</TabsTrigger>
