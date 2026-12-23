@@ -18,6 +18,7 @@ import {
   updateLiquidationStatus,
   updateReceiptReferences,
   withdrawLiquidation,
+  reopenSelfApprovedLiquidation,
 } from "@/lib/liquidationSheets";
 import { enrichLiquidationAdvances } from "@/lib/liquidationReturnSheets";
 import { getDecisionAccess, getReturnAccess, withReturnAccess } from "@/lib/liquidation-return-access";
@@ -253,6 +254,19 @@ export async function POST(req: NextRequest) {
     }
 
     // withdraw → pull back to SAVED (self-service or admin force)
+    // reopen-self-approved → the owner reopens their own auto-approved
+    // liquidation to edit it; submitting again auto-approves it again.
+    if (action === "reopen-self-approved") {
+      const liquidationId = (body.liquidationId || "").toString().trim();
+      if (!liquidationId)
+        return NextResponse.json(
+          { error: "Missing required field: liquidationId." },
+          { status: 400 },
+        );
+      await reopenSelfApprovedLiquidation(liquidationId, session.userId);
+      return NextResponse.json({ success: true, liquidationId, status: "SAVED" });
+    }
+
     if (action === "withdraw") {
       const liquidationId = (body.liquidationId || "").toString().trim();
       if (!liquidationId)

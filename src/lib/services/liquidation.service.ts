@@ -180,6 +180,12 @@ export const liquidationService = {
       await api.post("/liquidations", { action: "submit", liquidationId })
     ).data;
   },
+  /** The owner reopens their own auto-approved liquidation to edit it. */
+  async reopenSelfApproved(liquidationId: string) {
+    return (
+      await api.post("/liquidations", { action: "reopen-self-approved", liquidationId })
+    ).data;
+  },
   async withdraw(liquidationId: string, force: boolean = false) {
     return (
       await api.post('/liquidations', { action: 'withdraw', liquidationId, force })

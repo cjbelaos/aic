@@ -27,6 +27,7 @@ function load(file, mocks = {}) {
   let status = 'APPROVED';
   let session = { userId: 'approver', userRoleId: 2 };
   let blockWith = null;
+  let approvedByUserId;
   const calls = [];
   const route = load('src/app/api/fti/requests/[controlNo]/route.ts', {
     'next/server': { ...require('next/server'), after: () => {} },
@@ -37,15 +38,15 @@ function load(file, mocks = {}) {
     '@/lib/auth/session': { getSession: async () => session },
     '@/lib/userApproverSheets': { getUserApprovers: async () => [{ requesterUserId: 'owner', approverUserId: 'approver' }] },
     '@/lib/ftiSheets': {
-      getFTIRequestFull: async () => ({ controlNo: 'CTRL-test', userId: 'owner', status, revision: 'current' }),
+      getFTIRequestFull: async () => ({ controlNo: 'CTRL-test', userId: 'owner', status, approvedByUserId, revision: 'current' }),
       updateFTIRequestStatus: async () => calls.push('status'),
       saveFullFTIRequest: async () => calls.push('details'),
       deleteFTIRequest: async () => calls.push('delete'),
       withdrawFTIRequest: async () => calls.push('withdraw'),
       updateFTIApproval: async () => calls.push('approval'),
-      returnApprovedFTIRequest: async (controlNo, comment) => {
+      returnApprovedFTIRequest: async (controlNo, comment, options) => {
         if (blockWith) throw new FTIReturnBlockedError(blockWith);
-        calls.push(['return', controlNo, comment]);
+        calls.push(options ? ['reopen', controlNo, comment, options.selfReopenBy] : ['return', controlNo, comment]);
       },
       FTIApproverRequiredError: class extends Error {},
       FTIReturnBlockedError,
@@ -96,6 +97,30 @@ function load(file, mocks = {}) {
   assert.match(res.body.error, /expense liquidation/);
   blockWith = null;
 
+  // An FTI the requester's own setting auto-approved: the requester may
+  // reopen it to edit, with no comment; nobody else gets that shortcut.
+  assert.equal(types.isSelfApprovedFTI({ status: 'approved', userId: 'owner', approvedByUserId: 'owner' }), true);
+  assert.equal(types.isSelfApprovedFTI({ status: 'APPROVED', userId: 'owner', approvedByUserId: 'approver' }), false);
+  assert.equal(types.isSelfApprovedFTI({ status: 'SENT', userId: 'owner', approvedByUserId: 'owner' }), false);
+  assert.equal(types.isSelfApprovedFTI({ status: 'APPROVED', userId: '', approvedByUserId: '' }), false);
+  approvedByUserId = 'owner';
+  session = { userId: 'owner', userRoleId: 2 };
+  calls.length = 0;
+  res = await patch({ action: 'return_approved' });
+  assert.equal(res.status, 200, 'Requester reopens their own auto-approved FTI');
+  assert.deepEqual(calls.at(-1), ['reopen', 'CTRL-test', '', 'owner']);
+  blockWith = types.getReturnApprovedBlockReason({ status: 'APPROVED', hasLiquidation: true });
+  res = await patch({ action: 'return_approved' });
+  assert.equal(res.status, 409, 'A liquidation still blocks the reopen');
+  blockWith = null;
+  session = { userId: 'stranger', userRoleId: 2 };
+  assert.equal((await ret('x')).status, 403, 'Strangers still cannot touch an auto-approved FTI');
+  approvedByUserId = 'approver';
+  session = { userId: 'owner', userRoleId: 2 };
+  assert.equal((await patch({ action: 'return_approved' })).status, 403, 'An approver-approved FTI stays locked for its requester');
+  approvedByUserId = undefined;
+  session = { userId: 'approver', userRoleId: 2 };
+
   // The ordinary approval actions still refuse an approved FTI.
   assert.equal((await patch({ action: 'request_change', comment: 'x' })).status, 400);
 
@@ -103,6 +128,7 @@ function load(file, mocks = {}) {
   const lib = fs.readFileSync('src/lib/ftiSheets.ts', 'utf8');
   assert.match(lib, /export const returnApprovedFTIRequest = ftiMutation\(returnApprovedFTIRequestUnlocked\)/);
   assert.match(lib, /not exists \(select 1 from aic\.liquidations l where l\.control_no = \$1\)/);
+  assert.match(lib, /\$3 = '' or \(user_id = \$3 and approved_by_user_id = user_id\)/, 'Self reopen is checked in the same statement');
 
   console.log('FTI return-approved tests passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

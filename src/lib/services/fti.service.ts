@@ -101,6 +101,18 @@ export const ftiService = {
     return res.data;
   },
 
+  /**
+   * The requester reopens their own auto-approved FTI for editing. It goes
+   * back to "requested for change"; submitting it again approves it again.
+   */
+  async reopenSelfApproved(controlNo: string): Promise<FTIRequestFull> {
+    const res = await api.patch<FTIRequestFull>(
+      `/fti/requests/${encodeURIComponent(controlNo)}`,
+      { action: "return_approved", comment: "" },
+    );
+    return res.data;
+  },
+
   async regeneratePdf(controlNo: string, expectedRevision?: string): Promise<void> {
     await api.post("/fti/save-pdf-to-drive", { controlNo, expectedRevision });
   },
