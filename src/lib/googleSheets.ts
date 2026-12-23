@@ -1,4 +1,4 @@
-import { google, sheets_v4, drive_v3 } from "googleapis";
+import type { sheets_v4, drive_v3 } from "googleapis";
 import { existsSync, readFileSync } from "fs";
 import { AsyncLocalStorage } from "async_hooks";
 
@@ -11,6 +11,50 @@ const AUTH_SCOPES = [
   "https://www.googleapis.com/auth/spreadsheets",
   "https://www.googleapis.com/auth/drive.file",
 ];
+
+/**
+ * Vercel CPU (Dec 2026): `import { google } from "googleapis"` loads all of Google's 300+ API definitions, and
+ * almost every API route imports this module, so each cold start paid for that even when the request never
+ * called Google (on PostgreSQL most do not). Only the Sheets and Drive APIs are loaded, and only on first use.
+ * Each module also exports the same `auth` helper (JWT, OAuth2) that `google.auth` provides.
+ */
+type SheetsApi = typeof import("googleapis/build/src/apis/sheets");
+type DriveApi = typeof import("googleapis/build/src/apis/drive");
+let sheetsApi: Promise<SheetsApi> | undefined;
+let driveApi: Promise<DriveApi> | undefined;
+function loadSheetsApi(): Promise<SheetsApi> {
+  sheetsApi ??= import("googleapis/build/src/apis/sheets").catch((error) => { sheetsApi = undefined; throw error; });
+  return sheetsApi;
+}
+function loadDriveApi(): Promise<DriveApi> {
+  driveApi ??= import("googleapis/build/src/apis/drive").catch((error) => { driveApi = undefined; throw error; });
+  return driveApi;
+}
+async function googleAuth() {
+  return (await loadSheetsApi()).auth;
+}
+
+type AuthClient = Awaited<ReturnType<typeof buildAuthClient>>;
+type AuthHelper = SheetsApi["auth"];
+/** Clients per loaded auth helper (one per server instance in the app; a fresh one per test harness), then per kind. */
+const authClients = new WeakMap<AuthHelper, Map<string, Promise<AuthClient>>>();
+
+/**
+ * One auth client per server instance (Vercel CPU, Dec 2026). A new client per call signed a new token request
+ * each time (an RSA signature plus a sign-in round trip), and the Sheets mirror runs after every save. A reused
+ * client keeps its access token and renews it shortly before it expires. A client that failed to build is not kept.
+ */
+async function reuse(kind: "service" | "driveUpload", build: (auth: AuthHelper) => Promise<AuthClient> | AuthClient): Promise<AuthClient> {
+  const auth = await googleAuth();
+  let clients = authClients.get(auth);
+  if (!clients) authClients.set(auth, (clients = new Map()));
+  const cached = clients.get(kind);
+  if (cached) return cached;
+  const promise = Promise.resolve().then(() => build(auth));
+  clients.set(kind, promise);
+  promise.catch(() => { if (clients.get(kind) === promise) clients.delete(kind); });
+  return promise;
+}
 
 /**
  * Shared Auth client builder used by all Google API wrappers.
@@ -34,7 +78,12 @@ const AUTH_SCOPES = [
  * The service account must be granted Editor access on the database
  * spreadsheet and the Drive folders used for uploads.
  */
-export async function createOAuth2Client() {
+export function createOAuth2Client(): Promise<AuthClient> {
+  return reuse("service", buildAuthClient);
+}
+
+function buildAuthClient(auth: AuthHelper) {
+  const google = { auth };
   const saKey = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
   const saEmail =
     process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || SERVICE_ACCOUNT_EMAIL;
@@ -74,7 +123,7 @@ export async function createOAuth2Client() {
   if (saKeyFile) {
     try {
       if (existsSync(saKeyFile)) {
-        return buildJWTFromFile(saKeyFile, saEmail);
+        return buildJWTFromFile(google.auth, saKeyFile, saEmail);
       }
     } catch {
       // File is misconfigured/unreadable — fall through to env credentials.
@@ -123,7 +172,8 @@ export async function createOAuth2Client() {
 }
 
 /** Reads a PEM or service-account JSON file and returns a JWT auth client. */
-function buildJWTFromFile(filePath: string, fallbackEmail: string) {
+function buildJWTFromFile(auth: AuthHelper, filePath: string, fallbackEmail: string) {
+  const google = { auth };
   const raw = readFileSync(filePath, "utf8").trim();
   if (raw.startsWith("{")) {
     const parsed = JSON.parse(raw) as {
@@ -327,8 +377,8 @@ function protectLiveSheets(sheets: sheets_v4.Sheets): sheets_v4.Sheets {
  * Creates an OAuth2 auth client with Sheets-only scope.
  */
 export async function getSheetsClient() {
-  const auth = await createOAuth2Client();
-  return protectLiveSheets(guardAppends(guardReads(google.sheets({ version: "v4", auth }))));
+  const [auth, { sheets }] = await Promise.all([createOAuth2Client(), loadSheetsApi()]);
+  return protectLiveSheets(guardAppends(guardReads(sheets({ version: "v4", auth }))));
 }
 
 /**
@@ -338,10 +388,10 @@ export async function getSheetsAndDriveClient(): Promise<{
   sheets: sheets_v4.Sheets;
   drive: drive_v3.Drive;
 }> {
-  const auth = await createOAuth2Client();
+  const [auth, { sheets }, { drive }] = await Promise.all([createOAuth2Client(), loadSheetsApi(), loadDriveApi()]);
   return {
-    sheets: protectLiveSheets(guardAppends(guardReads(google.sheets({ version: "v4", auth })))),
-    drive: protectExistingDriveFiles(google.drive({ version: "v3", auth })),
+    sheets: protectLiveSheets(guardAppends(guardReads(sheets({ version: "v4", auth })))),
+    drive: protectExistingDriveFiles(drive({ version: "v3", auth })),
   };
 }
 
@@ -365,15 +415,16 @@ export async function getDriveUploadClient(): Promise<drive_v3.Drive> {
     );
   }
 
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-  );
-  oauth2Client.setCredentials({
-    refresh_token: process.env.GOOGLE_REFRESH_TOKEN,
-  });
+  const [oauth2Client, { drive }] = await Promise.all([
+    reuse("driveUpload", (auth) => {
+      const client = new auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET);
+      client.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN });
+      return client;
+    }),
+    loadDriveApi(),
+  ]);
 
-  return protectExistingDriveFiles(google.drive({ version: "v3", auth: oauth2Client }));
+  return protectExistingDriveFiles(drive({ version: "v3", auth: oauth2Client }));
 }
 
 /**

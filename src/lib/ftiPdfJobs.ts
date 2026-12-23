@@ -3,7 +3,6 @@ import { withFTIWriteLock, isUncertainFTIWrite } from "@/lib/ftiWriteLock";
 import { ensureFTIWorkflowSchema, type FTIRow } from "@/lib/ftiRecalculation";
 import { getFTIRequestFull, invalidateFTICache } from "@/lib/ftiSheets";
 import { getAllMiscellaneous } from "@/lib/miscellaneousSheets";
-import { renderFTIPdf } from "@/lib/ftiPdf";
 import { inTransaction, isPostgresBackend, txQuery } from "@/lib/db/postgres";
 import { savePdfFile } from "@/lib/drivePdf";
 import { sheetRowsForRange } from "@/lib/db/sheetRows";
@@ -88,6 +87,8 @@ export async function processFTIPdfJobs(limit = 3) {
           const image = await drive.files.get({ fileId: id, alt: "media" }, { responseType: "arraybuffer", timeout: 10_000 });
           signature = Buffer.from(image.data as ArrayBuffer);
         }
+        // Loaded here, not at the top: the PDF library is heavy and the FTI routes that import this file rarely render (Vercel CPU, Dec 2026).
+        const { renderFTIPdf } = await import("@/lib/ftiPdf");
         const pdf = await renderFTIPdf(full, await getAllMiscellaneous(), signature);
         const fileId = full.ftiFileLink?.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)\/view(?:\?.*)?$/)?.[1];
         if (full.ftiFileLink && !fileId) throw new Error("Unsupported FTI PDF link; cannot safely replace it.");
